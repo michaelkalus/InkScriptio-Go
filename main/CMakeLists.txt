@@ -1,5 +1,5 @@
 idf_component_register(
     SRCS "main.c"
     INCLUDE_DIRS "."
-    REQUIRES hal_display hal_i2c hal_input hal_power hal_storage hal_audio svc_recorder svc_wifi svc_inkscriptio ui
+    REQUIRES hal_display hal_i2c hal_input hal_power hal_storage hal_audio svc_recorder svc_wifi svc_inkscriptio mode_meeting ui
 )

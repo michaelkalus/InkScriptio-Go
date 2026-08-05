@@ -24,6 +24,9 @@ void ui_set_status(bool connected, bool portal, const char *ip,
 // Indikace nahravani (zobrazi "REC m:ss"; recording=false skryje).
 void ui_show_recording(bool recording, uint32_t seconds);
 
+// Stavovy text uprostred (napr. "UPLOAD", "PREPIS", "HOTOVO"). "" skryje.
+void ui_set_activity(const char *text);
+
 #ifdef __cplusplus
 }
 #endif

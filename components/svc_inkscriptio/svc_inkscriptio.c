@@ -42,6 +42,8 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
             strlcpy(cfg->device_id, line + 10, sizeof(cfg->device_id));
         } else if (strncmp(line, "language=", 9) == 0) {
             strlcpy(cfg->language, line + 9, sizeof(cfg->language));
+        } else if (strncmp(line, "tags=", 5) == 0) {
+            strlcpy(cfg->tags, line + 5, sizeof(cfg->tags));
         } else if (strncmp(line, "provider=", 9) == 0) {
             // Zatim jen InkScriptio; ostatni hodnoty jsou rezervovane (roadmap).
             cfg->provider = SVC_PROVIDER_INKSCRIPTIO;
@@ -69,6 +71,8 @@ esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg)
     if (s_cfg.language[0] == '\0') {
         strlcpy(s_cfg.language, "cs", sizeof(s_cfg.language));   // vychozi jazyk
     }
+    // Pozn.: tags nechavame jak prijdou (typ nahravky nastavuje rezim, napr.
+    // mode_meeting). Identitu zarizeni pridava server z nazvu API klice.
     s_cfg_set = true;
     ESP_LOGI(TAG, "init: provider=%d url=%s lang=%s", s_cfg.provider, s_cfg.base_url, s_cfg.language);
     return ESP_OK;
@@ -110,6 +114,30 @@ esp_err_t svc_inkscriptio_ping(void)
     return (code == 200) ? ESP_OK : ESP_FAIL;
 }
 
+// CSV "a,b" -> JSON pole ["a","b"] (prazdny -> []).
+static void build_tags_json(const char *csv, char *out, size_t len)
+{
+    size_t o = 0;
+    o += snprintf(out + o, len - o, "[");
+    bool first = true;
+    const char *p = csv;
+    while (*p != '\0' && o < len - 1) {
+        const char *start = p;
+        while (*p != '\0' && *p != ',') {
+            p++;
+        }
+        int tlen = (int)(p - start);
+        if (tlen > 0) {
+            o += snprintf(out + o, len - o, "%s\"%.*s\"", first ? "" : ",", tlen, start);
+            first = false;
+        }
+        if (*p == ',') {
+            p++;
+        }
+    }
+    snprintf(out + o, len - o, "]");
+}
+
 // ---------------- Upload ----------------
 
 esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
@@ -140,14 +168,17 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
         *rdot = '\0';
     }
 
+    char tags_json[160];
+    build_tags_json(s_cfg.tags, tags_json, sizeof(tags_json));
+
     // meta JSON (duration z velikosti PCM: (fsize-44)/32000 B/s)
     long dur = (fsize > 44) ? (fsize - 44) / 32000 : 0;
-    char meta[352];
+    char meta[512];
     int mn = snprintf(meta, sizeof(meta),
                       "{\"device_id\":\"%s\",\"recording_id\":\"%s\",\"duration_s\":%ld,"
                       "\"sample_rate\":16000,\"channels\":1,\"codec\":\"wav_pcm_s16le\","
-                      "\"language\":\"%s\"",
-                      s_cfg.device_id, rec_id, dur, s_cfg.language);
+                      "\"language\":\"%s\",\"tags\":%s",
+                      s_cfg.device_id, rec_id, dur, s_cfg.language, tags_json);
     if (title != NULL && title[0] != '\0') {
         snprintf(meta + mn, sizeof(meta) - mn, ",\"title\":\"%s\"}", title);
     } else {

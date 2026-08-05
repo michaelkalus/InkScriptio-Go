@@ -27,6 +27,8 @@
 #include "hal_audio.h"
 #include "svc_recorder.h"
 #include "svc_wifi.h"
+#include "svc_inkscriptio.h"
+#include "mode_meeting.h"
 #include "ui.h"
 
 static const char *TAG = "main";
@@ -150,6 +152,11 @@ static void rec_task(void *arg)
         svc_recorder_stop();
         s_recording = false;
         ui_show_recording(false, 0);
+
+        // Meeting flow: upload + prepis (kdyz je server nakonfigurovany).
+        if (mode_meeting_ready()) {
+            mode_meeting_process(path);
+        }
     }
 }
 
@@ -213,10 +220,13 @@ void app_main(void)
     // Napajeni / baterie
     hal_power_init();
 
+    // Meeting rezim: nacti server config z /sdcard/server.txt (bez nej = bez uploadu)
+    mode_meeting_init();
+
     // Tasky spustime PRED (potenc. dlouho blokujicim) WiFi startem, aby displej
-    // i nahravani fungovaly hned.
+    // i nahravani fungovaly hned. rec_task ma vetsi stack kvuli HTTP uploadu.
     xTaskCreate(status_task, "status", 4096, NULL, 3, NULL);
-    xTaskCreate(rec_task, "rec", 4096, NULL, 4, &s_rec_task);
+    xTaskCreate(rec_task, "rec", 8192, NULL, 4, &s_rec_task);
 
     ESP_LOGI(TAG, "Phase 0 bring-up done");
 

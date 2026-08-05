@@ -135,6 +135,18 @@ void ui_set_status(bool connected, bool portal, const char *ip,
     lvgl_port_unlock();
 }
 
+void ui_set_activity(const char *text)
+{
+    if (s_rec == NULL) {
+        return;
+    }
+    if (!lvgl_port_lock(0)) {
+        return;
+    }
+    lv_label_set_text(s_rec, text != NULL ? text : "");
+    lvgl_port_unlock();
+}
+
 void ui_show_recording(bool recording, uint32_t seconds)
 {
     if (s_rec == NULL) {   // UI se neinicializovalo

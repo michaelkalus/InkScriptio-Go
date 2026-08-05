@@ -27,6 +27,7 @@ typedef struct {
     char token[96];       // Bearer token
     char device_id[32];
     char language[8];     // "cs" / "en" ... (vychozi "cs"); ISO 639-1 pro Whisper
+    char tags[96];        // CSV tagy do meta (vychozi = device_id); filtrovani na serveru
 } svc_inkscriptio_cfg_t;
 
 typedef enum {
