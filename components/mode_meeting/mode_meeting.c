@@ -11,6 +11,7 @@
 
 #include "svc_inkscriptio.h"
 #include "ui.h"
+#include "fsutil.h"
 
 static const char *TAG = "mode_meeting";
 
@@ -97,12 +98,16 @@ static esp_err_t mode_meeting_process(const char *wav_path)
         if (st == SVC_TRANSCRIBE_ERROR) {
             ESP_LOGE(TAG, "server hlasi chybu prepisu");
             ui_set_activity("CHYBA");
-            // Zapis marker .txt, at se to znovu nezpracovava donekonecna.
-            FILE *f = fopen(txt, "w");
-            if (f != NULL) {
-                fputs("[prepis selhal na serveru]\n", f);
-                fclose(f);
+            // Zapis explicitni .err marker (ne falesny .txt), at se to
+            // nezpracovava donekonecna a zaroven to nevypada jako hotovy prepis.
+            char err[64];
+            snprintf(err, sizeof(err), "%s", txt);
+            size_t el = strlen(err);
+            if (el > 4) {
+                strcpy(err + el - 4, ".err");   // ".txt" -> ".err"
             }
+            static const char ERRMSG[] = "[prepis selhal na serveru]\n";
+            fsutil_write_atomic(err, ERRMSG, sizeof(ERRMSG) - 1);
             return ESP_OK;   // "vyrizeno" (worker uz to nevezme)
         }
     }
@@ -113,17 +118,23 @@ static esp_err_t mode_meeting_process(const char *wav_path)
 
 // ---------------- Background worker (fronta na SD) ----------------
 
-// Ma dany .wav uz odpovidajici .txt? (prepis hotov / vyrizeno)
-static bool has_transcript(const char *wav_name)
+// Ma dany .wav uz vysledek? (prepis .txt hotov, NEBO .err = server selhal)
+// ObojI = "vyrizeno", worker soubor uz nevezme.
+static bool has_result(const char *wav_name)
 {
-    char txt[300];
-    snprintf(txt, sizeof(txt), "/sdcard/%s", wav_name);
-    size_t L = strlen(txt);
-    if (L > 4) {
-        strcpy(txt + L - 4, ".txt");   // ".wav"/".WAV" -> ".txt"
+    char base[300];
+    snprintf(base, sizeof(base), "/sdcard/%s", wav_name);
+    size_t L = strlen(base);
+    if (L <= 4) {
+        return false;
     }
     struct stat st;
-    return stat(txt, &st) == 0;
+    strcpy(base + L - 4, ".txt");   // ".wav"/".WAV" -> ".txt"
+    if (stat(base, &st) == 0) {
+        return true;
+    }
+    strcpy(base + L - 4, ".err");
+    return stat(base, &st) == 0;
 }
 
 // Najde nejstarsi .wav bez .txt (mimo prave nahravany). true kdyz neco ceka.
@@ -153,7 +164,7 @@ static bool find_pending(char *out, size_t len, int *count)
         if (strcasecmp(path, s_active) == 0) {
             continue;   // prave se nahrava -> preskoc
         }
-        if (has_transcript(e->d_name)) {
+        if (has_result(e->d_name)) {
             continue;   // uz prepsano / vyrizeno
         }
         n++;
