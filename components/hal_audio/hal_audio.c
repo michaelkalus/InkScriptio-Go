@@ -185,7 +185,8 @@ esp_err_t hal_audio_init(void)
         .sample_rate     = HAL_AUDIO_SAMPLE_RATE,
     };
     ESP_RETURN_ON_ERROR(esp_codec_dev_open(s_in, &in_fs), TAG, "open in");
-    esp_codec_dev_set_in_channel_gain(s_in, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0), 30.0f);
+    esp_codec_dev_set_in_channel_gain(s_in, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0),
+                                      HAL_AUDIO_DEFAULT_MIC_GAIN_DB);
 
     ESP_LOGI(TAG, "audio init OK (mono %d Hz)", HAL_AUDIO_SAMPLE_RATE);
     return ESP_OK;

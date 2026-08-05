@@ -13,6 +13,10 @@
 #define HAL_AUDIO_SAMPLE_RATE  16000
 #define HAL_AUDIO_BITS         16
 #define HAL_AUDIO_CHANNELS     1
+
+// Vychozi zisk mikrofonu (ES7210) v dB. Vyssi = hlasitejsi nahravky, ale
+// zesiluje i sum a hrozi clipping. Laditelne pres /sdcard/device.txt (mic_gain=).
+#define HAL_AUDIO_DEFAULT_MIC_GAIN_DB  34.5f
 #define HAL_AUDIO_BYTES_PER_SEC (HAL_AUDIO_SAMPLE_RATE * HAL_AUDIO_CHANNELS * (HAL_AUDIO_BITS / 8))
 
 #ifdef __cplusplus

@@ -12,6 +12,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>         // atof/atoi
 #include <dirent.h>
 #include <stdbool.h>
 
@@ -132,6 +133,25 @@ static bool read_orientation_left(void)
     return left;
 }
 
+// Zisk mikrofonu z /sdcard/device.txt (mic_gain=NN). Vraci -1 kdyz nenastaveno
+// (pak plati vychozi z hal_audio).
+static float read_mic_gain(void)
+{
+    float g = -1.0f;
+    FILE *f = fopen(HAL_STORAGE_MOUNT_POINT "/device.txt", "r");
+    if (f != NULL) {
+        char line[64];
+        while (fgets(line, sizeof(line), f) != NULL) {
+            line[strcspn(line, "\r\n")] = '\0';
+            if (strncmp(line, "mic_gain=", 9) == 0) {
+                g = atof(line + 9);
+            }
+        }
+        fclose(f);
+    }
+    return g;
+}
+
 static void rec_task(void *arg)
 {
     (void)arg;
@@ -225,6 +245,12 @@ void app_main(void)
     }
     if (!s_audio_ok) {
         ESP_LOGW(TAG, "audio init failed - nahravani vypnuto");
+    } else {
+        float g = read_mic_gain();   // volitelne prepsani z device.txt
+        if (g >= 0.0f) {
+            hal_audio_set_mic_gain_db(g);
+            ESP_LOGI(TAG, "mic gain (device.txt): %.1f dB", g);
+        }
     }
 
     // Tlacitka
