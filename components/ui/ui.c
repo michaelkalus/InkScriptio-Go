@@ -124,7 +124,7 @@ void ui_set_status(bool connected, bool portal, const char *ip,
     if (s_net == NULL || s_bat == NULL) {   // UI se neinicializovalo
         return;
     }
-    if (!lvgl_port_lock(0)) {
+    if (!lvgl_port_lock(50)) {   // timeout - radeji preskoc update nez zaseknout task
         return;
     }
     char buf[128];
@@ -154,7 +154,7 @@ void ui_set_activity(const char *text)
     if (s_trans == NULL) {
         return;
     }
-    if (!lvgl_port_lock(0)) {
+    if (!lvgl_port_lock(50)) {   // timeout - radeji preskoc update nez zaseknout task
         return;
     }
     lv_label_set_text(s_trans, text != NULL ? text : "");
@@ -166,7 +166,7 @@ void ui_set_pending(int n)
     if (s_queue == NULL) {
         return;
     }
-    if (!lvgl_port_lock(0)) {
+    if (!lvgl_port_lock(50)) {   // timeout - radeji preskoc update nez zaseknout task
         return;
     }
     if (n > 0) {
@@ -184,7 +184,7 @@ void ui_show_recording(bool recording, uint32_t seconds)
     if (s_rec == NULL) {   // UI se neinicializovalo
         return;
     }
-    if (!lvgl_port_lock(0)) {
+    if (!lvgl_port_lock(50)) {   // timeout - radeji preskoc update nez zaseknout task
         return;
     }
     if (recording) {

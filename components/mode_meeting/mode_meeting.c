@@ -176,6 +176,11 @@ static void worker_task(void *arg)
     (void)arg;
     ESP_LOGI(TAG, "worker task running (ready=%d)", s_ready);
     while (true) {
+        // Nahravani ma prednost - neupload-uj behem nej (omezi soubeh SD/HTTP).
+        if (s_active[0] != '\0') {
+            vTaskDelay(pdMS_TO_TICKS(500));
+            continue;
+        }
         char path[96];
         int pending = 0;
         if (s_ready && find_pending(path, sizeof(path), &pending)) {
@@ -198,7 +203,7 @@ static void worker_task(void *arg)
 void mode_meeting_start_worker(void)
 {
     if (s_worker == NULL) {
-        BaseType_t r = xTaskCreate(worker_task, "transc", 8192, NULL, 3, &s_worker);
+        BaseType_t r = xTaskCreate(worker_task, "transc", 12288, NULL, 3, &s_worker);
         ESP_LOGI(TAG, "worker start: %s (heap %u)",
                  (r == pdPASS) ? "OK" : "FAILED", (unsigned)esp_get_free_heap_size());
     }

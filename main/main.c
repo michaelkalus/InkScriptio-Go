@@ -15,6 +15,8 @@
 #include <dirent.h>
 #include <stdbool.h>
 
+#include <strings.h>        // strcasecmp/strncasecmp (case-insensitive parsing)
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -90,9 +92,18 @@ static int next_rec_index(void)
     if (d != NULL) {
         struct dirent *e;
         while ((e = readdir(d)) != NULL) {
-            int n = 0;
-            if (sscanf(e->d_name, "rec_%d.wav", &n) == 1 && n > max_idx) {
-                max_idx = n;
+            // POZOR: FATFS bez LFN (CONFIG_FATFS_LFN_NONE) vraci 8.3 nazvy
+            // VELKYMI pismeny (REC_0001.WAV), takze parsuj case-insensitivne -
+            // stejne jako find_pending/has_transcript. Case-sensitive sscanf
+            // "rec_%d.wav" tady selhaval -> index se vzdy vracel 1 -> nahravky
+            // se pretiraly (rec_0001...) a stary .txt je pak workeru skryl.
+            size_t L = strlen(e->d_name);
+            if (L > 8 && strncasecmp(e->d_name, "rec_", 4) == 0 &&
+                strcasecmp(e->d_name + L - 4, ".wav") == 0) {
+                int n = atoi(e->d_name + 4);
+                if (n > max_idx) {
+                    max_idx = n;
+                }
             }
         }
         closedir(d);
