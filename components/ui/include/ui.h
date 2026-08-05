@@ -12,10 +12,14 @@ extern "C" {
 #endif
 
 // Inicializace LVGL portu + status obrazovky (po hal_display_init()).
-esp_err_t ui_init(void);
+// left_handed = true -> tlacitka vlevo (levak), false -> vpravo (pravak).
+esp_err_t ui_init(bool left_handed);
 
 // Aktualizace status radku (thread-safe, bere si LVGL lock).
-void ui_set_status(bool wifi_connected, const char *ip, int battery_pct, bool charging);
+// portal=true -> setup rezim: zobrazi SSID/heslo/IP portalu (ap_ssid/ap_pass).
+void ui_set_status(bool connected, bool portal, const char *ip,
+                   const char *ap_ssid, const char *ap_pass,
+                   int battery_pct, bool charging);
 
 // Indikace nahravani.
 void ui_show_recording(bool recording);

@@ -18,7 +18,6 @@ static const char *TAG = "svc_wifi";
 #define NVS_NS          "wificfg"
 #define NVS_KEY_SSID    "ssid"
 #define NVS_KEY_PASS    "pass"
-#define AP_SSID         "AI-NOTER-SETUP"
 #define STA_MAX_RETRY   5
 #define STA_TIMEOUT_MS  15000
 
@@ -30,6 +29,8 @@ static svc_wifi_state_t s_state = SVC_WIFI_DISCONNECTED;
 static httpd_handle_t s_httpd = NULL;
 static int s_retry = 0;
 static bool s_started = false;   // esp_wifi_start() uz probehl
+
+static void start_httpd(void);   // forward decl (spousti se v STA i portal rezimu)
 
 // ---------------- NVS credentials ----------------
 
@@ -129,6 +130,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         s_retry = 0;
         s_state = SVC_WIFI_CONNECTED;
         xEventGroupSetBits(s_events, BIT_CONNECTED);
+        start_httpd();   // web server dostupny i po pripojeni k WiFi (STA IP)
     }
 }
 
@@ -232,6 +234,27 @@ static void urldecode(char *s)
 static esp_err_t root_get_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html");
+
+    // Pripojeno k WiFi (STA) -> jednoducha home page (ne scan/setup form).
+    if (s_state != SVC_WIFI_PROVISIONING) {
+        char ip[16] = "?";
+        svc_wifi_get_ip(ip, sizeof(ip));
+        httpd_resp_sendstr_chunk(req,
+            "<!DOCTYPE html><html><head><meta charset=utf-8>"
+            "<meta name=viewport content='width=device-width,initial-scale=1'>"
+            "<title>AI-NOTER</title></head><body><h2>AI-NOTER</h2>"
+            "Pripojeno k WiFi.<br>IP: ");
+        httpd_resp_sendstr_chunk(req, ip);
+        httpd_resp_sendstr_chunk(req,
+            "<p>Sprava nahravek a prepisu: pripravuje se.</p>"
+            "<form method=POST action=/reconfig>"
+            "<button>Zmenit WiFi</button></form>"
+            "</body></html>");
+        httpd_resp_sendstr_chunk(req, NULL);
+        return ESP_OK;
+    }
+
+    // Provisioning (AP) -> scan okolnich siti + setup formular.
     httpd_resp_sendstr_chunk(req,
         "<!DOCTYPE html><html><head><meta charset=utf-8>"
         "<meta name=viewport content='width=device-width,initial-scale=1'>"
@@ -266,7 +289,10 @@ static esp_err_t root_get_handler(httpd_req_t *req)
 
     httpd_resp_sendstr_chunk(req,
         "</datalist><br>"
-        "Heslo:<br><input name=pass type=password><br><br>"
+        "Heslo:<br><input id=pw name=pass type=password><br>"
+        "<label><input type=checkbox "
+        "onclick=\"document.getElementById('pw').type=this.checked?'text':'password'\">"
+        " Zobrazit heslo</label><br><br>"
         "<button>Ulozit</button></form></body></html>");
     httpd_resp_sendstr_chunk(req, NULL);
     return ESP_OK;
@@ -335,18 +361,34 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// Home page "Zmenit WiFi" -> smaz credentials a restartuj (nabootuje do portalu).
+static esp_err_t reconfig_post_handler(httpd_req_t *req)
+{
+    svc_wifi_clear_credentials();
+    ESP_LOGI(TAG, "reconfig requested, clearing WiFi + restart");
+    httpd_resp_send(req, "<html><body>WiFi vymazana. Zarizeni se restartuje do setup rezimu...</body></html>",
+                    HTTPD_RESP_USE_STRLEN);
+    xTaskCreate(restart_task, "restart", 2048, NULL, 5, NULL);
+    return ESP_OK;
+}
+
 static void start_httpd(void)
 {
+    if (s_httpd != NULL) {   // idempotentni - bezi v STA i portal rezimu
+        return;
+    }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.stack_size = 8192;   // root handler ma na stacku ~1,6 kB scan bufferu
     if (httpd_start(&s_httpd, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "httpd_start failed");
         return;
     }
-    httpd_uri_t root = { .uri = "/",     .method = HTTP_GET,  .handler = root_get_handler };
-    httpd_uri_t save = { .uri = "/save", .method = HTTP_POST, .handler = save_post_handler };
+    httpd_uri_t root     = { .uri = "/",         .method = HTTP_GET,  .handler = root_get_handler };
+    httpd_uri_t save     = { .uri = "/save",     .method = HTTP_POST, .handler = save_post_handler };
+    httpd_uri_t reconfig = { .uri = "/reconfig", .method = HTTP_POST, .handler = reconfig_post_handler };
     httpd_register_uri_handler(s_httpd, &root);
     httpd_register_uri_handler(s_httpd, &save);
+    httpd_register_uri_handler(s_httpd, &reconfig);
 }
 
 esp_err_t svc_wifi_start_portal(void)
@@ -361,11 +403,12 @@ esp_err_t svc_wifi_start_portal(void)
     esp_wifi_set_config(WIFI_IF_STA, &empty);
 
     wifi_config_t ap = {0};
-    strncpy((char *)ap.ap.ssid, AP_SSID, sizeof(ap.ap.ssid) - 1);
-    ap.ap.ssid_len       = strlen(AP_SSID);
+    strncpy((char *)ap.ap.ssid, SVC_WIFI_AP_SSID, sizeof(ap.ap.ssid) - 1);
+    strncpy((char *)ap.ap.password, SVC_WIFI_AP_PASS, sizeof(ap.ap.password) - 1);
+    ap.ap.ssid_len       = strlen(SVC_WIFI_AP_SSID);
     ap.ap.channel        = 1;
     ap.ap.max_connection = 4;
-    ap.ap.authmode       = WIFI_AUTH_OPEN;
+    ap.ap.authmode       = WIFI_AUTH_WPA2_PSK;
 
     // APSTA: AP pro portal + STA aktivni kvuli skenovani okolnich siti.
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
@@ -374,7 +417,8 @@ esp_err_t svc_wifi_start_portal(void)
     s_started = true;
 
     start_httpd();
-    ESP_LOGI(TAG, "provisioning portal: connect to '%s', open http://192.168.4.1", AP_SSID);
+    ESP_LOGI(TAG, "provisioning portal: connect to '%s' (heslo %s), open http://192.168.4.1",
+             SVC_WIFI_AP_SSID, SVC_WIFI_AP_PASS);
     return ESP_OK;
 }
 

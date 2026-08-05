@@ -18,6 +18,11 @@
 // Konfiguracni soubor na SD karte (prepise vychozi/NVS credentials).
 #define SVC_WIFI_CONFIG_FILE   "/sdcard/wifi.txt"
 
+// SoftAP provisioning portal - nazev a heslo (WPA2, min 8 znaku).
+// Zobrazuje se na displeji v setup rezimu, at je uzivatel vidi.
+#define SVC_WIFI_AP_SSID       "AI-NOTER-SETUP"
+#define SVC_WIFI_AP_PASS       "noter1234"
+
 #ifdef __cplusplus
 extern "C" {
 #endif

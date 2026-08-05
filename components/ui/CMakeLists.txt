@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "ui.c"
+    SRCS "ui.c" "ui_logo.c"
     INCLUDE_DIRS "include"
     REQUIRES hal_display esp_lvgl_port lvgl
 )

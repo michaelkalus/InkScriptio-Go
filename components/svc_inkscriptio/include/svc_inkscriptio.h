@@ -26,6 +26,7 @@ typedef struct {
     char base_url[128];   // bez koncoveho lomitka, napr. "https://ink.example.cz"
     char token[96];       // Bearer token
     char device_id[32];
+    char language[8];     // "cs" / "en" ... (vychozi "cs"); ISO 639-1 pro Whisper
 } svc_inkscriptio_cfg_t;
 
 typedef enum {

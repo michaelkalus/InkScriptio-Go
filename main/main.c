@@ -11,6 +11,7 @@
 // Viz roadmap.md a documentation.md.
 
 #include <stdio.h>
+#include <string.h>
 #include <dirent.h>
 #include <stdbool.h>
 
@@ -95,6 +96,27 @@ static int next_rec_index(void)
     return max_idx + 1;
 }
 
+// Orientace displeje: vychozi levak (tlacitka vlevo, text vzhuru spravne).
+// Pravak (orientation=right) je 180° flip - cislitelny jen kdyz desku fyzicky
+// otocis o 180° (tlacitka na pravou hranu). Prepis pres /sdcard/device.txt.
+static bool read_orientation_left(void)
+{
+    bool left = true;   // vychozi levak
+    FILE *f = fopen(HAL_STORAGE_MOUNT_POINT "/device.txt", "r");
+    if (f != NULL) {
+        char line[64];
+        while (fgets(line, sizeof(line), f) != NULL) {
+            line[strcspn(line, "\r\n")] = '\0';
+            if (strncmp(line, "orientation=", 12) == 0) {
+                left = (strcmp(line + 12, "left") == 0);
+            }
+        }
+        fclose(f);
+    }
+    ESP_LOGI(TAG, "orientation: %s-handed", left ? "left" : "right");
+    return left;
+}
+
 static void rec_task(void *arg)
 {
     (void)arg;
@@ -121,7 +143,9 @@ static void status_task(void *arg)
         bool chg = hal_power_is_charging();
 
         char ip[16] = "-";
-        bool connected = (svc_wifi_state() == SVC_WIFI_CONNECTED);
+        svc_wifi_state_t wst = svc_wifi_state();
+        bool connected = (wst == SVC_WIFI_CONNECTED);
+        bool portal = (wst == SVC_WIFI_PROVISIONING);
         svc_wifi_get_ip(ip, sizeof(ip));
 
         hal_imu_data_t imu;
@@ -133,7 +157,7 @@ static void status_task(void *arg)
                      pct, v, chg, svc_wifi_state(), ip);
         }
 
-        ui_set_status(connected, ip, pct, chg);
+        ui_set_status(connected, portal, ip, SVC_WIFI_AP_SSID, SVC_WIFI_AP_PASS, pct, chg);
         vTaskDelay(pdMS_TO_TICKS(2000));
     }
 }
@@ -143,9 +167,14 @@ void app_main(void)
     // Ulozici vrstva (NVS pro konfiguraci)
     hal_storage_nvs_init();
 
-    // Displej + LVGL UI (podsvit az po UI, ať nesviti sum z GRAM)
+    // Panel bring-up (podsvit az po ui_init, ať nesviti sum z GRAM)
     ESP_ERROR_CHECK(hal_display_init());
-    if (ui_init() != ESP_OK) {
+
+    // SD karta (nekriticka) - mountujeme pred ui_init kvuli nacteni orientace
+    hal_storage_sdcard_mount();
+
+    // LVGL UI s orientaci dle /sdcard/device.txt (vychozi levak)
+    if (ui_init(read_orientation_left()) != ESP_OK) {
         ESP_LOGE(TAG, "ui_init failed");
     }
     hal_display_backlight_set(80);
@@ -164,9 +193,6 @@ void app_main(void)
 
     // Napajeni / baterie
     hal_power_init();
-
-    // SD karta (nekriticka - pokracujeme i bez ni)
-    hal_storage_sdcard_mount();
 
     // Tasky spustime PRED (potenc. dlouho blokujicim) WiFi startem, aby displej
     // i nahravani fungovaly hned.
