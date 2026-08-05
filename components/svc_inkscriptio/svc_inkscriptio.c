@@ -8,6 +8,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "cJSON.h"
+#include "fsutil.h"
 
 static const char *TAG = "svc_inkscriptio";
 
@@ -339,10 +340,8 @@ esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *stat
     if (*status == SVC_TRANSCRIBE_DONE && transcript_out_path != NULL) {
         cJSON *jt = cJSON_GetObjectItem(j, "transcript");
         if (cJSON_IsString(jt) && jt->valuestring != NULL) {
-            FILE *tf = fopen(transcript_out_path, "w");
-            if (tf != NULL) {
-                fputs(jt->valuestring, tf);
-                fclose(tf);
+            size_t tlen = strlen(jt->valuestring);
+            if (fsutil_write_atomic(transcript_out_path, jt->valuestring, tlen) == ESP_OK) {
                 ESP_LOGI(TAG, "transcript saved -> %s", transcript_out_path);
             } else {
                 ESP_LOGE(TAG, "cannot write transcript to %s", transcript_out_path);
