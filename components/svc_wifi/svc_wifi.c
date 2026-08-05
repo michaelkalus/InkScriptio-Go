@@ -331,12 +331,29 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
                 struct stat tst;
                 bool done = (stat(txtpath, &tst) == 0);
 
+                // Odpovidajici .err (prepis selhal, dale se nezkousi)?
+                char errname[300];
+                strlcpy(errname, e->d_name, sizeof(errname));
+                size_t el = strlen(errname);
+                if (el > 4) {
+                    strcpy(errname + el - 4, ".err");
+                }
+                char errpath[320];
+                snprintf(errpath, sizeof(errpath), "/sdcard/%s", errname);
+                struct stat est;
+                bool failed = (!done && stat(errpath, &est) == 0);
+
                 char line[1024];
                 if (done) {
                     snprintf(line, sizeof(line),
                              "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
                              "<a href=\"/rec?f=%s\">prepis</a></li>",
                              e->d_name, e->d_name, kb, txtname);
+                } else if (failed) {
+                    snprintf(line, sizeof(line),
+                             "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
+                             "<i>prepis selhal</i></li>",
+                             e->d_name, e->d_name, kb);
                 } else {
                     snprintf(line, sizeof(line),
                              "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
