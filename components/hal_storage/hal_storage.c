@@ -1,0 +1,75 @@
+#include "hal_storage.h"
+
+#include "esp_vfs_fat.h"
+#include "sdmmc_cmd.h"
+#include "driver/sdmmc_host.h"
+#include "nvs_flash.h"
+#include "esp_log.h"
+
+static const char *TAG = "hal_storage";
+static sdmmc_card_t *s_card = NULL;
+
+esp_err_t hal_storage_nvs_init(void)
+{
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGW(TAG, "NVS needs erase, re-initializing");
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "nvs_flash_init failed: %s", esp_err_to_name(err));
+    }
+    return err;
+}
+
+esp_err_t hal_storage_sdcard_mount(void)
+{
+    if (s_card != NULL) {
+        return ESP_OK;
+    }
+    esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {
+        .format_if_mount_failed = false,
+        .max_files              = 5,
+        .allocation_unit_size   = 16 * 1024,
+    };
+
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+
+    sdmmc_slot_config_t slot = {
+        .clk   = HAL_STORAGE_PIN_SD_CLK,
+        .cmd   = HAL_STORAGE_PIN_SD_CMD,
+        .d0    = HAL_STORAGE_PIN_SD_D0,
+        .d1    = HAL_STORAGE_PIN_SD_D1,
+        .d2    = HAL_STORAGE_PIN_SD_D2,
+        .d3    = HAL_STORAGE_PIN_SD_D3,
+        .cd    = SDMMC_SLOT_NO_CD,
+        .wp    = SDMMC_SLOT_NO_WP,
+        .width = 4,
+        .flags = SDMMC_SLOT_FLAG_INTERNAL_PULLUP,
+    };
+
+    esp_err_t err = esp_vfs_fat_sdmmc_mount(HAL_STORAGE_MOUNT_POINT, &host,
+                                            &slot, &mount_cfg, &s_card);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "SD mount failed: %s (karta vlozena? pull-upy?)", esp_err_to_name(err));
+        s_card = NULL;
+        return err;
+    }
+    ESP_LOGI(TAG, "SD mounted at %s", HAL_STORAGE_MOUNT_POINT);
+    sdmmc_card_print_info(stdout, s_card);
+    return ESP_OK;
+}
+
+bool hal_storage_sdcard_mounted(void)
+{
+    return s_card != NULL;
+}
+
+uint64_t hal_storage_sdcard_size(void)
+{
+    if (s_card == NULL) {
+        return 0;
+    }
+    return ((uint64_t)s_card->csd.capacity) * s_card->csd.sector_size;
+}

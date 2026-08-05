@@ -1,0 +1,307 @@
+#include "svc_inkscriptio.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+#include "esp_http_client.h"
+#include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "cJSON.h"
+
+static const char *TAG = "svc_inkscriptio";
+
+#define MULTIPART_BOUNDARY  "----ainoterBOUNDARY7MA4YWxkTrZu0gW"
+#define HTTP_TIMEOUT_MS     30000
+// Strop odpovedi pri pollu (transcript se cte do PSRAM, pak zapise na SD).
+#define POLL_RESP_CAP       (64 * 1024)
+
+static svc_inkscriptio_cfg_t s_cfg;
+static bool s_cfg_set = false;
+
+// ---------------- Konfigurace ----------------
+
+esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
+{
+    if (cfg == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    FILE *f = fopen("/sdcard/server.txt", "r");
+    if (f == NULL) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    memset(cfg, 0, sizeof(*cfg));
+    char line[256];
+    while (fgets(line, sizeof(line), f) != NULL) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (strncmp(line, "url=", 4) == 0) {
+            strlcpy(cfg->base_url, line + 4, sizeof(cfg->base_url));
+        } else if (strncmp(line, "token=", 6) == 0) {
+            strlcpy(cfg->token, line + 6, sizeof(cfg->token));
+        } else if (strncmp(line, "device_id=", 10) == 0) {
+            strlcpy(cfg->device_id, line + 10, sizeof(cfg->device_id));
+        } else if (strncmp(line, "provider=", 9) == 0) {
+            // Zatim jen InkScriptio; ostatni hodnoty jsou rezervovane (roadmap).
+            cfg->provider = SVC_PROVIDER_INKSCRIPTIO;
+        }
+    }
+    fclose(f);
+
+    // Odstran koncove lomitko z base_url.
+    size_t n = strlen(cfg->base_url);
+    if (n > 0 && cfg->base_url[n - 1] == '/') {
+        cfg->base_url[n - 1] = '\0';
+    }
+    return (cfg->base_url[0] != '\0') ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
+esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg)
+{
+    if (cfg == NULL || cfg->base_url[0] == '\0') {
+        return ESP_ERR_INVALID_ARG;
+    }
+    s_cfg = *cfg;
+    s_cfg_set = true;
+    ESP_LOGI(TAG, "init: provider=%d url=%s", s_cfg.provider, s_cfg.base_url);
+    return ESP_OK;
+}
+
+// ---------------- Pomocne ----------------
+
+static void set_auth_header(esp_http_client_handle_t c)
+{
+    char auth[128];
+    snprintf(auth, sizeof(auth), "Bearer %s", s_cfg.token);
+    esp_http_client_set_header(c, "Authorization", auth);
+}
+
+// ---------------- Ping ----------------
+
+esp_err_t svc_inkscriptio_ping(void)
+{
+    if (!s_cfg_set) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    char url[192];
+    snprintf(url, sizeof(url), "%s/api/device/ping", s_cfg.base_url);
+    esp_http_client_config_t hc = {
+        .url               = url,
+        .method            = HTTP_METHOD_GET,
+        .timeout_ms        = HTTP_TIMEOUT_MS,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+    };
+    esp_http_client_handle_t c = esp_http_client_init(&hc);
+    set_auth_header(c);
+    esp_err_t err = esp_http_client_perform(c);
+    int code = esp_http_client_get_status_code(c);
+    esp_http_client_cleanup(c);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "ping failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    return (code == 200) ? ESP_OK : ESP_FAIL;
+}
+
+// ---------------- Upload ----------------
+
+esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
+                                 char *out_job_id, size_t out_len)
+{
+    if (!s_cfg_set) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    struct stat st;
+    if (stat(wav_path, &st) != 0) {
+        ESP_LOGE(TAG, "stat('%s') failed", wav_path);
+        return ESP_FAIL;
+    }
+    long fsize = st.st_size;
+    FILE *f = fopen(wav_path, "rb");
+    if (f == NULL) {
+        return ESP_FAIL;
+    }
+    const char *fname = strrchr(wav_path, '/');
+    fname = (fname != NULL) ? fname + 1 : wav_path;
+
+    // meta JSON (duration z velikosti PCM: (fsize-44)/32000 B/s)
+    long dur = (fsize > 44) ? (fsize - 44) / 32000 : 0;
+    char meta[288];
+    if (title != NULL && title[0] != '\0') {
+        snprintf(meta, sizeof(meta),
+                 "{\"device_id\":\"%s\",\"duration_s\":%ld,\"sample_rate\":16000,"
+                 "\"channels\":1,\"codec\":\"wav_pcm_s16le\",\"title\":\"%s\"}",
+                 s_cfg.device_id, dur, title);
+    } else {
+        snprintf(meta, sizeof(meta),
+                 "{\"device_id\":\"%s\",\"duration_s\":%ld,\"sample_rate\":16000,"
+                 "\"channels\":1,\"codec\":\"wav_pcm_s16le\"}",
+                 s_cfg.device_id, dur);
+    }
+
+    char pre[512];
+    int pre_len = snprintf(pre, sizeof(pre),
+        "--" MULTIPART_BOUNDARY "\r\n"
+        "Content-Disposition: form-data; name=\"meta\"\r\n"
+        "Content-Type: application/json\r\n\r\n%s\r\n"
+        "--" MULTIPART_BOUNDARY "\r\n"
+        "Content-Disposition: form-data; name=\"audio\"; filename=\"%s\"\r\n"
+        "Content-Type: audio/wav\r\n\r\n",
+        meta, fname);
+    char epi[64];
+    int epi_len = snprintf(epi, sizeof(epi), "\r\n--" MULTIPART_BOUNDARY "--\r\n");
+    int content_len = pre_len + (int)fsize + epi_len;
+
+    char url[192];
+    snprintf(url, sizeof(url), "%s/api/device/recordings", s_cfg.base_url);
+    esp_http_client_config_t hc = {
+        .url               = url,
+        .method            = HTTP_METHOD_POST,
+        .timeout_ms        = HTTP_TIMEOUT_MS,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+    };
+    esp_http_client_handle_t c = esp_http_client_init(&hc);
+    set_auth_header(c);
+    esp_http_client_set_header(c, "Content-Type",
+                               "multipart/form-data; boundary=" MULTIPART_BOUNDARY);
+
+    esp_err_t err = esp_http_client_open(c, content_len);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "http open failed: %s", esp_err_to_name(err));
+        fclose(f);
+        esp_http_client_cleanup(c);
+        return err;
+    }
+
+    esp_http_client_write(c, pre, pre_len);
+    uint8_t buf[2048];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        if (esp_http_client_write(c, (const char *)buf, n) < 0) {
+            err = ESP_FAIL;
+            break;
+        }
+    }
+    fclose(f);
+    if (err == ESP_OK) {
+        esp_http_client_write(c, epi, epi_len);
+    }
+
+    char resp[512] = {0};
+    int code = -1;
+    if (err == ESP_OK) {
+        esp_http_client_fetch_headers(c);
+        code = esp_http_client_get_status_code(c);
+        esp_http_client_read_response(c, resp, sizeof(resp) - 1);
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+
+    if (err != ESP_OK) {
+        return err;
+    }
+    if (code < 200 || code >= 300) {
+        ESP_LOGE(TAG, "upload HTTP %d: %s", code, resp);
+        return ESP_FAIL;
+    }
+
+    // vytazeni job_id z odpovedi
+    cJSON *j = cJSON_Parse(resp);
+    if (j == NULL) {
+        return ESP_FAIL;
+    }
+    esp_err_t ret = ESP_FAIL;
+    cJSON *jid = cJSON_GetObjectItem(j, "job_id");
+    if (cJSON_IsString(jid) && out_job_id != NULL) {
+        strlcpy(out_job_id, jid->valuestring, out_len);
+        ret = ESP_OK;
+    }
+    cJSON_Delete(j);
+    ESP_LOGI(TAG, "upload OK, job_id=%s", (ret == ESP_OK) ? out_job_id : "?");
+    return ret;
+}
+
+// ---------------- Poll ----------------
+
+static svc_transcribe_status_t status_from_str(const char *s)
+{
+    if (s == NULL)                       return SVC_TRANSCRIBE_UNKNOWN;
+    if (strcmp(s, "queued") == 0)        return SVC_TRANSCRIBE_QUEUED;
+    if (strcmp(s, "processing") == 0)    return SVC_TRANSCRIBE_PROCESSING;
+    if (strcmp(s, "done") == 0)          return SVC_TRANSCRIBE_DONE;
+    if (strcmp(s, "error") == 0)         return SVC_TRANSCRIBE_ERROR;
+    return SVC_TRANSCRIBE_UNKNOWN;
+}
+
+esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *status,
+                               const char *transcript_out_path)
+{
+    if (!s_cfg_set || job_id == NULL || status == NULL) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *status = SVC_TRANSCRIBE_UNKNOWN;
+
+    char url[224];
+    snprintf(url, sizeof(url), "%s/api/device/recordings/%s", s_cfg.base_url, job_id);
+    esp_http_client_config_t hc = {
+        .url               = url,
+        .method            = HTTP_METHOD_GET,
+        .timeout_ms        = HTTP_TIMEOUT_MS,
+        .crt_bundle_attach = esp_crt_bundle_attach,
+    };
+    esp_http_client_handle_t c = esp_http_client_init(&hc);
+    set_auth_header(c);
+
+    // Odpoved (vc. transcriptu) muze byt velka -> buffer v PSRAM.
+    char *resp = heap_caps_malloc(POLL_RESP_CAP, MALLOC_CAP_SPIRAM);
+    if (resp == NULL) {
+        resp = heap_caps_malloc(POLL_RESP_CAP, MALLOC_CAP_DEFAULT);
+    }
+    if (resp == NULL) {
+        esp_http_client_cleanup(c);
+        return ESP_ERR_NO_MEM;
+    }
+
+    esp_err_t err = esp_http_client_open(c, 0);
+    int read_len = 0;
+    if (err == ESP_OK) {
+        esp_http_client_fetch_headers(c);
+        read_len = esp_http_client_read_response(c, resp, POLL_RESP_CAP - 1);
+        if (read_len >= 0) {
+            resp[read_len] = '\0';
+        }
+    }
+    int code = esp_http_client_get_status_code(c);
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+
+    if (err != ESP_OK || code < 200 || code >= 300 || read_len < 0) {
+        ESP_LOGW(TAG, "poll failed (err=%s, HTTP %d)", esp_err_to_name(err), code);
+        free(resp);
+        return ESP_FAIL;
+    }
+
+    cJSON *j = cJSON_Parse(resp);
+    free(resp);
+    if (j == NULL) {
+        return ESP_FAIL;
+    }
+    cJSON *jstatus = cJSON_GetObjectItem(j, "status");
+    *status = status_from_str(cJSON_IsString(jstatus) ? jstatus->valuestring : NULL);
+
+    // Ulozeni prepisu na SD, kdyz je hotovo.
+    if (*status == SVC_TRANSCRIBE_DONE && transcript_out_path != NULL) {
+        cJSON *jt = cJSON_GetObjectItem(j, "transcript");
+        if (cJSON_IsString(jt) && jt->valuestring != NULL) {
+            FILE *tf = fopen(transcript_out_path, "w");
+            if (tf != NULL) {
+                fputs(jt->valuestring, tf);
+                fclose(tf);
+                ESP_LOGI(TAG, "transcript saved -> %s", transcript_out_path);
+            } else {
+                ESP_LOGE(TAG, "cannot write transcript to %s", transcript_out_path);
+            }
+        }
+    }
+    cJSON_Delete(j);
+    return ESP_OK;
+}

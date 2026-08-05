@@ -1,0 +1,6 @@
+# Name,   Type, SubType, Offset,   Size
+# Vlastni tabulka - app 3 MB (LVGL + audio + wifi se do vychozich 1 MB nevejde).
+# Flash 16 MB, takze je misto s rezervou (napr. pro OTA v budoucnu).
+nvs,      data, nvs,     0x9000,   0x6000
+phy_init, data, phy,     0xf000,   0x1000
+factory,  app,  factory, 0x10000,  0x300000
