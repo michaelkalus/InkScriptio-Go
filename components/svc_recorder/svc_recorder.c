@@ -32,6 +32,8 @@ _Static_assert(sizeof(wav_header_t) == 44, "WAV header must be 44 bytes");
 static FILE *s_f = NULL;
 static uint8_t *s_buf = NULL;
 static uint32_t s_written = 0;
+static char s_finalpath[300];
+static char s_partpath[300];
 
 static wav_header_t wav_header_make(uint32_t data_size)
 {
@@ -61,9 +63,13 @@ esp_err_t svc_recorder_start(const char *path)
     if (path == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    s_f = fopen(path, "wb");
+    if (snprintf(s_finalpath, sizeof(s_finalpath), "%s", path) >= (int)sizeof(s_finalpath) ||
+        snprintf(s_partpath,  sizeof(s_partpath),  "%s.part", path) >= (int)sizeof(s_partpath)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    s_f = fopen(s_partpath, "wb");
     if (s_f == NULL) {
-        ESP_LOGE(TAG, "fopen('%s') failed (SD namontovana?)", path);
+        ESP_LOGE(TAG, "fopen('%s') failed (SD namontovana?)", s_partpath);
         return ESP_FAIL;
     }
     wav_header_t hdr = wav_header_make(0);
@@ -84,7 +90,7 @@ esp_err_t svc_recorder_start(const char *path)
     size_t discard = 0;
     hal_audio_read(s_buf, REC_CHUNK, &discard);
 
-    ESP_LOGI(TAG, "recording -> %s", path);
+    ESP_LOGI(TAG, "recording -> %s", s_partpath);
     return ESP_OK;
 }
 
@@ -120,8 +126,12 @@ esp_err_t svc_recorder_stop(void)
         heap_caps_free(s_buf);
         s_buf = NULL;
     }
-    ESP_LOGI(TAG, "WAV saved: %u B PCM (%.1f s)",
-             (unsigned)s_written, (float)s_written / HAL_AUDIO_BYTES_PER_SEC);
+    if (rename(s_partpath, s_finalpath) != 0) {
+        ESP_LOGE(TAG, "rename %s -> %s failed", s_partpath, s_finalpath);
+        return ESP_FAIL;
+    }
+    ESP_LOGI(TAG, "WAV saved: %s (%u B PCM, %.1f s)",
+             s_finalpath, (unsigned)s_written, (float)s_written / HAL_AUDIO_BYTES_PER_SEC);
     return ESP_OK;
 }
 
