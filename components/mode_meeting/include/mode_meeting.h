@@ -18,9 +18,15 @@ esp_err_t mode_meeting_init(void);
 // True kdyz je server nakonfigurovany (lze nahravat + posilat).
 bool mode_meeting_ready(void);
 
-// Zpracuje hotovou nahravku: upload -> polling -> ulozeni prepisu jako .txt.
-// Blokujici (prepis muze trvat minuty). Aktualizuje UI stav.
-esp_err_t mode_meeting_process(const char *wav_path);
+// Spusti background worker, ktery zpracovava frontu nahravek na SD
+// (.wav bez .txt = ceka na prepis). Nahravani tim neni blokovane.
+void mode_meeting_start_worker(void);
+
+// Probudi worker (volat po dokonceni nahravky).
+void mode_meeting_notify(void);
+
+// Oznami prave nahravany soubor, at ho worker preskoci (NULL = zadny).
+void mode_meeting_set_active(const char *wav_path);
 
 #ifdef __cplusplus
 }

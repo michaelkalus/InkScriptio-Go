@@ -318,10 +318,31 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
                 snprintf(path, sizeof(path), "/sdcard/%s", e->d_name);
                 struct stat st;
                 long kb = (stat(path, &st) == 0) ? (long)(st.st_size / 1024) : 0;
-                char line[640];
-                snprintf(line, sizeof(line),
-                         "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB)</li>",
-                         e->d_name, e->d_name, kb);
+
+                // Odpovidajici .txt (prepis hotov)?
+                char txtname[300];
+                strlcpy(txtname, e->d_name, sizeof(txtname));
+                size_t tl = strlen(txtname);
+                if (tl > 4) {
+                    strcpy(txtname + tl - 4, ".txt");
+                }
+                char txtpath[320];
+                snprintf(txtpath, sizeof(txtpath), "/sdcard/%s", txtname);
+                struct stat tst;
+                bool done = (stat(txtpath, &tst) == 0);
+
+                char line[1024];
+                if (done) {
+                    snprintf(line, sizeof(line),
+                             "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
+                             "<a href=\"/rec?f=%s\">prepis</a></li>",
+                             e->d_name, e->d_name, kb, txtname);
+                } else {
+                    snprintf(line, sizeof(line),
+                             "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
+                             "<i>ceka na prepis</i></li>",
+                             e->d_name, e->d_name, kb);
+                }
                 httpd_resp_sendstr_chunk(req, line);
             }
         }
@@ -356,7 +377,13 @@ static esp_err_t download_get_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "not found");
         return ESP_FAIL;
     }
-    httpd_resp_set_type(req, "application/octet-stream");
+    // .txt = prepis -> zobraz v prohlizeci; jinak stazeni.
+    const char *ext = strrchr(fname, '.');
+    if (ext != NULL && strcasecmp(ext, ".txt") == 0) {
+        httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    } else {
+        httpd_resp_set_type(req, "application/octet-stream");
+    }
     char *buf = malloc(4096);
     if (buf != NULL) {
         size_t r;

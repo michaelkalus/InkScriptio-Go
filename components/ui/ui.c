@@ -17,7 +17,9 @@ extern const lv_img_dsc_t ui_logo;   // ui_logo.c (generovano)
 static lv_obj_t *s_main = NULL;      // status obrazovka
 static lv_obj_t *s_splash = NULL;    // uvodni logo
 static lv_obj_t *s_title = NULL;
-static lv_obj_t *s_rec = NULL;
+static lv_obj_t *s_rec = NULL;       // REC (nahravani)
+static lv_obj_t *s_trans = NULL;     // stav prepisu (UPLOAD/PREPIS/HOTOVO)
+static lv_obj_t *s_queue = NULL;     // pocet cekajicich na prepis (fronta)
 static lv_obj_t *s_net = NULL;
 static lv_obj_t *s_bat = NULL;
 
@@ -76,6 +78,18 @@ esp_err_t ui_init(bool left_handed)
     lv_label_set_text(s_rec, "");
     lv_obj_set_style_text_color(s_rec, lv_color_hex(0xFF4040), 0);
     lv_obj_align(s_rec, LV_ALIGN_CENTER, 0, -6);
+
+    // Stav prepisu - samostatny radek pod titulkem (nezavisly na REC).
+    s_trans = lv_label_create(s_main);
+    lv_label_set_text(s_trans, "");
+    lv_obj_set_style_text_color(s_trans, lv_color_hex(0xE6DC3C), 0);
+    lv_obj_align(s_trans, LV_ALIGN_TOP_MID, 0, 50);
+
+    // Fronta cekajicich na prepis (vpravo nahore).
+    s_queue = lv_label_create(s_main);
+    lv_label_set_text(s_queue, "");
+    lv_obj_set_style_text_color(s_queue, lv_color_hex(0xE6DC3C), 0);
+    lv_obj_align(s_queue, LV_ALIGN_TOP_RIGHT, -6, 4);
 
     s_net = lv_label_create(s_main);
     lv_label_set_text(s_net, "WIFI ...");
@@ -137,13 +151,31 @@ void ui_set_status(bool connected, bool portal, const char *ip,
 
 void ui_set_activity(const char *text)
 {
-    if (s_rec == NULL) {
+    if (s_trans == NULL) {
         return;
     }
     if (!lvgl_port_lock(0)) {
         return;
     }
-    lv_label_set_text(s_rec, text != NULL ? text : "");
+    lv_label_set_text(s_trans, text != NULL ? text : "");
+    lvgl_port_unlock();
+}
+
+void ui_set_pending(int n)
+{
+    if (s_queue == NULL) {
+        return;
+    }
+    if (!lvgl_port_lock(0)) {
+        return;
+    }
+    if (n > 0) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), LV_SYMBOL_UPLOAD " %d", n);
+        lv_label_set_text(s_queue, buf);
+    } else {
+        lv_label_set_text(s_queue, "");
+    }
     lvgl_port_unlock();
 }
 

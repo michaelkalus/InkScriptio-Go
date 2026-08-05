@@ -1,9 +1,13 @@
 #include "mode_meeting.h"
 
 #include <string.h>
+#include <stdio.h>
+#include <dirent.h>
+#include <sys/stat.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "esp_system.h"
 
 #include "svc_inkscriptio.h"
 #include "ui.h"
@@ -13,8 +17,12 @@ static const char *TAG = "mode_meeting";
 #define POLL_INTERVAL_MS  3000
 #define POLL_MAX_TRIES    100   // ~5 min pri 3s intervalu
 #define MEETING_TAG       "schuzka"   // typ nahravky (identitu zarizeni resi server z klice)
+#define RETRY_DELAY_MS    30000       // po chybe/offline pockej pred dalsim pokusem
+#define IDLE_WAIT_MS      60000       // periodicke probuzeni kdyz neni prace
 
 static bool s_ready = false;
+static TaskHandle_t s_worker = NULL;
+static char s_active[80] = "";        // prave nahravany soubor (worker preskoci)
 
 esp_err_t mode_meeting_init(void)
 {
@@ -54,7 +62,7 @@ static void transcript_path(const char *wav_path, char *out, size_t len)
     }
 }
 
-esp_err_t mode_meeting_process(const char *wav_path)
+static esp_err_t mode_meeting_process(const char *wav_path)
 {
     if (!s_ready) {
         return ESP_ERR_INVALID_STATE;
@@ -89,10 +97,125 @@ esp_err_t mode_meeting_process(const char *wav_path)
         if (st == SVC_TRANSCRIBE_ERROR) {
             ESP_LOGE(TAG, "server hlasi chybu prepisu");
             ui_set_activity("CHYBA");
-            return ESP_FAIL;
+            // Zapis marker .txt, at se to znovu nezpracovava donekonecna.
+            FILE *f = fopen(txt, "w");
+            if (f != NULL) {
+                fputs("[prepis selhal na serveru]\n", f);
+                fclose(f);
+            }
+            return ESP_OK;   // "vyrizeno" (worker uz to nevezme)
         }
     }
     ESP_LOGW(TAG, "prepis timeout");
     ui_set_activity("TIMEOUT");
-    return ESP_ERR_TIMEOUT;
+    return ESP_ERR_TIMEOUT;   // .txt nevznikl -> worker zkusi pozdeji
+}
+
+// ---------------- Background worker (fronta na SD) ----------------
+
+// Ma dany .wav uz odpovidajici .txt? (prepis hotov / vyrizeno)
+static bool has_transcript(const char *wav_name)
+{
+    char txt[300];
+    snprintf(txt, sizeof(txt), "/sdcard/%s", wav_name);
+    size_t L = strlen(txt);
+    if (L > 4) {
+        strcpy(txt + L - 4, ".txt");   // ".wav"/".WAV" -> ".txt"
+    }
+    struct stat st;
+    return stat(txt, &st) == 0;
+}
+
+// Najde nejstarsi .wav bez .txt (mimo prave nahravany). true kdyz neco ceka.
+// out/len = nejstarsi cekajici .wav; count = kolik jich ceka celkem.
+static bool find_pending(char *out, size_t len, int *count)
+{
+    if (count != NULL) {
+        *count = 0;
+    }
+    DIR *d = opendir("/sdcard");
+    if (d == NULL) {
+        ESP_LOGW(TAG, "find_pending: opendir(/sdcard) failed");
+        return false;
+    }
+    char best[64] = "";
+    int n = 0;
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        size_t L = strlen(e->d_name);
+        if (L <= 4 || strcasecmp(e->d_name + L - 4, ".wav") != 0) {
+            continue;
+        }
+        char path[300];
+        snprintf(path, sizeof(path), "/sdcard/%s", e->d_name);
+        if (strcmp(path, s_active) == 0) {
+            continue;   // prave se nahrava -> preskoc
+        }
+        if (has_transcript(e->d_name)) {
+            continue;   // uz prepsano / vyrizeno
+        }
+        n++;
+        // nejstarsi = nejmensi nazev (rec_NNNN roste)
+        if (best[0] == '\0' || strcasecmp(e->d_name, best) < 0) {
+            strlcpy(best, e->d_name, sizeof(best));
+        }
+    }
+    closedir(d);
+    if (count != NULL) {
+        *count = n;
+    }
+    if (best[0] != '\0') {
+        snprintf(out, len, "/sdcard/%s", best);
+        return true;
+    }
+    return false;
+}
+
+static void worker_task(void *arg)
+{
+    (void)arg;
+    ESP_LOGI(TAG, "worker task running (ready=%d)", s_ready);
+    while (true) {
+        char path[96];
+        int pending = 0;
+        if (s_ready && find_pending(path, sizeof(path), &pending)) {
+            ui_set_pending(pending);
+            ESP_LOGI(TAG, "worker: zpracovavam %s (%d ceka)", path, pending);
+            if (mode_meeting_process(path) != ESP_OK) {
+                // offline / timeout - .txt nevznikl, zkus pozdeji
+                ui_set_activity("");
+                vTaskDelay(pdMS_TO_TICKS(RETRY_DELAY_MS));
+            }
+            // uspech/vyrizeno: smycka rovnou najde dalsi pending
+        } else {
+            ui_set_pending(pending);   // 0 -> skryje indikator
+            // nic k praci -> cekej na notifikaci nebo periodicky
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS));
+        }
+    }
+}
+
+void mode_meeting_start_worker(void)
+{
+    if (s_worker == NULL) {
+        BaseType_t r = xTaskCreate(worker_task, "transc", 8192, NULL, 3, &s_worker);
+        ESP_LOGI(TAG, "worker start: %s (heap %u)",
+                 (r == pdPASS) ? "OK" : "FAILED", (unsigned)esp_get_free_heap_size());
+    }
+}
+
+void mode_meeting_notify(void)
+{
+    if (s_worker != NULL) {
+        xTaskNotifyGive(s_worker);
+    }
+}
+
+void mode_meeting_set_active(const char *wav_path)
+{
+    if (wav_path != NULL) {
+        strlcpy(s_active, wav_path, sizeof(s_active));
+    } else {
+        s_active[0] = '\0';
+    }
 }

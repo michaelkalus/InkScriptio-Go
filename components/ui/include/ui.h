@@ -27,6 +27,9 @@ void ui_show_recording(bool recording, uint32_t seconds);
 // Stavovy text uprostred (napr. "UPLOAD", "PREPIS", "HOTOVO"). "" skryje.
 void ui_set_activity(const char *text);
 
+// Pocet nahravek cekajicich na prepis (fronta). 0 skryje.
+void ui_set_pending(int n);
+
 #ifdef __cplusplus
 }
 #endif

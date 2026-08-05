@@ -129,8 +129,10 @@ static void rec_task(void *arg)
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);   // ceka na start (s_recording=true)
         char path[48];
         snprintf(path, sizeof(path), "%s/rec_%04d.wav", HAL_STORAGE_MOUNT_POINT, idx++);
+        mode_meeting_set_active(path);   // worker tento soubor preskoci (nahrava se)
         if (svc_recorder_start(path) != ESP_OK) {
             s_recording = false;
+            mode_meeting_set_active(NULL);
             ui_show_recording(false, 0);
             continue;
         }
@@ -153,10 +155,10 @@ static void rec_task(void *arg)
         s_recording = false;
         ui_show_recording(false, 0);
 
-        // Meeting flow: upload + prepis (kdyz je server nakonfigurovany).
-        if (mode_meeting_ready()) {
-            mode_meeting_process(path);
-        }
+        // Nahravka hotova -> predej frontu workeru (upload+prepis bezi na pozadi,
+        // takze muzes hned nahravat dal).
+        mode_meeting_set_active(NULL);
+        mode_meeting_notify();
     }
 }
 
@@ -220,13 +222,14 @@ void app_main(void)
     // Napajeni / baterie
     hal_power_init();
 
-    // Meeting rezim: nacti server config z /sdcard/server.txt (bez nej = bez uploadu)
+    // Meeting rezim: nacti server config + spust background worker (fronta na SD).
     mode_meeting_init();
+    mode_meeting_start_worker();
 
-    // Tasky spustime PRED (potenc. dlouho blokujicim) WiFi startem, aby displej
-    // i nahravani fungovaly hned. rec_task ma vetsi stack kvuli HTTP uploadu.
+    // Tasky pred (potenc. blokujicim) WiFi startem, aby displej i nahravani jely hned.
+    // rec_task uz nedela HTTP (jen nahrava) -> staci mensi stack; upload dela worker.
     xTaskCreate(status_task, "status", 4096, NULL, 3, NULL);
-    xTaskCreate(rec_task, "rec", 8192, NULL, 4, &s_rec_task);
+    xTaskCreate(rec_task, "rec", 4096, NULL, 4, &s_rec_task);
 
     ESP_LOGI(TAG, "Phase 0 bring-up done");
 
