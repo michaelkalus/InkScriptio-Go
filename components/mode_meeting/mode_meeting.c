@@ -148,7 +148,9 @@ static bool find_pending(char *out, size_t len, int *count)
         }
         char path[300];
         snprintf(path, sizeof(path), "/sdcard/%s", e->d_name);
-        if (strcmp(path, s_active) == 0) {
+        // case-insensitive: readdir muze vratit REC_0001.WAV i rec_0001.wav
+        // (stare soubory bez LFN vs. nove s LFN), s_active je vzdy male pismem.
+        if (strcasecmp(path, s_active) == 0) {
             continue;   // prave se nahrava -> preskoc
         }
         if (has_transcript(e->d_name)) {

@@ -18,3 +18,9 @@ CONFIG_FREERTOS_HZ=1000
 
 # LVGL: prohozeni bytu RGB565 pro ST7789 (SPI)
 CONFIG_LV_COLOR_16_SWAP=y
+
+# FATFS: dlouhe nazvy souboru (LFN). Bez LFN vraci readdir 8.3 nazvy VELKYMI
+# pismeny (REC_0001.WAV) - to uz dvakrat zpusobilo "mizejici nahravky" pres
+# case-sensitive porovnani. S LFN vraci readdir realny (mala pismena) nazev.
+# HEAP (ne STACK): work buffer jde do haldy, nezatezuje male stacky tasku.
+CONFIG_FATFS_LFN_HEAP=y
