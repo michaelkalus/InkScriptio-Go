@@ -35,6 +35,8 @@ static TaskHandle_t s_rec_task = NULL;
 static volatile bool s_recording = false;
 static bool s_audio_ok = false;
 
+#define REC_MAX_S  (2 * 60 * 60)   // bezpecnostni strop delky nahravky (2 h)
+
 static const char *btn_name(hal_btn_t b)
 {
     switch (b) {
@@ -60,19 +62,19 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
     (void)ctx;
     ESP_LOGI(TAG, "button %s: %s", btn_name(btn), evt_name(evt));
 
-    // Behem nahravani ignoruj akce (nechceme prerusit/korumpovat WAV).
-    // on_button je serializovan (jeden button task), takze nastaveni priznaku
-    // hned pri spusteni nahravky zavira okno pro soubezny deep sleep.
-    if (s_recording) {
+    // Dlouhy stisk A = start/stop nahravani (toggle). on_button je serializovan
+    // (jeden button task), takze prepnuti priznaku je bezpecne.
+    if (btn == HAL_BTN_A && evt == HAL_BTN_EVT_LONG && s_rec_task != NULL && s_audio_ok) {
+        if (!s_recording) {
+            s_recording = true;             // rec_task zacne nahravat
+            xTaskNotifyGive(s_rec_task);
+        } else {
+            s_recording = false;            // rec_task smycku ukonci a soubor uzavre
+        }
         return;
     }
-    // Dlouhy stisk A = test nahravky (jen kdyz audio nabehlo).
-    if (btn == HAL_BTN_A && evt == HAL_BTN_EVT_LONG && s_rec_task != NULL && s_audio_ok) {
-        s_recording = true;
-        xTaskNotifyGive(s_rec_task);
-    }
-    // Dlouhy stisk B = deep sleep (probuzeni PWR).
-    if (btn == HAL_BTN_B && evt == HAL_BTN_EVT_LONG) {
+    // Dlouhy stisk B = deep sleep (jen kdyz nenahravame).
+    if (btn == HAL_BTN_B && evt == HAL_BTN_EVT_LONG && !s_recording) {
         hal_power_deep_sleep();
     }
 }
@@ -122,15 +124,32 @@ static void rec_task(void *arg)
     (void)arg;
     int idx = next_rec_index();
     while (true) {
-        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-        // s_recording uz nastavil on_button (zavira okno pro deep sleep).
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);   // ceka na start (s_recording=true)
         char path[48];
         snprintf(path, sizeof(path), "%s/rec_%04d.wav", HAL_STORAGE_MOUNT_POINT, idx++);
-        ESP_LOGI(TAG, "recording 5 s -> %s", path);
-        ui_show_recording(true);
-        svc_recorder_record_wav(path, 5);
-        ui_show_recording(false);
+        if (svc_recorder_start(path) != ESP_OK) {
+            s_recording = false;
+            ui_show_recording(false, 0);
+            continue;
+        }
+        ui_show_recording(true, 0);
+        uint32_t last = 0xFFFFFFFFu;
+        while (s_recording) {
+            if (svc_recorder_write() != ESP_OK) {
+                break;   // chyba SD/audio -> ukonci nahravku
+            }
+            uint32_t s = svc_recorder_elapsed_s();
+            if (s != last) {
+                last = s;
+                ui_show_recording(true, s);
+            }
+            if (s >= REC_MAX_S) {
+                s_recording = false;   // bezpecnostni strop delky
+            }
+        }
+        svc_recorder_stop();
         s_recording = false;
+        ui_show_recording(false, 0);
     }
 }
 

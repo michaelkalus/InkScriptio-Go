@@ -2,6 +2,10 @@
 
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include "mbedtls/base64.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
@@ -30,7 +34,13 @@ static httpd_handle_t s_httpd = NULL;
 static int s_retry = 0;
 static bool s_started = false;   // esp_wifi_start() uz probehl
 
+// Web portal (STA rezim): zap/vyp + heslo (Basic Auth) z /sdcard/device.txt.
+static bool s_web_enabled = true;
+static char s_web_pass[48] = "noter1234";
+static char s_expected_auth[96];   // "Basic <base64(admin:heslo)>"
+
 static void start_httpd(void);   // forward decl (spousti se v STA i portal rezimu)
+static void web_load_cfg(void);  // nacte web_portal/web_pass z device.txt
 
 // ---------------- NVS credentials ----------------
 
@@ -127,10 +137,11 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
             xEventGroupSetBits(s_events, BIT_FAILED);
         }
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
+        // Lehky handler (mensi stack) - jen stav+bit. Web/httpd startuje az
+        // svc_wifi_start v normalnim kontextu (SD I/O + mbedtls potrebuji stack).
         s_retry = 0;
         s_state = SVC_WIFI_CONNECTED;
         xEventGroupSetBits(s_events, BIT_CONNECTED);
-        start_httpd();   // web server dostupny i po pripojeni k WiFi (STA IP)
     }
 }
 
@@ -229,14 +240,149 @@ static void urldecode(char *s)
     *d = '\0';
 }
 
+// ---------------- Web portal: konfigurace + Basic Auth ----------------
+
+static void web_build_auth(void)
+{
+    char cred[80];
+    int n = snprintf(cred, sizeof(cred), "admin:%s", s_web_pass);
+    unsigned char b64[128];
+    size_t olen = 0;
+    if (mbedtls_base64_encode(b64, sizeof(b64), &olen,
+                              (const unsigned char *)cred, n) == 0) {
+        snprintf(s_expected_auth, sizeof(s_expected_auth), "Basic %.*s", (int)olen, b64);
+    }
+}
+
+// Nacte web_portal (on/off) a web_pass z /sdcard/device.txt.
+static void web_load_cfg(void)
+{
+    FILE *f = fopen("/sdcard/device.txt", "r");
+    if (f != NULL) {
+        char line[128];
+        while (fgets(line, sizeof(line), f) != NULL) {
+            line[strcspn(line, "\r\n")] = '\0';
+            if (strncmp(line, "web_portal=", 11) == 0) {
+                s_web_enabled = (strcmp(line + 11, "off") != 0);
+            } else if (strncmp(line, "web_pass=", 9) == 0) {
+                strlcpy(s_web_pass, line + 9, sizeof(s_web_pass));
+            }
+        }
+        fclose(f);
+    }
+    web_build_auth();
+}
+
+// V provisioning (AP) rezimu bez hesla (prvni setup). V STA vse pod zamkem.
+static bool auth_ok(httpd_req_t *req)
+{
+    if (s_state == SVC_WIFI_PROVISIONING) {
+        return true;
+    }
+    char hdr[128];
+    if (httpd_req_get_hdr_value_str(req, "Authorization", hdr, sizeof(hdr)) != ESP_OK) {
+        return false;
+    }
+    return strcmp(hdr, s_expected_auth) == 0;
+}
+
+static esp_err_t send_401(httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "401 Unauthorized");
+    httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"AI-NOTER\"");
+    httpd_resp_sendstr(req, "Auth required");
+    return ESP_OK;
+}
+
+// ---------------- Nahravky (seznam + stazeni) ----------------
+
+static esp_err_t recordings_get_handler(httpd_req_t *req)
+{
+    if (!auth_ok(req)) {
+        return send_401(req);
+    }
+    httpd_resp_set_type(req, "text/html");
+    httpd_resp_sendstr_chunk(req,
+        "<!DOCTYPE html><html><head><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width,initial-scale=1'>"
+        "<title>Nahravky</title></head><body><h2>Nahravky</h2><ul>");
+
+    DIR *d = opendir("/sdcard");
+    if (d != NULL) {
+        struct dirent *e;
+        while ((e = readdir(d)) != NULL) {
+            size_t L = strlen(e->d_name);
+            // FAT kratke nazvy jsou velkymi pismeny (REC_0001.WAV) -> case-insensitive
+            if (L > 4 && strcasecmp(e->d_name + L - 4, ".wav") == 0) {
+                char path[300];
+                snprintf(path, sizeof(path), "/sdcard/%s", e->d_name);
+                struct stat st;
+                long kb = (stat(path, &st) == 0) ? (long)(st.st_size / 1024) : 0;
+                char line[640];
+                snprintf(line, sizeof(line),
+                         "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB)</li>",
+                         e->d_name, e->d_name, kb);
+                httpd_resp_sendstr_chunk(req, line);
+            }
+        }
+        closedir(d);
+    }
+    httpd_resp_sendstr_chunk(req, "</ul><p><a href=/>Zpet</a></p></body></html>");
+    httpd_resp_sendstr_chunk(req, NULL);
+    return ESP_OK;
+}
+
+static esp_err_t download_get_handler(httpd_req_t *req)
+{
+    if (!auth_ok(req)) {
+        return send_401(req);
+    }
+    char q[128] = {0};
+    char fname[64] = {0};
+    if (httpd_req_get_url_query_str(req, q, sizeof(q)) != ESP_OK ||
+        httpd_query_key_value(q, "f", fname, sizeof(fname)) != ESP_OK) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "missing f");
+        return ESP_FAIL;
+    }
+    // Sanitizace - zadny path traversal.
+    if (strchr(fname, '/') != NULL || strstr(fname, "..") != NULL) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
+        return ESP_FAIL;
+    }
+    char path[96];
+    snprintf(path, sizeof(path), "/sdcard/%s", fname);
+    FILE *f = fopen(path, "rb");
+    if (f == NULL) {
+        httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "not found");
+        return ESP_FAIL;
+    }
+    httpd_resp_set_type(req, "application/octet-stream");
+    char *buf = malloc(4096);
+    if (buf != NULL) {
+        size_t r;
+        while ((r = fread(buf, 1, 4096, f)) > 0) {
+            if (httpd_resp_send_chunk(req, buf, r) != ESP_OK) {
+                break;
+            }
+        }
+        free(buf);
+    }
+    fclose(f);
+    httpd_resp_send_chunk(req, NULL, 0);
+    return ESP_OK;
+}
+
 // Root: naskenuje okolni WiFi a nabidne SSID jako seznam (datalist) - uzivatel
 // vybere nebo dopise skryte SSID a zada jen heslo.
 static esp_err_t root_get_handler(httpd_req_t *req)
 {
     httpd_resp_set_type(req, "text/html");
 
-    // Pripojeno k WiFi (STA) -> jednoducha home page (ne scan/setup form).
+    // Pripojeno k WiFi (STA) -> home page (pod zamkem).
     if (s_state != SVC_WIFI_PROVISIONING) {
+        if (!auth_ok(req)) {
+            return send_401(req);
+        }
         char ip[16] = "?";
         svc_wifi_get_ip(ip, sizeof(ip));
         httpd_resp_sendstr_chunk(req,
@@ -246,7 +392,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
             "Pripojeno k WiFi.<br>IP: ");
         httpd_resp_sendstr_chunk(req, ip);
         httpd_resp_sendstr_chunk(req,
-            "<p>Sprava nahravek a prepisu: pripravuje se.</p>"
+            "<p><a href=/recordings>Nahravky a prepisy</a></p>"
             "<form method=POST action=/reconfig>"
             "<button>Zmenit WiFi</button></form>"
             "</body></html>");
@@ -364,6 +510,9 @@ static esp_err_t save_post_handler(httpd_req_t *req)
 // Home page "Zmenit WiFi" -> smaz credentials a restartuj (nabootuje do portalu).
 static esp_err_t reconfig_post_handler(httpd_req_t *req)
 {
+    if (!auth_ok(req)) {
+        return send_401(req);
+    }
     svc_wifi_clear_credentials();
     ESP_LOGI(TAG, "reconfig requested, clearing WiFi + restart");
     httpd_resp_send(req, "<html><body>WiFi vymazana. Zarizeni se restartuje do setup rezimu...</body></html>",
@@ -383,12 +532,28 @@ static void start_httpd(void)
         ESP_LOGE(TAG, "httpd_start failed");
         return;
     }
-    httpd_uri_t root     = { .uri = "/",         .method = HTTP_GET,  .handler = root_get_handler };
-    httpd_uri_t save     = { .uri = "/save",     .method = HTTP_POST, .handler = save_post_handler };
-    httpd_uri_t reconfig = { .uri = "/reconfig", .method = HTTP_POST, .handler = reconfig_post_handler };
+    httpd_uri_t root     = { .uri = "/",           .method = HTTP_GET,  .handler = root_get_handler };
+    httpd_uri_t save     = { .uri = "/save",       .method = HTTP_POST, .handler = save_post_handler };
+    httpd_uri_t reconfig = { .uri = "/reconfig",   .method = HTTP_POST, .handler = reconfig_post_handler };
+    httpd_uri_t recs     = { .uri = "/recordings", .method = HTTP_GET,  .handler = recordings_get_handler };
+    httpd_uri_t rec      = { .uri = "/rec",        .method = HTTP_GET,  .handler = download_get_handler };
     httpd_register_uri_handler(s_httpd, &root);
     httpd_register_uri_handler(s_httpd, &save);
     httpd_register_uri_handler(s_httpd, &reconfig);
+    httpd_register_uri_handler(s_httpd, &recs);
+    httpd_register_uri_handler(s_httpd, &rec);
+}
+
+// Po uspesnem STA pripojeni: nacti web config z SD a spust web (pokud zapnuty).
+// Bezi v kontextu svc_wifi_start (dost stacku na SD I/O + mbedtls).
+static void start_web_if_enabled(void)
+{
+    web_load_cfg();
+    if (s_web_enabled) {
+        start_httpd();
+    } else {
+        ESP_LOGI(TAG, "web portal disabled (device.txt web_portal=off)");
+    }
 }
 
 esp_err_t svc_wifi_start_portal(void)
@@ -433,6 +598,7 @@ esp_err_t svc_wifi_start(void)
         ESP_LOGI(TAG, "using credentials from %s", SVC_WIFI_CONFIG_FILE);
         if (connect_sta(ssid, pass) == ESP_OK) {
             creds_save(ssid, pass);   // zapamatuj do NVS
+            start_web_if_enabled();
             return ESP_OK;
         }
     }
@@ -440,6 +606,7 @@ esp_err_t svc_wifi_start(void)
     // 2) Ulozene v NVS (portal / predchozi nastaveni)
     if (creds_load(ssid, sizeof(ssid), pass, sizeof(pass)) == ESP_OK && ssid[0] != '\0') {
         if (connect_sta(ssid, pass) == ESP_OK) {
+            start_web_if_enabled();
             return ESP_OK;
         }
     }
@@ -448,6 +615,7 @@ esp_err_t svc_wifi_start(void)
     ESP_LOGI(TAG, "trying default SSID '%s'", SVC_WIFI_DEFAULT_SSID);
     if (connect_sta(SVC_WIFI_DEFAULT_SSID, SVC_WIFI_DEFAULT_PASS) == ESP_OK) {
         creds_save(SVC_WIFI_DEFAULT_SSID, SVC_WIFI_DEFAULT_PASS);
+        start_web_if_enabled();
         return ESP_OK;
     }
 

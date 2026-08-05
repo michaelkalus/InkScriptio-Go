@@ -135,7 +135,7 @@ void ui_set_status(bool connected, bool portal, const char *ip,
     lvgl_port_unlock();
 }
 
-void ui_show_recording(bool recording)
+void ui_show_recording(bool recording, uint32_t seconds)
 {
     if (s_rec == NULL) {   // UI se neinicializovalo
         return;
@@ -143,6 +143,14 @@ void ui_show_recording(bool recording)
     if (!lvgl_port_lock(0)) {
         return;
     }
-    lv_label_set_text(s_rec, recording ? "REC" : "");
+    if (recording) {
+        char buf[40];
+        unsigned mm = (unsigned)(seconds / 60) % 1000;   // strop pro predvidatelnou delku
+        unsigned ss = (unsigned)(seconds % 60);
+        snprintf(buf, sizeof(buf), LV_SYMBOL_AUDIO " REC %u:%02u", mm, ss);
+        lv_label_set_text(s_rec, buf);
+    } else {
+        lv_label_set_text(s_rec, "");
+    }
     lvgl_port_unlock();
 }

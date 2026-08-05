@@ -1,18 +1,31 @@
 // svc_recorder - zaznam audia z hal_audio do WAV souboru (mono 16 kHz 16-bit).
 //
-// Spojuje hal_audio (mikrofon) a hal_storage (SD karta). Pro meeting mode
-// se pouzije k ulozeni nahravky pred uploadem do InkScriptio.
+// Streamovaci API pro start/stop nahravani (delka rizena zvenci, ne pevna).
+// Typicke pouziti (v tasku):
+//   svc_recorder_start(path);
+//   while (nahravam) { svc_recorder_write(); }
+//   svc_recorder_stop();
 #pragma once
 
+#include <stdint.h>
 #include "esp_err.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// Nahraje `seconds` sekund do WAV souboru na dane ceste (napr. /sdcard/rec.wav).
-// Blokujici. Vyzaduje inicializovany hal_audio a namontovanou SD kartu.
-esp_err_t svc_recorder_record_wav(const char *path, int seconds);
+// Otevre WAV soubor + zapise placeholder hlavicku, zahodi stale DMA data.
+esp_err_t svc_recorder_start(const char *path);
+
+// Precte jeden blok z mikrofonu a zapise na SD. Blokujici (~128 ms/blok).
+// Volat v cyklu dokud nahravame.
+esp_err_t svc_recorder_write(void);
+
+// Dopocita velikosti do hlavicky a zavre soubor.
+esp_err_t svc_recorder_stop(void);
+
+// Delka aktualni nahravky v sekundach.
+uint32_t svc_recorder_elapsed_s(void);
 
 #ifdef __cplusplus
 }
