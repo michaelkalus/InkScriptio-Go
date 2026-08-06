@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>        // strcasecmp
 #include <sys/stat.h>
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
@@ -22,6 +23,13 @@ static bool s_cfg_set = false;
 
 // ---------------- Konfigurace ----------------
 
+// "true"/"1"/"yes"/"on" (case-insensitive) -> true, jinak false.
+static bool cfg_bool(const char *s)
+{
+    return strcasecmp(s, "true") == 0 || strcasecmp(s, "1") == 0 ||
+           strcasecmp(s, "yes") == 0 || strcasecmp(s, "on") == 0;
+}
+
 esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
 {
     if (cfg == NULL) {
@@ -32,6 +40,7 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
         return ESP_ERR_NOT_FOUND;
     }
     memset(cfg, 0, sizeof(*cfg));
+    cfg->notify_on_completion = true;   // vychozi ANO (server posle email)
     char line[256];
     while (fgets(line, sizeof(line), f) != NULL) {
         line[strcspn(line, "\r\n")] = '\0';
@@ -45,6 +54,10 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
             strlcpy(cfg->language, line + 9, sizeof(cfg->language));
         } else if (strncmp(line, "tags=", 5) == 0) {
             strlcpy(cfg->tags, line + 5, sizeof(cfg->tags));
+        } else if (strncmp(line, "notify_on_completion=", 21) == 0) {
+            cfg->notify_on_completion = cfg_bool(line + 21);
+        } else if (strncmp(line, "delete_after_transcription=", 27) == 0) {
+            cfg->delete_after = cfg_bool(line + 27);
         } else if (strncmp(line, "provider=", 9) == 0) {
             // Zatim jen InkScriptio; ostatni hodnoty jsou rezervovane (roadmap).
             cfg->provider = SVC_PROVIDER_INKSCRIPTIO;
@@ -178,8 +191,11 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     int mn = snprintf(meta, sizeof(meta),
                       "{\"device_id\":\"%s\",\"recording_id\":\"%s\",\"duration_s\":%ld,"
                       "\"sample_rate\":16000,\"channels\":1,\"codec\":\"wav_pcm_s16le\","
-                      "\"language\":\"%s\",\"tags\":%s",
-                      s_cfg.device_id, rec_id, dur, s_cfg.language, tags_json);
+                      "\"language\":\"%s\",\"tags\":%s,"
+                      "\"notify_on_completion\":%s,\"delete_after_transcription\":%s",
+                      s_cfg.device_id, rec_id, dur, s_cfg.language, tags_json,
+                      s_cfg.notify_on_completion ? "true" : "false",
+                      s_cfg.delete_after ? "true" : "false");
     if (title != NULL && title[0] != '\0') {
         snprintf(meta + mn, sizeof(meta) - mn, ",\"title\":\"%s\"}", title);
     } else {

@@ -10,6 +10,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdbool.h>
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -28,6 +29,8 @@ typedef struct {
     char device_id[32];
     char language[8];     // "cs" / "en" ... (vychozi "cs"); ISO 639-1 pro Whisper
     char tags[96];        // CSV tagy do meta (vychozi = device_id); filtrovani na serveru
+    bool notify_on_completion;   // server posle email po dokonceni (vychozi true)
+    bool delete_after;           // server smaze audio po prepisu (vychozi false)
 } svc_inkscriptio_cfg_t;
 
 typedef enum {
