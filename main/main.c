@@ -13,10 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>         // atof/atoi
-#include <dirent.h>
 #include <stdbool.h>
-
-#include <strings.h>        // strcasecmp/strncasecmp (case-insensitive parsing)
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -31,7 +28,7 @@
 #include "svc_recorder.h"
 #include "svc_wifi.h"
 #include "svc_inkscriptio.h"
-#include "mode_meeting.h"
+#include "svc_jobs.h"
 #include "ui.h"
 
 static const char *TAG = "main";
@@ -84,34 +81,6 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
     }
 }
 
-// Najde nejvyssi existujici index rec_NNNN.wav na SD, aby se po restartu
-// nezacinalo od 1 a neprepisovaly starsi nahravky.
-static int next_rec_index(void)
-{
-    int max_idx = 0;
-    DIR *d = opendir(HAL_STORAGE_MOUNT_POINT);
-    if (d != NULL) {
-        struct dirent *e;
-        while ((e = readdir(d)) != NULL) {
-            // POZOR: FATFS bez LFN (CONFIG_FATFS_LFN_NONE) vraci 8.3 nazvy
-            // VELKYMI pismeny (REC_0001.WAV), takze parsuj case-insensitivne -
-            // stejne jako find_pending/has_transcript. Case-sensitive sscanf
-            // "rec_%d.wav" tady selhaval -> index se vzdy vracel 1 -> nahravky
-            // se pretiraly (rec_0001...) a stary .txt je pak workeru skryl.
-            size_t L = strlen(e->d_name);
-            if (L > 8 && strncasecmp(e->d_name, "rec_", 4) == 0 &&
-                strcasecmp(e->d_name + L - 4, ".wav") == 0) {
-                int n = atoi(e->d_name + 4);
-                if (n > max_idx) {
-                    max_idx = n;
-                }
-            }
-        }
-        closedir(d);
-    }
-    return max_idx + 1;
-}
-
 // Orientace displeje: vychozi levak (tlacitka vlevo, text vzhuru spravne).
 // Pravak (orientation=right) je 180° flip - cislitelny jen kdyz desku fyzicky
 // otocis o 180° (tlacitka na pravou hranu). Prepis pres /sdcard/device.txt.
@@ -155,15 +124,21 @@ static float read_mic_gain(void)
 static void rec_task(void *arg)
 {
     (void)arg;
-    int idx = next_rec_index();
+    int idx = svc_jobs_next_index("rec_");
     while (true) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);   // ceka na start (s_recording=true)
+        if (idx < 1 || idx > 9999) {
+            ESP_LOGE(TAG, "nelze zalozit nahravku - index vycerpan");
+            ui_set_activity("PLNO");
+            s_recording = false;
+            continue;
+        }
         char path[48];
         snprintf(path, sizeof(path), "%s/rec_%04d.wav", HAL_STORAGE_MOUNT_POINT, idx++);
-        mode_meeting_set_active(path);   // worker tento soubor preskoci (nahrava se)
+        svc_jobs_set_active(path);   // worker tento soubor preskoci (nahrava se)
         if (svc_recorder_start(path) != ESP_OK) {
             s_recording = false;
-            mode_meeting_set_active(NULL);
+            svc_jobs_set_active(NULL);
             ui_show_recording(false, 0);
             continue;
         }
@@ -188,8 +163,8 @@ static void rec_task(void *arg)
 
         // Nahravka hotova -> predej frontu workeru (upload+prepis bezi na pozadi,
         // takze muzes hned nahravat dal).
-        mode_meeting_set_active(NULL);
-        mode_meeting_notify();
+        svc_jobs_set_active(NULL);
+        svc_jobs_notify();
     }
 }
 
@@ -260,8 +235,8 @@ void app_main(void)
     hal_power_init();
 
     // Meeting rezim: nacti server config + spust background worker (fronta na SD).
-    mode_meeting_init();
-    mode_meeting_start_worker();
+    svc_jobs_init();
+    svc_jobs_start();
 
     // Tasky pred (potenc. blokujicim) WiFi startem, aby displej i nahravani jely hned.
     // rec_task uz nedela HTTP (jen nahrava) -> staci mensi stack; upload dela worker.

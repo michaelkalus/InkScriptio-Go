@@ -86,7 +86,7 @@ esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg)
         strlcpy(s_cfg.language, "cs", sizeof(s_cfg.language));   // vychozi jazyk
     }
     // Pozn.: tags nechavame jak prijdou (typ nahravky nastavuje rezim, napr.
-    // mode_meeting). Identitu zarizeni pridava server z nazvu API klice.
+    // svc_jobs). Identitu zarizeni pridava server z nazvu API klice.
     s_cfg_set = true;
     ESP_LOGI(TAG, "init: provider=%d url=%s lang=%s", s_cfg.provider, s_cfg.base_url, s_cfg.language);
     return ESP_OK;
