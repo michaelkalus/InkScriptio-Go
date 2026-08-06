@@ -16,3 +16,7 @@ CLAUDE.md
 
 # codegraph nastroj (generovana DB + daemon)
 /.codegraph/
+
+# IDE / nastroje (clangd cache, SDD scratch)
+/.cache/
+/.superpowers/
