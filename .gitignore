@@ -20,3 +20,6 @@ CLAUDE.md
 # IDE / nastroje (clangd cache, SDD scratch)
 /.cache/
 /.superpowers/
+
+# host testy - kompilovany binar (zdroj + Makefile se commituji)
+/test/host/test_job_index
