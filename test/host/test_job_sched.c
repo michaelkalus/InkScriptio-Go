@@ -42,7 +42,15 @@ static void test_parse(void)
     assert(job_state_parse("job=x\nattempts=99999999999\n", id, sizeof(id), CAP, &att) == true);
     assert(att == CAP);
     assert(job_state_parse("job=x\nattempts=999999999999999999999999\n", id, sizeof(id), CAP, &att) == true);
-    assert(att == CAP);
+    assert(att == 0);   // prilis dlouha hodnota (nevejde se do tmp[16]) -> malformed
+
+    // prilis dlouha hodnota s garbagem (16 cislic + x) -> malformed
+    assert(job_state_parse("job=x\nattempts=1111111111111111x\n", id, sizeof(id), CAP, &att) == true);
+    assert(att == 0);
+
+    // prazdna hodnota attempts= -> malformed
+    assert(job_state_parse("job=x\nattempts=\n", id, sizeof(id), CAP, &att) == true);
+    assert(att == 0);
 
     // CRLF a neznamy radek
     assert(job_state_parse("job=y\r\nfoo=bar\r\nattempts=7\r\n", id, sizeof(id), CAP, &att) == true);
@@ -56,6 +64,10 @@ static void test_parse(void)
     // truncnuty job= pak platny job= -> posledni vyhrava (platny), true
     assert(job_state_parse("job=toolong\njob=ok\nattempts=1\n", small, sizeof(small), CAP, &att) == true);
     assert(strcmp(small, "ok") == 0 && att == 1);
+
+    // platny job= pak truncnuty job= -> posledni vyhrava (truncnuty), false
+    assert(job_state_parse("job=ok\njob=toolong\nattempts=1\n", small, sizeof(small), CAP, &att) == false);
+    assert(small[0] == '\0');
 
     // prazdny / nesmyslny buffer -> false, defaulty
     assert(job_state_parse("", id, sizeof(id), CAP, &att) == false);

@@ -45,22 +45,26 @@ bool job_state_parse(const char *buf, char *job_id_out, size_t id_len,
                 seen_key = true;
             } else if (klen == 8 && strncmp(p, "attempts", 8) == 0) {
                 char tmp[16];
-                size_t tl = (vlen < sizeof(tmp) - 1) ? vlen : sizeof(tmp) - 1;
-                memcpy(tmp, val, tl);
-                tmp[tl] = '\0';
-                char *end = NULL;
-                long a = strtol(tmp, &end, 10);
-                // cely retezec musi byt cislo (jinak 0): prazdne NEBO zbytek po cisle
-                if (end == tmp || *end != '\0') {
-                    a = 0;
+                if (vlen == 0 || vlen >= sizeof(tmp)) {
+                    // prazdne NEBO prilis dlouhe (nevejde se) = malformed -> 0
+                    *attempts_out = 0;
+                } else {
+                    memcpy(tmp, val, vlen);
+                    tmp[vlen] = '\0';
+                    char *end = NULL;
+                    long a = strtol(tmp, &end, 10);
+                    // cely retezec musi byt cislo (jinak 0)
+                    if (end == tmp || *end != '\0') {
+                        a = 0;
+                    }
+                    if (a < 0) {
+                        a = 0;
+                    }
+                    if (a > attempts_cap) {
+                        a = attempts_cap;
+                    }
+                    *attempts_out = (int)a;
                 }
-                if (a < 0) {
-                    a = 0;
-                }
-                if (a > attempts_cap) {
-                    a = attempts_cap;
-                }
-                *attempts_out = (int)a;
                 seen_key = true;
             }
         }
