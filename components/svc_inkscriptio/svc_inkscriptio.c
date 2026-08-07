@@ -275,9 +275,20 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     }
     esp_err_t ret = ESP_FAIL;
     cJSON *jid = cJSON_GetObjectItem(j, "job_id");
-    if (cJSON_IsString(jid) && out_job_id != NULL) {
-        strlcpy(out_job_id, jid->valuestring, out_len);
-        ret = ESP_OK;
+    if (cJSON_IsString(jid) && jid->valuestring != NULL &&
+        jid->valuestring[0] != '\0' && out_job_id != NULL && out_len > 0) {
+        size_t src_len = strlcpy(out_job_id, jid->valuestring, out_len);
+        if (src_len < out_len) {
+            ret = ESP_OK;   // job_id se veslo cele
+        } else {
+            // tiche zkraceni by dalo poskozene ID -> radeji chyba, ne ESP_OK
+            ESP_LOGE(TAG, "job_id truncated (%u >= buf %u)",
+                     (unsigned)src_len, (unsigned)out_len);
+            out_job_id[0] = '\0';
+            ret = ESP_FAIL;
+        }
+    } else {
+        ESP_LOGE(TAG, "upload: chybi/prazdne job_id v odpovedi");
     }
     cJSON_Delete(j);
     ESP_LOGI(TAG, "upload OK, job_id=%s", (ret == ESP_OK) ? out_job_id : "?");
