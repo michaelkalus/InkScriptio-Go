@@ -1,6 +1,7 @@
 #include "svc_wifi.h"
 
 #include <string.h>
+#include <strings.h>   // strcasecmp, strncasecmp
 #include <stdio.h>
 #include <stdlib.h>
 #include <dirent.h>
@@ -114,6 +115,8 @@ static esp_err_t creds_from_file(char *ssid, size_t ssid_len, char *pass, size_t
             strncpy(ssid, line + 5, ssid_len - 1);
             ssid[ssid_len - 1] = '\0';
         } else if (strncmp(line, "pass=", 5) == 0) {
+            // KONVENCE: heslo je tajemstvi -> NIKDY nelogovat plaintextem
+            // (SSID neni tajne - AP ho broadcastuje - to logovat lze).
             strncpy(pass, line + 5, pass_len - 1);
             pass[pass_len - 1] = '\0';
         }
@@ -295,6 +298,7 @@ static void web_load_cfg(void)
             if (strncmp(line, "web_portal=", 11) == 0) {
                 s_web_enabled = (strcmp(line + 11, "off") != 0);
             } else if (strncmp(line, "web_pass=", 9) == 0) {
+                // KONVENCE: heslo portalu je tajemstvi -> NIKDY nelogovat plaintextem
                 strlcpy(s_web_pass, line + 9, sizeof(s_web_pass));
             }
         }
@@ -400,6 +404,28 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+// Portal smi servirovat jen nahravky/prepisy: prefix rec_/task_ + pripona
+// .wav/.txt/.err (case-insensitive). Chrani config tajemstvi pred stazenim
+// (server.txt = InkScriptio token, wifi.txt = WiFi heslo, device.txt = heslo portalu).
+static bool portal_file_allowed(const char *fname)
+{
+    if (fname == NULL) {
+        return false;
+    }
+    bool prefix_ok = (strncasecmp(fname, "rec_", 4) == 0) ||
+                     (strncasecmp(fname, "task_", 5) == 0);
+    if (!prefix_ok) {
+        return false;
+    }
+    const char *ext = strrchr(fname, '.');
+    if (ext == NULL) {
+        return false;
+    }
+    return strcasecmp(ext, ".wav") == 0 ||
+           strcasecmp(ext, ".txt") == 0 ||
+           strcasecmp(ext, ".err") == 0;
+}
+
 static esp_err_t download_get_handler(httpd_req_t *req)
 {
     if (!auth_ok(req)) {
@@ -412,8 +438,13 @@ static esp_err_t download_get_handler(httpd_req_t *req)
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "missing f");
         return ESP_FAIL;
     }
-    // Sanitizace - zadny path traversal.
+    // Sanitizace - zadny path traversal (belt-and-suspenders vedle whitelistu nize).
     if (strchr(fname, '/') != NULL || strstr(fname, "..") != NULL) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
+        return ESP_FAIL;
+    }
+    // Whitelist: jen nahravky/prepisy, ne config tajemstvi.
+    if (!portal_file_allowed(fname)) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
         return ESP_FAIL;
     }

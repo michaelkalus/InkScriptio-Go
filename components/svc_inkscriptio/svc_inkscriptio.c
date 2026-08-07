@@ -88,7 +88,9 @@ esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg)
     // Pozn.: tags nechavame jak prijdou (typ nahravky nastavuje rezim, napr.
     // svc_jobs). Identitu zarizeni pridava server z nazvu API klice.
     s_cfg_set = true;
-    ESP_LOGI(TAG, "init: provider=%d url=%s lang=%s", s_cfg.provider, s_cfg.base_url, s_cfg.language);
+    // token je tajemstvi -> logujeme jen jeho pritomnost, ne hodnotu
+    ESP_LOGI(TAG, "init: provider=%d url=%s lang=%s token=%s", s_cfg.provider,
+             s_cfg.base_url, s_cfg.language, s_cfg.token[0] ? "<set>" : "<none>");
     return ESP_OK;
 }
 
@@ -96,6 +98,7 @@ esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg)
 
 static void set_auth_header(esp_http_client_handle_t c)
 {
+    // KONVENCE: token je tajemstvi -> NIKDY nelogovat jeho hodnotu (jen <set>/<none>).
     char auth[128];
     snprintf(auth, sizeof(auth), "Bearer %s", s_cfg.token);
     esp_http_client_set_header(c, "Authorization", auth);
