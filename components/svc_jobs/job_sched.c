@@ -2,6 +2,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <stdint.h>
 
 bool job_state_parse(const char *buf, char *job_id_out, size_t id_len,
                      int attempts_cap, int *attempts_out)
@@ -93,4 +94,54 @@ int job_state_serialize(const char *job_id, int attempts,
         return -1;
     }
     return r;
+}
+
+static int shift_capped(int base_ms, int n, int cap_ms)
+{
+    if (base_ms <= 0) {
+        return 0;
+    }
+    int e = (n < 1) ? 0 : (n - 1);
+    if (e > 30) {
+        e = 30;   // strop exponentu; vysledek se stejne srazi na cap
+    }
+    // 64-bit mezivypocet: base_ms<2^19, e<=30 -> max 2^49, nepretece
+    // (na ESP32-S3 je int/long 32-bit, tady je int64_t nutny).
+    int64_t v = (int64_t)base_ms << e;
+    if (v > (int64_t)cap_ms) {
+        v = cap_ms;
+    }
+    return (int)v;
+}
+
+int job_backoff_ms(int attempts, int base_ms, int cap_ms)
+{
+    return shift_capped(base_ms, attempts, cap_ms);
+}
+
+int job_poll_cadence_ms(int poll_iter, int base_ms, int cap_ms)
+{
+    return shift_capped(base_ms, poll_iter, cap_ms);
+}
+
+bool job_should_give_up(int attempts, int cap)
+{
+    return attempts >= cap;
+}
+
+int job_pick_due(const job_due_entry_t *entries, int n, int64_t now_us)
+{
+    int best = -1;
+    for (int i = 0; i < n; i++) {
+        if (entries[i].name == NULL) {
+            continue;
+        }
+        if (entries[i].due_us > now_us) {
+            continue;
+        }
+        if (best < 0 || strcmp(entries[i].name, entries[best].name) < 0) {
+            best = i;
+        }
+    }
+    return best;
 }

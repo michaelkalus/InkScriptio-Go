@@ -24,6 +24,25 @@ bool job_state_parse(const char *buf, char *job_id_out, size_t id_len,
 int job_state_serialize(const char *job_id, int attempts,
                         char *out, size_t out_len);
 
+// Exponencialni backoff: base_ms << min(max(n,1)-1, 30), srazeno na cap_ms.
+// Clamp exponentu PRED shiftem (zadne UB pri korumpovanem velkem n).
+int job_backoff_ms(int attempts, int base_ms, int cap_ms);
+// Stejny vzorec pro poll kadenci (server 'processing').
+int job_poll_cadence_ms(int poll_iter, int base_ms, int cap_ms);
+
+// true kdyz attempts >= cap.
+bool job_should_give_up(int attempts, int cap);
+
+// Kandidat pro vyber: due_us v uptime us; due_us==0 znamena "due now".
+typedef struct {
+    const char *name;
+    int64_t     due_us;
+} job_due_entry_t;
+
+// Vyber index nejstarsiho jmenem (strcmp) kandidata s due_us <= now_us.
+// Vraci -1 kdyz zadny neni due. Cista funkce (nesaha na cas ani stav).
+int job_pick_due(const job_due_entry_t *entries, int n, int64_t now_us);
+
 #ifdef __cplusplus
 }
 #endif

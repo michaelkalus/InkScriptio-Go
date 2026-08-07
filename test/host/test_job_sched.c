@@ -100,10 +100,68 @@ static void test_serialize(void)
     assert(strcmp(id, "rt123") == 0 && att == 9);
 }
 
+static void test_backoff(void)
+{
+    // base 15000, cap 300000
+    assert(job_backoff_ms(1, 15000, 300000) == 15000);
+    assert(job_backoff_ms(2, 15000, 300000) == 30000);
+    assert(job_backoff_ms(3, 15000, 300000) == 60000);
+    assert(job_backoff_ms(4, 15000, 300000) == 120000);
+    assert(job_backoff_ms(5, 15000, 300000) == 240000);
+    assert(job_backoff_ms(6, 15000, 300000) == 300000);   // cap
+    assert(job_backoff_ms(100, 15000, 300000) == 300000);  // cap, bez UB
+    assert(job_backoff_ms(0, 15000, 300000) == 15000);     // n<1 -> base
+    assert(job_backoff_ms(-5, 15000, 300000) == 15000);
+    // poll cadence stejny vzorec
+    assert(job_poll_cadence_ms(1, 3000, 30000) == 3000);
+    assert(job_poll_cadence_ms(4, 3000, 30000) == 24000);
+    assert(job_poll_cadence_ms(5, 3000, 30000) == 30000);  // cap
+    assert(job_poll_cadence_ms(999, 3000, 30000) == 30000);
+}
+
+static void test_give_up(void)
+{
+    assert(job_should_give_up(19, 20) == false);
+    assert(job_should_give_up(20, 20) == true);
+    assert(job_should_give_up(21, 20) == true);
+}
+
+static void test_pick_due(void)
+{
+    // prazdne -> -1
+    assert(job_pick_due(NULL, 0, 1000) == -1);
+
+    job_due_entry_t e3[3] = {
+        { "rec_0003.wav", 0 },     // due now
+        { "rec_0001.wav", 0 },     // due now, nejstarsi jmenem
+        { "rec_0002.wav", 0 },
+    };
+    // vse due -> nejstarsi jmenem = index 1
+    assert(job_pick_due(e3, 3, 1000) == 1);
+
+    job_due_entry_t e2[2] = {
+        { "rec_0001.wav", 5000 },  // due v budoucnu
+        { "rec_0002.wav", 500 },   // due <= now
+    };
+    // pri now=1000 je due jen index 1
+    assert(job_pick_due(e2, 2, 1000) == 1);
+
+    // nic neni due -> -1
+    job_due_entry_t e1[1] = { { "rec_0001.wav", 9999 } };
+    assert(job_pick_due(e1, 1, 1000) == -1);
+
+    // due_us==0 je due i pri now=0
+    job_due_entry_t e0[1] = { { "rec_0001.wav", 0 } };
+    assert(job_pick_due(e0, 1, 0) == 0);
+}
+
 int main(void)
 {
     test_parse();
     test_serialize();
+    test_backoff();
+    test_give_up();
+    test_pick_due();
     printf("job_sched (parse/serialize): all asserts passed\n");
     return 0;
 }
