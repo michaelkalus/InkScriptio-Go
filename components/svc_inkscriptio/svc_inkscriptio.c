@@ -131,30 +131,6 @@ esp_err_t svc_inkscriptio_ping(void)
     return (code == 200) ? ESP_OK : ESP_FAIL;
 }
 
-// CSV "a,b" -> JSON pole ["a","b"] (prazdny -> []).
-static void build_tags_json(const char *csv, char *out, size_t len)
-{
-    size_t o = 0;
-    o += snprintf(out + o, len - o, "[");
-    bool first = true;
-    const char *p = csv;
-    while (*p != '\0' && o < len - 1) {
-        const char *start = p;
-        while (*p != '\0' && *p != ',') {
-            p++;
-        }
-        int tlen = (int)(p - start);
-        if (tlen > 0) {
-            o += snprintf(out + o, len - o, "%s\"%.*s\"", first ? "" : ",", tlen, start);
-            first = false;
-        }
-        if (*p == ',') {
-            p++;
-        }
-    }
-    snprintf(out + o, len - o, "]");
-}
-
 // ---------------- Upload ----------------
 
 esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
@@ -185,27 +161,58 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
         *rdot = '\0';
     }
 
-    char tags_json[160];
-    build_tags_json(s_cfg.tags, tags_json, sizeof(tags_json));
-
-    // meta JSON (duration z velikosti PCM: (fsize-44)/32000 B/s)
+    // meta JSON pres cJSON (spravny escaping vsech retezcu; duration z velikosti
+    // PCM: (fsize-44)/32000 B/s). Nahrazuje rucni snprintf (escaping + mn-overflow).
     long dur = (fsize > 44) ? (fsize - 44) / 32000 : 0;
-    char meta[512];
-    int mn = snprintf(meta, sizeof(meta),
-                      "{\"device_id\":\"%s\",\"recording_id\":\"%s\",\"duration_s\":%ld,"
-                      "\"sample_rate\":16000,\"channels\":1,\"codec\":\"wav_pcm_s16le\","
-                      "\"language\":\"%s\",\"tags\":%s,"
-                      "\"notify_on_completion\":%s,\"delete_after_transcription\":%s",
-                      s_cfg.device_id, rec_id, dur, s_cfg.language, tags_json,
-                      s_cfg.notify_on_completion ? "true" : "false",
-                      s_cfg.delete_after ? "true" : "false");
+    cJSON *mj = cJSON_CreateObject();
+    if (mj == NULL) {
+        fclose(f);
+        return ESP_ERR_NO_MEM;
+    }
+    cJSON_AddStringToObject(mj, "device_id", s_cfg.device_id);
+    cJSON_AddStringToObject(mj, "recording_id", rec_id);
+    cJSON_AddNumberToObject(mj, "duration_s", (double)dur);
+    cJSON_AddNumberToObject(mj, "sample_rate", 16000);
+    cJSON_AddNumberToObject(mj, "channels", 1);
+    cJSON_AddStringToObject(mj, "codec", "wav_pcm_s16le");
+    cJSON_AddStringToObject(mj, "language", s_cfg.language);
+    cJSON_AddBoolToObject(mj, "notify_on_completion", s_cfg.notify_on_completion);
+    cJSON_AddBoolToObject(mj, "delete_after_transcription", s_cfg.delete_after);
     if (title != NULL && title[0] != '\0') {
-        snprintf(meta + mn, sizeof(meta) - mn, ",\"title\":\"%s\"}", title);
-    } else {
-        snprintf(meta + mn, sizeof(meta) - mn, "}");
+        cJSON_AddStringToObject(mj, "title", title);
+    }
+    // tags: CSV "a,b" -> ["a","b"] (kazdy tag escapovan zvlast)
+    cJSON *tags = cJSON_AddArrayToObject(mj, "tags");
+    if (tags != NULL) {
+        const char *p = s_cfg.tags;
+        while (*p != '\0') {
+            const char *start = p;
+            while (*p != '\0' && *p != ',') {
+                p++;
+            }
+            size_t tlen = (size_t)(p - start);
+            if (tlen > 0) {
+                char tag[64];
+                if (tlen >= sizeof(tag)) {
+                    tlen = sizeof(tag) - 1;
+                }
+                memcpy(tag, start, tlen);
+                tag[tlen] = '\0';
+                cJSON_AddItemToArray(tags, cJSON_CreateString(tag));
+            }
+            if (*p == ',') {
+                p++;
+            }
+        }
+    }
+    char *meta = cJSON_PrintUnformatted(mj);
+    cJSON_Delete(mj);
+    if (meta == NULL) {
+        fclose(f);
+        return ESP_ERR_NO_MEM;
     }
 
-    char pre[512];
+    char pre[768];
     int pre_len = snprintf(pre, sizeof(pre),
         "--" MULTIPART_BOUNDARY "\r\n"
         "Content-Disposition: form-data; name=\"meta\"\r\n"
@@ -214,6 +221,12 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
         "Content-Disposition: form-data; name=\"audio\"; filename=\"%s\"\r\n"
         "Content-Type: audio/wav\r\n\r\n",
         meta, fname);
+    cJSON_free(meta);   // meta uz je zkopirovan v pre
+    if (pre_len < 0 || pre_len >= (int)sizeof(pre)) {
+        ESP_LOGE(TAG, "meta/pre prilis velke (%d B), upload zrusen", pre_len);
+        fclose(f);
+        return ESP_FAIL;
+    }
     char epi[64];
     int epi_len = snprintf(epi, sizeof(epi), "\r\n--" MULTIPART_BOUNDARY "--\r\n");
     int content_len = pre_len + (int)fsize + epi_len;
