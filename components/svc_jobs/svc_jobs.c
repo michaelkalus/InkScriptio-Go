@@ -497,8 +497,8 @@ static void worker_task(void *arg)
         if (idx < 0) {
             // vse v backoffu -> spi do nejblizsiho due (max IDLE_WAIT)
             int64_t wait_ms = (soonest == INT64_MAX) ? IDLE_WAIT_MS : (soonest - t) / 1000;
-            if (wait_ms < 0) {
-                wait_ms = 0;
+            if (wait_ms < 1) {
+                wait_ms = 1;
             }
             if (wait_ms > IDLE_WAIT_MS) {
                 wait_ms = IDLE_WAIT_MS;

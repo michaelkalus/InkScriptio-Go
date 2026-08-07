@@ -23,3 +23,4 @@ CLAUDE.md
 
 # host testy - kompilovany binar (zdroj + Makefile se commituji)
 /test/host/test_job_index
+/test/host/test_job_sched

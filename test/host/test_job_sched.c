@@ -162,6 +162,6 @@ int main(void)
     test_backoff();
     test_give_up();
     test_pick_due();
-    printf("job_sched (parse/serialize): all asserts passed\n");
+    printf("job_sched: all asserts passed\n");
     return 0;
 }
