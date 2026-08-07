@@ -1,30 +1,63 @@
 #include "svc_jobs.h"
 #include "job_index.h"
+#include "job_sched.h"
 
 #include <string.h>
+#include <strings.h>   // strcasecmp
 #include <stdio.h>
+#include <stdint.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>    // unlink
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_random.h"
 
 #include "svc_inkscriptio.h"
+#include "svc_wifi.h"
 #include "ui.h"
 #include "fsutil.h"
 
 static const char *TAG = "svc_jobs";
 
-#define POLL_INTERVAL_MS  3000
-#define POLL_MAX_TRIES    100   // ~5 min pri 3s intervalu
-#define MEETING_TAG       "schuzka"   // typ nahravky (identitu zarizeni resi server z klice)
-#define RETRY_DELAY_MS    30000       // po chybe/offline pockej pred dalsim pokusem
-#define IDLE_WAIT_MS      60000       // periodicke probuzeni kdyz neni prace
+// --- Ladici parametry scheduleru (budouci optimalizace: uprav ZDE) ---
+#define JOB_ATTEMPT_CAP     20      // NEuspesnych pokusu (jen kdyz WiFi up) na fazi -> .err
+#define MAX_PENDING         64      // kapacita scanu i due-table (1:1)
+#define JOB_NAME_MAX        64      // max delka basename .wav ve static polich
+#define BACKOFF_BASE_MS     15000   // failure backoff start
+#define BACKOFF_CAP_MS      300000  // failure backoff strop (~5 min)
+#define POLL_BASE_MS        3000    // poll kadence kdyz server 'processing'
+#define POLL_CAP_MS         30000   // poll kadence strop
+#define JITTER_PCT          25      // +-25 %
+#define DISPATCH_SPACING_MS 500     // min. rozestup mezi sit. dispatchi (anti-burst)
+#define IDLE_WAIT_MS        60000   // probuzeni kdyz neni prace
+#define WIFI_WAIT_MS        15000   // cekani kdyz je WiFi dole
+// ---------------------------------------------------------------------
+
+#define MEETING_TAG   "schuzka"    // typ nahravky (identitu resi server z klice)
+#define PATH_MAX_LEN  300
 
 static bool s_ready = false;
 static TaskHandle_t s_worker = NULL;
-static char s_active[80] = "";        // prave nahravany soubor (worker preskoci)
+static char s_active[PATH_MAX_LEN] = "";   // prave nahravany soubor (worker preskoci)
+
+// RAM due-table (file-scope static; worker je jediny vlastnik, zadny zamek)
+typedef struct {
+    char    name[JOB_NAME_MAX];   // basename .wav; prazdne = volny slot
+    int64_t due_us;               // uptime us; 0 = due now
+    int     poll_iter;
+} due_slot_t;
+static due_slot_t s_due[MAX_PENDING];
+
+// Pracovni pole pro scan/pick (static, mimo 12KB stack workeru)
+static char             s_names[MAX_PENDING][JOB_NAME_MAX];
+static job_due_entry_t  s_entries[MAX_PENDING];
+
+// ---------------- Init / stav ----------------
 
 esp_err_t svc_jobs_init(void)
 {
@@ -34,7 +67,6 @@ esp_err_t svc_jobs_init(void)
         s_ready = false;
         return ESP_ERR_NOT_FOUND;
     }
-    // Typ nahravky (meeting) jako tag; server.txt tags= to prepise.
     if (cfg.tags[0] == '\0') {
         strlcpy(cfg.tags, MEETING_TAG, sizeof(cfg.tags));
     }
@@ -52,184 +84,6 @@ bool svc_jobs_ready(void)
     return s_ready;
 }
 
-// wav_path -> stejna cesta s priponou .txt
-static void transcript_path(const char *wav_path, char *out, size_t len)
-{
-    strlcpy(out, wav_path, len);
-    char *dot = strrchr(out, '.');
-    if (dot != NULL) {
-        strlcpy(dot, ".txt", len - (dot - out));
-    } else {
-        strlcat(out, ".txt", len);
-    }
-}
-
-static esp_err_t process_one(const char *wav_path)
-{
-    if (!s_ready) {
-        return ESP_ERR_INVALID_STATE;
-    }
-
-    ui_set_activity("UPLOAD");
-    char job[48] = {0};
-    if (svc_inkscriptio_upload(wav_path, NULL, job, sizeof(job)) != ESP_OK) {
-        ESP_LOGE(TAG, "upload failed");
-        ui_set_activity("ERR UPLOAD");
-        return ESP_FAIL;
-    }
-    ESP_LOGI(TAG, "uploaded, job=%s", job);
-
-    char txt[64];
-    transcript_path(wav_path, txt, sizeof(txt));
-
-    ui_set_activity("PREPIS");
-    for (int i = 0; i < POLL_MAX_TRIES; i++) {
-        vTaskDelay(pdMS_TO_TICKS(POLL_INTERVAL_MS));
-        svc_transcribe_status_t st = SVC_TRANSCRIBE_UNKNOWN;
-        if (svc_inkscriptio_poll(job, &st, txt) != ESP_OK) {
-            continue;   // docasna chyba site -> zkus dal
-        }
-        if (st == SVC_TRANSCRIBE_DONE) {
-            ESP_LOGI(TAG, "prepis hotov -> %s", txt);
-            ui_set_activity("HOTOVO");
-            vTaskDelay(pdMS_TO_TICKS(2000));
-            ui_set_activity("");
-            return ESP_OK;
-        }
-        if (st == SVC_TRANSCRIBE_ERROR) {
-            ESP_LOGE(TAG, "server hlasi chybu prepisu");
-            ui_set_activity("CHYBA");
-            // Zapis explicitni .err marker (ne falesny .txt), at se to
-            // nezpracovava donekonecna a zaroven to nevypada jako hotovy prepis.
-            char err[64];
-            snprintf(err, sizeof(err), "%s", txt);
-            size_t el = strlen(err);
-            if (el > 4) {
-                strcpy(err + el - 4, ".err");   // ".txt" -> ".err"
-            }
-            static const char ERRMSG[] = "[prepis selhal na serveru]\n";
-            fsutil_write_atomic(err, ERRMSG, sizeof(ERRMSG) - 1);
-            return ESP_OK;   // "vyrizeno" (worker uz to nevezme)
-        }
-    }
-    ESP_LOGW(TAG, "prepis timeout");
-    ui_set_activity("TIMEOUT");
-    return ESP_ERR_TIMEOUT;   // .txt nevznikl -> worker zkusi pozdeji
-}
-
-// ---------------- Background worker (fronta na SD) ----------------
-
-// Ma dany .wav uz vysledek? (prepis .txt hotov, NEBO .err = server selhal)
-// ObojI = "vyrizeno", worker soubor uz nevezme.
-static bool has_result(const char *wav_name)
-{
-    char base[300];
-    snprintf(base, sizeof(base), "/sdcard/%s", wav_name);
-    size_t L = strlen(base);
-    if (L <= 4) {
-        return false;
-    }
-    struct stat st;
-    strcpy(base + L - 4, ".txt");   // ".wav"/".WAV" -> ".txt"
-    if (stat(base, &st) == 0) {
-        return true;
-    }
-    strcpy(base + L - 4, ".err");
-    return stat(base, &st) == 0;
-}
-
-// Najde nejstarsi .wav bez .txt (mimo prave nahravany). true kdyz neco ceka.
-// out/len = nejstarsi cekajici .wav; count = kolik jich ceka celkem.
-static bool find_pending(char *out, size_t len, int *count)
-{
-    if (count != NULL) {
-        *count = 0;
-    }
-    DIR *d = opendir("/sdcard");
-    if (d == NULL) {
-        ESP_LOGW(TAG, "find_pending: opendir(/sdcard) failed");
-        return false;
-    }
-    char best[300] = "";
-    int n = 0;
-    struct dirent *e;
-    while ((e = readdir(d)) != NULL) {
-        size_t L = strlen(e->d_name);
-        if (L <= 4 || strcasecmp(e->d_name + L - 4, ".wav") != 0) {
-            continue;
-        }
-        char path[300];
-        snprintf(path, sizeof(path), "/sdcard/%s", e->d_name);
-        // case-insensitive: readdir muze vratit REC_0001.WAV i rec_0001.wav
-        // (stare soubory bez LFN vs. nove s LFN), s_active je vzdy male pismem.
-        if (strcasecmp(path, s_active) == 0) {
-            continue;   // prave se nahrava -> preskoc
-        }
-        if (has_result(e->d_name)) {
-            continue;   // uz prepsano / vyrizeno
-        }
-        n++;
-        // nejstarsi = nejmensi nazev (rec_NNNN roste)
-        if (best[0] == '\0' || strcasecmp(e->d_name, best) < 0) {
-            strlcpy(best, e->d_name, sizeof(best));
-        }
-    }
-    closedir(d);
-    if (count != NULL) {
-        *count = n;
-    }
-    if (best[0] != '\0') {
-        snprintf(out, len, "/sdcard/%s", best);
-        return true;
-    }
-    return false;
-}
-
-static void worker_task(void *arg)
-{
-    (void)arg;
-    ESP_LOGI(TAG, "worker task running (ready=%d)", s_ready);
-    while (true) {
-        // Nahravani ma prednost - neupload-uj behem nej (omezi soubeh SD/HTTP).
-        if (s_active[0] != '\0') {
-            vTaskDelay(pdMS_TO_TICKS(500));
-            continue;
-        }
-        char path[300];
-        int pending = 0;
-        if (s_ready && find_pending(path, sizeof(path), &pending)) {
-            ui_set_pending(pending);
-            ESP_LOGI(TAG, "worker: zpracovavam %s (%d ceka)", path, pending);
-            if (process_one(path) != ESP_OK) {
-                // offline / timeout - .txt nevznikl, zkus pozdeji
-                ui_set_activity("");
-                vTaskDelay(pdMS_TO_TICKS(RETRY_DELAY_MS));
-            }
-            // uspech/vyrizeno: smycka rovnou najde dalsi pending
-        } else {
-            ui_set_pending(pending);   // 0 -> skryje indikator
-            // nic k praci -> cekej na notifikaci nebo periodicky
-            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS));
-        }
-    }
-}
-
-void svc_jobs_start(void)
-{
-    if (s_worker == NULL) {
-        BaseType_t r = xTaskCreate(worker_task, "transc", 12288, NULL, 3, &s_worker);
-        ESP_LOGI(TAG, "worker start: %s (heap %u)",
-                 (r == pdPASS) ? "OK" : "FAILED", (unsigned)esp_get_free_heap_size());
-    }
-}
-
-void svc_jobs_notify(void)
-{
-    if (s_worker != NULL) {
-        xTaskNotifyGive(s_worker);
-    }
-}
-
 void svc_jobs_set_active(const char *wav_path)
 {
     if (wav_path != NULL) {
@@ -239,8 +93,7 @@ void svc_jobs_set_active(const char *wav_path)
     }
 }
 
-// Nejvyssi existujici index pro prefix +1. Vraci -1 kdyz je fronta vycerpana
-// (max index uz 9999) - volajici pak nesmi zalozit dalsi (4-cifernik by pretekl).
+// Nejvyssi existujici index pro prefix +1. -1 kdyz vycerpano (>=9999).
 int svc_jobs_next_index(const char *prefix)
 {
     int max_idx = 0;
@@ -260,4 +113,430 @@ int svc_jobs_next_index(const char *prefix)
         return -1;
     }
     return max_idx + 1;
+}
+
+// ---------------- Pomocne: cas / jitter ----------------
+
+static inline int64_t now_us(void)
+{
+    return esp_timer_get_time();
+}
+
+// Rozptyl +-JITTER_PCT % kolem ms.
+static int with_jitter(int ms)
+{
+    int j = (int)(esp_random() % (2 * JITTER_PCT + 1)) - JITTER_PCT;   // [-J..+J]
+    return ms + (int)((int64_t)ms * j / 100);
+}
+
+static inline int64_t ms_to_us(int ms)
+{
+    return (int64_t)ms * 1000;
+}
+
+// ---------------- Pomocne: sidecar cesty ----------------
+
+// name "rec_0034.wav" + ext ".job" -> out "/sdcard/rec_0034.job"
+static void sidecar_path(const char *name, const char *ext, char *out, size_t len)
+{
+    snprintf(out, len, "/sdcard/%s", name);
+    char *dot = strrchr(out, '.');
+    if (dot != NULL) {
+        strlcpy(dot, ext, len - (size_t)(dot - out));
+    } else {
+        strlcat(out, ext, len);
+    }
+}
+
+// Ma dany .wav vysledek? (.txt hotov NEBO .err terminal) -> "vyrizeno".
+static bool has_result(const char *wav_name)
+{
+    char base[PATH_MAX_LEN];
+    snprintf(base, sizeof(base), "/sdcard/%s", wav_name);
+    size_t L = strlen(base);
+    if (L <= 4) {
+        return false;
+    }
+    struct stat st;
+    strcpy(base + L - 4, ".txt");   // ".wav"/".WAV" -> ".txt"
+    if (stat(base, &st) == 0) {
+        return true;
+    }
+    strcpy(base + L - 4, ".err");
+    return stat(base, &st) == 0;
+}
+
+// ---------------- Pomocne: .job I/O ----------------
+
+static void read_job(const char *jobp, char *id, size_t idlen, int *attempts)
+{
+    id[0] = '\0';
+    *attempts = 0;
+    FILE *f = fopen(jobp, "r");
+    if (f == NULL) {
+        return;
+    }
+    char buf[192];
+    size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
+    buf[rd] = '\0';
+    fclose(f);
+    job_state_parse(buf, id, idlen, JOB_ATTEMPT_CAP, attempts);
+}
+
+static esp_err_t write_job(const char *jobp, const char *id, int attempts)
+{
+    char buf[192];
+    int n = job_state_serialize(id, attempts, buf, sizeof(buf));
+    if (n < 0) {
+        return ESP_FAIL;
+    }
+    return fsutil_write_atomic(jobp, buf, (size_t)n);
+}
+
+// ---------------- RAM due-table ----------------
+
+static due_slot_t *due_find(const char *name)
+{
+    for (int i = 0; i < MAX_PENDING; i++) {
+        if (s_due[i].name[0] != '\0' && strcasecmp(s_due[i].name, name) == 0) {
+            return &s_due[i];
+        }
+    }
+    return NULL;
+}
+
+static due_slot_t *due_get(const char *name)
+{
+    due_slot_t *s = due_find(name);
+    if (s != NULL) {
+        return s;
+    }
+    for (int i = 0; i < MAX_PENDING; i++) {
+        if (s_due[i].name[0] == '\0') {
+            strlcpy(s_due[i].name, name, sizeof(s_due[i].name));
+            s_due[i].due_us = 0;
+            s_due[i].poll_iter = 0;
+            return &s_due[i];
+        }
+    }
+    return NULL;   // nemelo by nastat (kapacita = MAX_PENDING = kapacita scanu)
+}
+
+static int64_t due_lookup(const char *name)
+{
+    due_slot_t *s = due_find(name);
+    return (s != NULL) ? s->due_us : 0;   // 0 = due now (nekrokovany job)
+}
+
+static void drop_due(const char *name)
+{
+    due_slot_t *s = due_find(name);
+    if (s != NULL) {
+        s->name[0] = '\0';
+    }
+}
+
+// Uvolni sloty jobu, ktere uz nejsou v aktualnim pending seznamu.
+static void gc_due_table(char names[][JOB_NAME_MAX], int n)
+{
+    for (int i = 0; i < MAX_PENDING; i++) {
+        if (s_due[i].name[0] == '\0') {
+            continue;
+        }
+        bool found = false;
+        for (int k = 0; k < n; k++) {
+            if (strcasecmp(s_due[i].name, names[k]) == 0) {
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            s_due[i].name[0] = '\0';
+        }
+    }
+}
+
+// Nastavi due na "za ms (+jitter)" od now, poll_iter zachova.
+static void schedule_after(const char *name, int64_t base_now, int ms)
+{
+    due_slot_t *s = due_get(name);
+    if (s != NULL) {
+        s->due_us = base_now + ms_to_us(with_jitter(ms));
+    }
+}
+
+// ---------------- Scan pending (nejstarsich MAX_PENDING) ----------------
+
+// Naplni names[] az MAX_PENDING lexikograficky nejmensimi (=nejstarsimi) basenamy
+// *.wav bez .txt/.err, mimo s_active. total = celkovy pocet pending. Vraci n.
+static int scan_pending(char names[][JOB_NAME_MAX], int *total)
+{
+    int n = 0;
+    int tot = 0;
+    DIR *d = opendir("/sdcard");
+    if (d == NULL) {
+        ESP_LOGW(TAG, "scan_pending: opendir(/sdcard) failed");
+        if (total != NULL) {
+            *total = 0;
+        }
+        return 0;
+    }
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        size_t L = strlen(e->d_name);
+        if (L <= 4 || strcasecmp(e->d_name + L - 4, ".wav") != 0) {
+            continue;
+        }
+        if (L >= JOB_NAME_MAX) {
+            continue;   // mimo domenu (prilis dlouhe jmeno)
+        }
+        char full[PATH_MAX_LEN];
+        snprintf(full, sizeof(full), "/sdcard/%s", e->d_name);
+        if (strcasecmp(full, s_active) == 0) {
+            continue;   // prave se nahrava
+        }
+        if (has_result(e->d_name)) {
+            continue;   // uz vyrizeno
+        }
+        tot++;
+        if (n < MAX_PENDING) {
+            strlcpy(names[n], e->d_name, JOB_NAME_MAX);
+            n++;
+        } else {
+            // tabulka plna -> udrz nejstarsich: nahrad nejvetsi, kdyz je novy mensi
+            int mx = 0;
+            for (int i = 1; i < n; i++) {
+                if (strcasecmp(names[i], names[mx]) > 0) {
+                    mx = i;
+                }
+            }
+            if (strcasecmp(e->d_name, names[mx]) < 0) {
+                strlcpy(names[mx], e->d_name, JOB_NAME_MAX);
+            }
+        }
+    }
+    closedir(d);
+    if (total != NULL) {
+        *total = tot;
+    }
+    return n;
+}
+
+// ---------------- Terminal .err ----------------
+
+// Zapise .err; .job smaze JEN kdyz .err vznikl. Jinak necha .job -> retry.
+static void write_err_and_cleanup(const char *name, const char *jobp,
+                                  const char *errp, const char *msg,
+                                  int attempts, int64_t t)
+{
+    char body[64];
+    int bl = snprintf(body, sizeof(body), "%s\n", msg);
+    if (bl > 0 && fsutil_write_atomic(errp, body, (size_t)bl) == ESP_OK) {
+        unlink(jobp);
+        drop_due(name);
+        ui_set_activity("CHYBA");
+        vTaskDelay(pdMS_TO_TICKS(1500));
+        ui_set_activity("");
+    } else {
+        // .err nevznikl -> NEmazat .job -> zkus .err zapsat priste
+        schedule_after(name, t, job_backoff_ms(attempts, BACKOFF_BASE_MS, BACKOFF_CAP_MS));
+    }
+}
+
+// Spolecna vetev selhani pollu (transport/UNKNOWN/.txt chybi): attempts++, cap -> .err.
+static void poll_failure(const char *name, const char *jobp, const char *errp,
+                         const char *id, int attempts, int64_t t, const char *msg)
+{
+    attempts++;
+    write_job(jobp, id, attempts);   // best-effort (selhani viz spec sekce 5.3)
+    if (job_should_give_up(attempts, JOB_ATTEMPT_CAP)) {
+        write_err_and_cleanup(name, jobp, errp, msg, attempts, t);
+    } else {
+        schedule_after(name, t, job_backoff_ms(attempts, BACKOFF_BASE_MS, BACKOFF_CAP_MS));
+    }
+}
+
+// ---------------- Jedna akce (upload NEBO jeden poll) ----------------
+
+static void step_one(const char *name)
+{
+    char wav[PATH_MAX_LEN];
+    char jobp[PATH_MAX_LEN];
+    char txtp[PATH_MAX_LEN];
+    char errp[PATH_MAX_LEN];
+    snprintf(wav, sizeof(wav), "/sdcard/%s", name);
+    sidecar_path(name, ".job", jobp, sizeof(jobp));
+    sidecar_path(name, ".txt", txtp, sizeof(txtp));
+    sidecar_path(name, ".err", errp, sizeof(errp));
+
+    char id[128] = "";
+    int attempts = 0;
+    read_job(jobp, id, sizeof(id), &attempts);
+
+    int64_t t = now_us();
+
+    if (id[0] == '\0') {
+        // ---- NEW / upload retry ----
+        ui_set_activity("UPLOAD");
+        char newid[128] = "";
+        esp_err_t r = svc_inkscriptio_upload(wav, NULL, newid, sizeof(newid));
+        if (r == ESP_OK) {
+            // upload OK -> RESET attempts (poll faze ma cerstvy CAP)
+            if (write_job(jobp, newid, 0) == ESP_OK) {
+                schedule_after(name, t, POLL_BASE_MS);   // pollni brzy
+                due_slot_t *s = due_find(name);
+                if (s != NULL) {
+                    s->poll_iter = 0;
+                }
+            } else {
+                // .job se nezapsal -> id neni durable -> priste re-upload (dedup)
+                schedule_after(name, t, BACKOFF_BASE_MS);
+            }
+            ESP_LOGI(TAG, "uploaded %s job=%s", name, newid);
+        } else {
+            attempts++;
+            write_job(jobp, "", attempts);   // best-effort
+            if (job_should_give_up(attempts, JOB_ATTEMPT_CAP)) {
+                write_err_and_cleanup(name, jobp, errp, "[upload opakovane selhal]", attempts, t);
+            } else {
+                schedule_after(name, t, job_backoff_ms(attempts, BACKOFF_BASE_MS, BACKOFF_CAP_MS));
+            }
+        }
+        return;
+    }
+
+    // ---- POLLING ----
+    ui_set_activity("PREPIS");
+    svc_transcribe_status_t st = SVC_TRANSCRIBE_UNKNOWN;
+    esp_err_t r = svc_inkscriptio_poll(id, &st, txtp);
+    if (r != ESP_OK) {
+        poll_failure(name, jobp, errp, id, attempts, t, "[poll opakovane selhal]");
+        return;
+    }
+    if (st == SVC_TRANSCRIBE_DONE) {
+        struct stat stt;
+        if (stat(txtp, &stt) == 0) {   // .txt realne existuje (i 0 bajtu = validni)
+            unlink(jobp);
+            drop_due(name);
+            ESP_LOGI(TAG, "prepis hotov -> %s", txtp);
+            ui_set_activity("HOTOVO");
+            vTaskDelay(pdMS_TO_TICKS(1500));
+            ui_set_activity("");
+        } else {
+            poll_failure(name, jobp, errp, id, attempts, t, "[.txt zapis opakovane selhal]");
+        }
+        return;
+    }
+    if (st == SVC_TRANSCRIBE_ERROR) {
+        write_err_and_cleanup(name, jobp, errp, "[prepis selhal na serveru]", attempts, t);
+        return;
+    }
+    if (st == SVC_TRANSCRIBE_QUEUED || st == SVC_TRANSCRIBE_PROCESSING) {
+        due_slot_t *s = due_get(name);
+        if (s != NULL) {
+            s->poll_iter++;
+            s->due_us = t + ms_to_us(with_jitter(
+                job_poll_cadence_ms(s->poll_iter, POLL_BASE_MS, POLL_CAP_MS)));
+        }
+        return;
+    }
+    // SVC_TRANSCRIBE_UNKNOWN = soft chyba -> pocita do CAP
+    poll_failure(name, jobp, errp, id, attempts, t, "[neznamy stav serveru]");
+}
+
+// ---------------- Worker ----------------
+
+static void worker_task(void *arg)
+{
+    (void)arg;
+    ESP_LOGI(TAG, "worker (bounded scheduler) running (ready=%d)", s_ready);
+    int64_t last_dispatch = 0;
+    bool warned_overflow = false;
+
+    while (true) {
+        // Nahravani ma prednost.
+        if (s_active[0] != '\0') {
+            vTaskDelay(pdMS_TO_TICKS(500));
+            continue;
+        }
+        if (!s_ready) {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS));
+            continue;
+        }
+
+        int total = 0;
+        int n = scan_pending(s_names, &total);
+        ui_set_pending(total);
+        if (total > MAX_PENDING) {
+            if (!warned_overflow) {
+                ESP_LOGW(TAG, "pending %d > %d, prebytek odlozen", total, MAX_PENDING);
+                warned_overflow = true;
+            }
+        } else {
+            warned_overflow = false;
+        }
+        gc_due_table(s_names, n);
+
+        if (n == 0) {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS));
+            continue;
+        }
+
+        int64_t t = now_us();
+        int64_t soonest = INT64_MAX;
+        for (int i = 0; i < n; i++) {
+            s_entries[i].name = s_names[i];
+            int64_t due = due_lookup(s_names[i]);
+            s_entries[i].due_us = due;
+            if (due > t && due < soonest) {
+                soonest = due;
+            }
+        }
+
+        int idx = job_pick_due(s_entries, n, t);
+        if (idx < 0) {
+            // vse v backoffu -> spi do nejblizsiho due (max IDLE_WAIT)
+            int64_t wait_ms = (soonest == INT64_MAX) ? IDLE_WAIT_MS : (soonest - t) / 1000;
+            if (wait_ms < 0) {
+                wait_ms = 0;
+            }
+            if (wait_ms > IDLE_WAIT_MS) {
+                wait_ms = IDLE_WAIT_MS;
+            }
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_ms));
+            continue;
+        }
+
+        if (!svc_wifi_is_connected()) {
+            ui_set_activity("NET?");
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WIFI_WAIT_MS));
+            continue;
+        }
+
+        // globalni spacing mezi sitovymi dispatchi (anti-burst po rebootu)
+        if (last_dispatch != 0) {
+            int64_t spent_ms = (now_us() - last_dispatch) / 1000;
+            if (spent_ms < DISPATCH_SPACING_MS) {
+                vTaskDelay(pdMS_TO_TICKS(DISPATCH_SPACING_MS - (int)spent_ms));
+            }
+        }
+        step_one(s_names[idx]);
+        last_dispatch = now_us();
+    }
+}
+
+void svc_jobs_start(void)
+{
+    if (s_worker == NULL) {
+        BaseType_t r = xTaskCreate(worker_task, "transc", 12288, NULL, 3, &s_worker);
+        ESP_LOGI(TAG, "worker start: %s (heap %u)",
+                 (r == pdPASS) ? "OK" : "FAILED", (unsigned)esp_get_free_heap_size());
+    }
+}
+
+void svc_jobs_notify(void)
+{
+    if (s_worker != NULL) {
+        xTaskNotifyGive(s_worker);
+    }
 }

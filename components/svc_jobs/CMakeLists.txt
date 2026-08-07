@@ -1,5 +1,5 @@
 idf_component_register(
     SRCS "svc_jobs.c" "job_index.c" "job_sched.c"
     INCLUDE_DIRS "include"
-    REQUIRES svc_inkscriptio ui svc_fsutil freertos esp_system
+    REQUIRES svc_inkscriptio svc_wifi ui svc_fsutil freertos esp_system esp_timer esp_hw_support
 )
