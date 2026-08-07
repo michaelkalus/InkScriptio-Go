@@ -9,6 +9,7 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "cJSON.h"
+#include "svc_time.h"
 #include "fsutil.h"
 
 static const char *TAG = "svc_inkscriptio";
@@ -176,6 +177,12 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     cJSON_AddNumberToObject(mj, "channels", 1);
     cJSON_AddStringToObject(mj, "codec", "wav_pcm_s16le");
     cJSON_AddStringToObject(mj, "language", s_cfg.language);
+    // started_at = cas nahravky z mtime WAV (uz mame ze stat vyse). Vynech kdyz
+    // cas nebyl synced (bogus/pred SNTP) -> server pouzije cas prijmu.
+    char started[24];
+    if (svc_time_format_iso(st.st_mtime, started, sizeof(started))) {
+        cJSON_AddStringToObject(mj, "started_at", started);
+    }
     cJSON_AddBoolToObject(mj, "notify_on_completion", s_cfg.notify_on_completion);
     cJSON_AddBoolToObject(mj, "delete_after_transcription", s_cfg.delete_after);
     if (title != NULL && title[0] != '\0') {

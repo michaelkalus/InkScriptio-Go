@@ -29,6 +29,7 @@
 #include "svc_wifi.h"
 #include "svc_inkscriptio.h"
 #include "svc_jobs.h"
+#include "svc_time.h"
 #include "ui.h"
 
 static const char *TAG = "main";
@@ -248,6 +249,7 @@ void app_main(void)
     // WiFi: /sdcard/wifi.txt -> NVS -> vychozi SSID -> SoftAP portal
     if (svc_wifi_init() == ESP_OK) {
         svc_wifi_start();
+        svc_time_init();   // SNTP - synchronizuje cas pro started_at v upload meta
     } else {
         ESP_LOGE(TAG, "svc_wifi_init failed - WiFi vypnuto");
     }
