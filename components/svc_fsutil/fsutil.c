@@ -30,8 +30,15 @@ esp_err_t fsutil_write_atomic(const char *final_path, const void *data, size_t l
         return ESP_FAIL;
     }
     if (rename(tmp, final_path) != 0) {
-        unlink(tmp);
-        return ESP_FAIL;
+        // FATFS rename PRES existujici soubor selze (na rozdil od POSIX, kde
+        // atomicky nahrazuje). Odstran cil a zkus znovu. Kratke okno mezi
+        // unlink a rename, kdy final_path chybi, je bezpecne pro nase pouziti
+        // (.job -> re-upload/dedup, .txt/.err -> re-process/retry po pripadnem padu).
+        unlink(final_path);
+        if (rename(tmp, final_path) != 0) {
+            unlink(tmp);
+            return ESP_FAIL;
+        }
     }
     return ESP_OK;
 }
