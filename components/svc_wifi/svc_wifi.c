@@ -24,6 +24,11 @@ static const char *TAG = "svc_wifi";
 #define NVS_KEY_PASS    "pass"
 #define STA_MAX_RETRY   5
 #define STA_TIMEOUT_MS  15000
+// Kolik reconnect pokusu po ztrate JIZ navazaneho spojeni (nez zustane offline).
+// Zamerne male - po vycerpani se ceka na reboot / svc_wifi_reconnect() (tlacitko,
+// menu). BUDOUCI battery optimalizace: WiFi drzet zaplou jen po dobu uploadu
+// nahravek, pak vypnout; tady se pak doladi cadence/strop. TUNE ZDE.
+#define WIFI_RECONNECT_MAX 3
 
 #define BIT_CONNECTED   BIT0
 #define BIT_FAILED      BIT1
@@ -33,6 +38,8 @@ static svc_wifi_state_t s_state = SVC_WIFI_DISCONNECTED;
 static httpd_handle_t s_httpd = NULL;
 static int s_retry = 0;
 static bool s_started = false;   // esp_wifi_start() uz probehl
+static bool s_reconnecting = false;  // true = retryujeme ztracene NAVAZANE spojeni
+                                     // (jina cap + NEpadat do portalu, viz handler)
 
 // Web portal (STA rezim): zap/vyp + heslo (Basic Auth) z /sdcard/device.txt.
 static bool s_web_enabled = true;
@@ -125,14 +132,35 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
             esp_wifi_connect();
         }
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
-        // V portal/idle rezimu neretryuj a nepřepisuj stav.
+        if (s_state == SVC_WIFI_CONNECTED) {
+            // Ztrata JIZ navazaneho spojeni (napr. zmizel AP). Prejdi do CONNECTING
+            // -> svc_wifi_is_connected() hned vraci false (gating v svc_jobs zabere,
+            // nepali pokusy), pak omezeny pocet reconnect pokusu. Sit je znama-dobra,
+            // takze NEpadat do SoftAP portalu.
+            ESP_LOGW(TAG, "lost connection -> reconnecting");
+            s_state = SVC_WIFI_CONNECTING;
+            s_reconnecting = true;
+            s_retry = 0;
+            xEventGroupClearBits(s_events, BIT_CONNECTED);
+            esp_wifi_connect();
+            return;
+        }
+        // V portal/idle rezimu neretryuj a neprepisuj stav.
         if (s_state != SVC_WIFI_CONNECTING) {
             return;
         }
-        if (s_retry < STA_MAX_RETRY) {
+        int cap = s_reconnecting ? WIFI_RECONNECT_MAX : STA_MAX_RETRY;
+        if (s_retry < cap) {
             s_retry++;
             esp_wifi_connect();
+        } else if (s_reconnecting) {
+            // Reconnect ztraceneho spojeni vycerpan -> zustat offline (NE portal).
+            // Dalsi pokus vynuti reboot nebo svc_wifi_reconnect() (tlacitko/menu).
+            ESP_LOGW(TAG, "reconnect vycerpan (%d pokusu), zustavam offline", cap);
+            s_state = SVC_WIFI_DISCONNECTED;
+            s_reconnecting = false;
         } else {
+            // Pocatecni connect selhal -> svc_wifi_start dostane BIT_FAILED -> portal.
             s_state = SVC_WIFI_DISCONNECTED;
             xEventGroupSetBits(s_events, BIT_FAILED);
         }
@@ -140,6 +168,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         // Lehky handler (mensi stack) - jen stav+bit. Web/httpd startuje az
         // svc_wifi_start v normalnim kontextu (SD I/O + mbedtls potrebuji stack).
         s_retry = 0;
+        s_reconnecting = false;
         s_state = SVC_WIFI_CONNECTED;
         xEventGroupSetBits(s_events, BIT_CONNECTED);
     }
@@ -175,6 +204,7 @@ static esp_err_t connect_sta(const char *ssid, const char *pass)
 {
     s_state = SVC_WIFI_CONNECTING;
     s_retry = 0;
+    s_reconnecting = false;   // pocatecni connect (ne reconnect ztraceneho spojeni)
     xEventGroupClearBits(s_events, BIT_CONNECTED | BIT_FAILED);
 
     wifi_config_t wc = {0};
@@ -671,6 +701,24 @@ esp_err_t svc_wifi_start(void)
 bool svc_wifi_is_connected(void)
 {
     return s_state == SVC_WIFI_CONNECTED;
+}
+
+esp_err_t svc_wifi_reconnect(void)
+{
+    // Vynuceny reconnect po vypadku (napr. z tlacitka/menu - budouci battery
+    // optimalizace). Nedava smysl v portal rezimu ani pred prvnim connectem.
+    if (s_state == SVC_WIFI_PROVISIONING) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!s_started) {
+        return ESP_ERR_INVALID_STATE;   // driver jeste nebezi
+    }
+    ESP_LOGI(TAG, "vynuceny reconnect");
+    s_state = SVC_WIFI_CONNECTING;
+    s_reconnecting = true;
+    s_retry = 0;
+    xEventGroupClearBits(s_events, BIT_CONNECTED | BIT_FAILED);
+    return esp_wifi_connect();
 }
 
 svc_wifi_state_t svc_wifi_state(void)

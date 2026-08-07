@@ -49,6 +49,12 @@ esp_err_t svc_wifi_clear_credentials(void);
 bool svc_wifi_is_connected(void);
 svc_wifi_state_t svc_wifi_state(void);
 
+// Vynuti reconnect po ztrate spojeni (napr. z tlacitka/menu). Po vycerpani
+// automatickych reconnect pokusu (WIFI_RECONNECT_MAX) zustava zarizeni offline;
+// tato funkce spusti dalsi pokus. Vraci ESP_ERR_INVALID_STATE v portal rezimu
+// nebo pred prvnim pripojenim.
+esp_err_t svc_wifi_reconnect(void);
+
 // Aktualni IP zarizeni (STA po pripojeni, nebo 192.168.4.1 v portal rezimu).
 // Vraci ESP_OK a naplni buf (napr. "192.168.1.42"), jinak chybu.
 esp_err_t svc_wifi_get_ip(char *buf, size_t len);
