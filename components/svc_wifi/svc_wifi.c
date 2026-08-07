@@ -156,7 +156,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         } else if (s_reconnecting) {
             // Reconnect ztraceneho spojeni vycerpan -> zustat offline (NE portal).
             // Dalsi pokus vynuti reboot nebo svc_wifi_reconnect() (tlacitko/menu).
-            ESP_LOGW(TAG, "reconnect vycerpan (%d pokusu), zustavam offline", cap);
+            ESP_LOGW(TAG, "reconnect vycerpan, zustavam offline (nutny reboot/reconnect)");
             s_state = SVC_WIFI_DISCONNECTED;
             s_reconnecting = false;
         } else {
@@ -636,7 +636,7 @@ esp_err_t svc_wifi_start_portal(void)
     esp_wifi_stop();
     s_started = false;
 
-    // Vynuluj STA config, ať se driver nesnaží na pozadí připojovat ke stare
+    // Vynuluj STA config, at se driver nesnazi na pozadi pripojovat ke stare
     // (nefunkcni) siti - to by rozbilo scan a shazovalo klienty z AP.
     wifi_config_t empty = {0};
     esp_wifi_set_config(WIFI_IF_STA, &empty);
@@ -712,6 +712,9 @@ esp_err_t svc_wifi_reconnect(void)
     }
     if (!s_started) {
         return ESP_ERR_INVALID_STATE;   // driver jeste nebezi
+    }
+    if (s_state == SVC_WIFI_CONNECTING) {
+        return ESP_ERR_INVALID_STATE;   // uz probiha (re)connect - nezasahovat
     }
     ESP_LOGI(TAG, "vynuceny reconnect");
     s_state = SVC_WIFI_CONNECTING;
