@@ -1,4 +1,4 @@
-// job_seq - cista logika perzistentniho monotonniho citace indexu (§3.1)
+// job_seq - cista logika perzistentniho monotonniho citace indexu (sec 3.1)
 // a kodovani install_id. Bez ESP-IDF (host-testovatelne).
 #pragma once
 #include <stdint.h>
