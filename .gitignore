@@ -26,3 +26,4 @@ CLAUDE.md
 /test/host/test_job_sched
 /test/host/test_job_seq
 /test/host/test_http_err
+/test/host/test_tasksync_cfg
