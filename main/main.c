@@ -43,6 +43,7 @@ static bool s_audio_ok = false;
 static app_mode_t s_mode = APP_MODE_MEETING;   // nacteno z NVS v app_main; cteno rec_task (Task 8)
 
 #define REC_MAX_S  (2 * 60 * 60)   // bezpecnostni strop delky nahravky (2 h)
+#define PATH_MAX_LEN  300          // svc_jobs.c konvence (neni ve verejnem headeru)
 
 static const char *btn_name(hal_btn_t b)
 {
@@ -152,17 +153,20 @@ static float read_mic_gain(void)
 static void rec_task(void *arg)
 {
     (void)arg;
-    int idx = svc_jobs_next_index("rec_");
     while (true) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);   // ceka na start (s_recording=true)
-        if (idx < 1 || idx > 9999) {
-            ESP_LOGE(TAG, "nelze zalozit nahravku - index vycerpan");
+        // Zachyt rezim v okamziku startu (B-double je pri nahravani ignorovan,
+        // takze rezim se behem nahravani nemeni).
+        const char *prefix = (s_mode == APP_MODE_TASKS) ? "task_" : "rec_";
+        int idx = svc_jobs_next_index(prefix);   // durable NVS commit per nahravku
+        if (idx < 1) {                            // -1 = preteceni/nvs chyba
+            ESP_LOGE(TAG, "nelze zalozit nahravku (%s) - index/nvs", prefix);
             ui_set_activity("PLNO");
             s_recording = false;
             continue;
         }
-        char path[48];
-        snprintf(path, sizeof(path), "%s/rec_%04d.wav", HAL_STORAGE_MOUNT_POINT, idx++);
+        char path[PATH_MAX_LEN];   // >=300 B (drive 48)
+        snprintf(path, sizeof(path), "%s/%s%04d.wav", HAL_STORAGE_MOUNT_POINT, prefix, idx);
         svc_jobs_set_active(path);   // worker tento soubor preskoci (nahrava se)
         if (svc_recorder_start(path) != ESP_OK) {
             s_recording = false;

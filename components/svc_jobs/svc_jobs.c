@@ -465,7 +465,8 @@ static void step_one(const char *name)
         // ---- NEW / upload retry ----
         ui_set_activity("UPLOAD");
         char newid[128] = "";
-        esp_err_t r = svc_inkscriptio_upload(wav, NULL, NULL, newid, sizeof(newid), NULL);
+        const char *extra_tag = (job_index_parse(name, "task_") >= 0) ? "ukol" : NULL;
+        esp_err_t r = svc_inkscriptio_upload(wav, NULL, extra_tag, newid, sizeof(newid), NULL);
         if (r == ESP_OK) {
             // upload OK -> RESET attempts (poll faze ma cerstvy CAP)
             if (write_job(jobp, newid, 0) == ESP_OK) {
