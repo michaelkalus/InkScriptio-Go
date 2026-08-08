@@ -8,9 +8,11 @@
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_tls_errors.h"
 #include "cJSON.h"
 #include "svc_time.h"
 #include "fsutil.h"
+#include "http_err.h"
 
 static const char *TAG = "svc_inkscriptio";
 
@@ -105,6 +107,22 @@ static void set_auth_header(esp_http_client_handle_t c)
     esp_http_client_set_header(c, "Authorization", auth);
 }
 
+// TLS handshake chyby jsou v rozsahu ESP_ERR_ESP_TLS_BASE.. (esp_tls_errors.h,
+// mbedtls/wolfSSL varianty). Cisty transport (DNS/socket/connect) chyby jsou
+// mimo tento rozsah.
+static bool is_tls_err(esp_err_t err)
+{
+    return err >= ESP_ERR_ESP_TLS_BASE && err < (ESP_ERR_ESP_TLS_BASE + 0x40);
+}
+
+// Ulozi error-class z transport/TLS chyby (kdyz HTTP status jeste neni znamy).
+static void set_transport_err_class(svc_err_class_t *err_class, esp_err_t err)
+{
+    if (err_class != NULL) {
+        *err_class = is_tls_err(err) ? SVC_ERRC_TLS : SVC_ERRC_TRANSPORT;
+    }
+}
+
 // ---------------- Ping ----------------
 
 esp_err_t svc_inkscriptio_ping(void)
@@ -135,8 +153,13 @@ esp_err_t svc_inkscriptio_ping(void)
 // ---------------- Upload ----------------
 
 esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
-                                 char *out_job_id, size_t out_len)
+                                 const char *extra_tag,
+                                 char *job_id, size_t job_id_len,
+                                 svc_err_class_t *err_class)
 {
+    if (err_class != NULL) {
+        *err_class = SVC_ERRC_NONE;
+    }
     if (!s_cfg_set) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -211,6 +234,10 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
                 p++;
             }
         }
+        // extra_tag: navic k globalnim tags (napr. "ukol" z Task 8). Volitelny.
+        if (extra_tag != NULL && extra_tag[0] != '\0') {
+            cJSON_AddItemToArray(tags, cJSON_CreateString(extra_tag));
+        }
     }
     char *meta = cJSON_PrintUnformatted(mj);
     cJSON_Delete(mj);
@@ -254,6 +281,7 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     esp_err_t err = esp_http_client_open(c, content_len);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "http open failed: %s", esp_err_to_name(err));
+        set_transport_err_class(err_class, err);
         fclose(f);
         esp_http_client_cleanup(c);
         return err;
@@ -284,7 +312,12 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     esp_http_client_cleanup(c);
 
     if (err != ESP_OK) {
+        set_transport_err_class(err_class, err);
         return err;
+    }
+    // Error-class dle HTTP statusu (sec 5.1) - vzdy, bez ohledu na 2xx/4xx/5xx.
+    if (err_class != NULL) {
+        *err_class = http_err_class(code);
     }
     if (code < 200 || code >= 300) {
         ESP_LOGE(TAG, "upload HTTP %d: %s", code, resp);
@@ -299,22 +332,22 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     esp_err_t ret = ESP_FAIL;
     cJSON *jid = cJSON_GetObjectItem(j, "job_id");
     if (cJSON_IsString(jid) && jid->valuestring != NULL &&
-        jid->valuestring[0] != '\0' && out_job_id != NULL && out_len > 0) {
-        size_t src_len = strlcpy(out_job_id, jid->valuestring, out_len);
-        if (src_len < out_len) {
+        jid->valuestring[0] != '\0' && job_id != NULL && job_id_len > 0) {
+        size_t src_len = strlcpy(job_id, jid->valuestring, job_id_len);
+        if (src_len < job_id_len) {
             ret = ESP_OK;   // job_id se veslo cele
         } else {
             // tiche zkraceni by dalo poskozene ID -> radeji chyba, ne ESP_OK
             ESP_LOGE(TAG, "job_id truncated (%u >= buf %u)",
-                     (unsigned)src_len, (unsigned)out_len);
-            out_job_id[0] = '\0';
+                     (unsigned)src_len, (unsigned)job_id_len);
+            job_id[0] = '\0';
             ret = ESP_FAIL;
         }
     } else {
         ESP_LOGE(TAG, "upload: chybi/prazdne job_id v odpovedi");
     }
     cJSON_Delete(j);
-    ESP_LOGI(TAG, "upload OK, job_id=%s", (ret == ESP_OK) ? out_job_id : "?");
+    ESP_LOGI(TAG, "upload OK, job_id=%s", (ret == ESP_OK) ? job_id : "?");
     return ret;
 }
 
@@ -331,8 +364,12 @@ static svc_transcribe_status_t status_from_str(const char *s)
 }
 
 esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *status,
-                               const char *transcript_out_path)
+                               const char *transcript_out_path,
+                               svc_err_class_t *err_class)
 {
+    if (err_class != NULL) {
+        *err_class = SVC_ERRC_NONE;
+    }
     if (!s_cfg_set || job_id == NULL || status == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
@@ -372,8 +409,26 @@ esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *stat
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
 
-    if (err != ESP_OK || code < 200 || code >= 300 || read_len < 0) {
+    if (err != ESP_OK) {
         ESP_LOGW(TAG, "poll failed (err=%s, HTTP %d)", esp_err_to_name(err), code);
+        set_transport_err_class(err_class, err);
+        free(resp);
+        return ESP_FAIL;
+    }
+    if (read_len < 0) {
+        ESP_LOGW(TAG, "poll failed (read_len<0, HTTP %d)", code);
+        if (err_class != NULL) {
+            *err_class = SVC_ERRC_TRANSPORT;
+        }
+        free(resp);
+        return ESP_FAIL;
+    }
+    // Error-class dle HTTP statusu (sec 5.1) - vzdy, bez ohledu na 2xx/4xx/5xx.
+    if (err_class != NULL) {
+        *err_class = http_err_class(code);
+    }
+    if (code < 200 || code >= 300) {
+        ESP_LOGW(TAG, "poll failed (HTTP %d)", code);
         free(resp);
         return ESP_FAIL;
     }
@@ -395,6 +450,9 @@ esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *stat
                 ESP_LOGI(TAG, "transcript saved -> %s", transcript_out_path);
             } else {
                 ESP_LOGE(TAG, "cannot write transcript to %s", transcript_out_path);
+                if (err_class != NULL) {
+                    *err_class = SVC_ERRC_WRITE;
+                }
             }
         }
     }

@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#include "http_err.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -50,14 +51,22 @@ esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg);
 // Overeni konektivity + validity tokenu (GET /api/device/ping).
 esp_err_t svc_inkscriptio_ping(void);
 
-// Nahrani WAV z SD (multipart POST). Do out_job_id ulozi vraceny job_id.
+// Nahrani WAV z SD (multipart POST). Do job_id ulozi vraceny job_id.
+// extra_tag: kdyz != NULL a neprazdny, prida se navic do tags (napr. "ukol",
+// Task 8); smi byt NULL. err_class: kdyz != NULL, ulozi error-class posledniho
+// HTTP volani (sec 5.1); smi byt NULL kdyz volajici error-class nepotrebuje.
 esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
-                                 char *out_job_id, size_t out_len);
+                                 const char *extra_tag,
+                                 char *job_id, size_t job_id_len,
+                                 svc_err_class_t *err_class);
 
 // Dotaz na stav prepisu. Kdyz je hotovo a transcript_out_path != NULL,
 // ulozi prepis jako .txt na danou cestu (offline archiv na SD).
+// err_class: kdyz != NULL, ulozi error-class posledniho volani (vc. SVC_ERRC_WRITE
+// pri selhani lokalniho zapisu .txt); smi byt NULL.
 esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *status,
-                               const char *transcript_out_path);
+                               const char *transcript_out_path,
+                               svc_err_class_t *err_class);
 
 #ifdef __cplusplus
 }

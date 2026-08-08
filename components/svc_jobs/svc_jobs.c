@@ -465,7 +465,7 @@ static void step_one(const char *name)
         // ---- NEW / upload retry ----
         ui_set_activity("UPLOAD");
         char newid[128] = "";
-        esp_err_t r = svc_inkscriptio_upload(wav, NULL, newid, sizeof(newid));
+        esp_err_t r = svc_inkscriptio_upload(wav, NULL, NULL, newid, sizeof(newid), NULL);
         if (r == ESP_OK) {
             // upload OK -> RESET attempts (poll faze ma cerstvy CAP)
             if (write_job(jobp, newid, 0) == ESP_OK) {
@@ -494,7 +494,7 @@ static void step_one(const char *name)
     // ---- POLLING ----
     ui_set_activity("PREPIS");
     svc_transcribe_status_t st = SVC_TRANSCRIBE_UNKNOWN;
-    esp_err_t r = svc_inkscriptio_poll(id, &st, txtp);
+    esp_err_t r = svc_inkscriptio_poll(id, &st, txtp, NULL);
     if (r != ESP_OK) {
         poll_failure(name, jobp, errp, id, attempts, t, "[poll opakovane selhal]");
         return;
