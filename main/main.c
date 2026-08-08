@@ -29,6 +29,7 @@
 #include "svc_wifi.h"
 #include "svc_inkscriptio.h"
 #include "svc_jobs.h"
+#include "svc_tasksync.h"
 #include "svc_time.h"
 #include "ui.h"
 
@@ -83,8 +84,9 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
 }
 
 // Orientace displeje: vychozi levak (tlacitka vlevo, text vzhuru spravne).
-// Pravak (orientation=right) je 180° flip - cislitelny jen kdyz desku fyzicky
-// otocis o 180° (tlacitka na pravou hranu). Prepis pres /sdcard/device.txt.
+// Pravak (orientation=right) je 180 stupnu flip - cislitelny jen kdyz desku
+// fyzicky otocis o 180 stupnu (tlacitka na pravou hranu). Prepis pres
+// /sdcard/device.txt.
 static bool read_orientation_left(void)
 {
     bool left = true;   // vychozi levak
@@ -202,7 +204,7 @@ void app_main(void)
     // Ulozici vrstva (NVS pro konfiguraci)
     hal_storage_nvs_init();
 
-    // Panel bring-up (podsvit az po ui_init, ať nesviti sum z GRAM)
+    // Panel bring-up (podsvit az po ui_init, aby nesviti sum z GRAM)
     ESP_ERROR_CHECK(hal_display_init());
 
     // SD karta (nekriticka) - mountujeme pred ui_init kvuli nacteni orientace
@@ -238,6 +240,9 @@ void app_main(void)
     // Meeting rezim: nacti server config + spust background worker (fronta na SD).
     svc_jobs_init();
     svc_jobs_start();
+
+    // Tasksync: nacti /sdcard/tasks.txt (nekriticke - chybi/nevalidni jen vypne sync).
+    svc_tasksync_init();
 
     // Tasky pred (potenc. blokujicim) WiFi startem, aby displej i nahravani jely hned.
     // rec_task uz nedela HTTP (jen nahrava) -> staci mensi stack; upload dela worker.
