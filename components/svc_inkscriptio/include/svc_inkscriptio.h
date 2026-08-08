@@ -11,6 +11,7 @@
 
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include "esp_err.h"
 #include "http_err.h"
 
@@ -47,6 +48,10 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg);
 
 // Ulozeni konfigurace do interniho stavu (kopie).
 esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg);
+
+// Aktualni server_fp (fingerprint base_url|token|device_id|language z posledniho
+// uspesneho init) - pro Plan 2/T3 invalidaci .job/.err pri zmene serveru.
+uint32_t svc_inkscriptio_server_fp(void);
 
 // Overeni konektivity + validity tokenu (GET /api/device/ping).
 esp_err_t svc_inkscriptio_ping(void);

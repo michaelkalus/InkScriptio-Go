@@ -10,8 +10,10 @@
 #include "esp_log.h"
 #include "esp_tls_errors.h"
 #include "cJSON.h"
+#include "nvs.h"
 #include "svc_time.h"
 #include "fsutil.h"
+#include "fnv1a.h"
 #include "http_err.h"
 
 static const char *TAG = "svc_inkscriptio";
@@ -21,8 +23,39 @@ static const char *TAG = "svc_inkscriptio";
 // Strop odpovedi pri pollu (transcript se cte do PSRAM, pak zapise na SD).
 #define POLL_RESP_CAP       (64 * 1024)
 
+#define SERVER_FP_NVS_NS    "ainoter"
+#define SERVER_FP_NVS_KEY   "server_fp"
+
 static svc_inkscriptio_cfg_t s_cfg;
 static bool s_cfg_set = false;
+static uint32_t s_server_fp = 0;
+
+// server_fp compare-and-store (first-boot policy stejna jako task_fp v svc_tasksync).
+// Invalidace .job/.err na zmenu je hook pro T3 - tady jen detekce + log + ulozeni.
+static void server_fp_update(const svc_inkscriptio_cfg_t *cfg)
+{
+    char kanon[352];
+    snprintf(kanon, sizeof(kanon), "%s|%s|%s|%s",
+              cfg->base_url, cfg->token, cfg->device_id, cfg->language);
+    uint32_t fp = fsutil_fnv1a_str(kanon);
+    s_server_fp = fp;
+
+    nvs_handle_t h;
+    if (nvs_open(SERVER_FP_NVS_NS, NVS_READWRITE, &h) != ESP_OK) {
+        ESP_LOGW(TAG, "nvs_open selhalo - server_fp baseline neulozen");
+        return;
+    }
+    uint32_t prev = 0;
+    esp_err_t r = nvs_get_u32(h, SERVER_FP_NVS_KEY, &prev);
+    if (r == ESP_ERR_NVS_NOT_FOUND) {
+        ESP_LOGI(TAG, "server_fp baseline (first-boot)");   // neinvaliduj markery
+    } else if (r == ESP_OK && prev != fp) {
+        ESP_LOGI(TAG, "server_fp zmenen - invalidace .job/.err az v T3");
+    }
+    nvs_set_u32(h, SERVER_FP_NVS_KEY, fp);
+    nvs_commit(h);
+    nvs_close(h);
+}
 
 // ---------------- Konfigurace ----------------
 
@@ -76,7 +109,15 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
     if (cfg->language[0] == '\0') {
         strlcpy(cfg->language, "cs", sizeof(cfg->language));   // vychozi jazyk
     }
-    return (cfg->base_url[0] != '\0') ? ESP_OK : ESP_ERR_NOT_FOUND;
+    if (cfg->base_url[0] == '\0') {
+        return ESP_ERR_NOT_FOUND;
+    }
+    // HTTPS-only: token/audio nesmi jit po nezabezpecenem spoji.
+    if (strncmp(cfg->base_url, "https://", 8) != 0) {
+        ESP_LOGE(TAG, "server url neni https:// - odmitnuto");
+        return ESP_ERR_INVALID_ARG;
+    }
+    return ESP_OK;
 }
 
 esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg)
@@ -94,7 +135,13 @@ esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg)
     // token je tajemstvi -> logujeme jen jeho pritomnost, ne hodnotu
     ESP_LOGI(TAG, "init: provider=%d url=%s lang=%s token=%s", s_cfg.provider,
              s_cfg.base_url, s_cfg.language, s_cfg.token[0] ? "<set>" : "<none>");
+    server_fp_update(&s_cfg);
     return ESP_OK;
+}
+
+uint32_t svc_inkscriptio_server_fp(void)
+{
+    return s_server_fp;
 }
 
 // ---------------- Pomocne ----------------
@@ -320,7 +367,13 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
         *err_class = http_err_class(code);
     }
     if (code < 200 || code >= 300) {
-        ESP_LOGE(TAG, "upload HTTP %d: %s", code, resp);
+        // 401/403: telo (i hlavicky) muze nest tajemstvi/detaily o auth -> nelogovat
+        // vubec. Ostatni ne-2xx: telo omezene na ~200 B (bez auth hlavicek).
+        if (code == 401 || code == 403) {
+            ESP_LOGE(TAG, "upload auth chyba %d (telo redigovano)", code);
+        } else {
+            ESP_LOGE(TAG, "upload http %d, telo (max 200B): %.200s", code, resp);
+        }
         return ESP_FAIL;
     }
 
