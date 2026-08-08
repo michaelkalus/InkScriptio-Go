@@ -1,6 +1,7 @@
 #include "svc_jobs.h"
 #include "job_index.h"
 #include "job_sched.h"
+#include "job_seq.h"
 
 #include <string.h>
 #include <strings.h>   // strcasecmp
@@ -16,6 +17,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_random.h"
+#include "nvs.h"
 
 #include "svc_inkscriptio.h"
 #include "svc_wifi.h"
@@ -44,6 +46,7 @@ static const char *TAG = "svc_jobs";
 static bool s_ready = false;
 static TaskHandle_t s_worker = NULL;
 static char s_active[PATH_MAX_LEN] = "";   // prave nahravany soubor (worker preskoci)
+static char s_install_id[33] = "";         // 32 hex + NUL; prazdne = jeste nenacteno
 
 // RAM due-table (file-scope static; worker je jediny vlastnik, zadny zamek)
 typedef struct {
@@ -61,6 +64,10 @@ static job_due_entry_t  s_entries[MAX_PENDING];
 
 esp_err_t svc_jobs_init(void)
 {
+    // Baseline install_id musi existovat po kazdem bootu bez ohledu na to,
+    // jestli je server nakonfigurovan (nize muze funkce skoncit predcasne).
+    (void)svc_jobs_install_id();
+
     svc_inkscriptio_cfg_t cfg;
     if (svc_inkscriptio_load_cfg(&cfg) != ESP_OK) {
         ESP_LOGW(TAG, "no /sdcard/server.txt - upload/prepis vypnut");
@@ -93,26 +100,101 @@ void svc_jobs_set_active(const char *wav_path)
     }
 }
 
-// Nejvyssi existujici index pro prefix +1. -1 kdyz vycerpano (>=9999).
+// Mapovani prefixu na NVS klic citace. NULL = neznamy prefix.
+static const char *seq_key_for(const char *prefix)
+{
+    if (strncasecmp(prefix, "task_", 5) == 0) {
+        return "task_seq";
+    }
+    if (strncasecmp(prefix, "rec_", 4) == 0) {
+        return "rec_seq";
+    }
+    return NULL;
+}
+
+// Dalsi index pro prefix: max(NVS <prefix>seq, sd_max)+1, zapsano do NVS
+// (commit) PRED navratem -> durable per volani, nikdy nerecykluje.
+// -1 pri neznamem prefixu, chybe NVS nebo preteceni (>9999, nezapisuje).
 int svc_jobs_next_index(const char *prefix)
 {
-    int max_idx = 0;
+    const char *key = seq_key_for(prefix);
+    if (key == NULL) {
+        ESP_LOGE(TAG, "next_index: neznamy prefix");
+        return -1;
+    }
+
+    // sd_max = nejvyssi platny index na SD pro prefix (-1 = zadny)
+    int sd_max = -1;
     DIR *d = opendir("/sdcard");
     if (d != NULL) {
         struct dirent *e;
         while ((e = readdir(d)) != NULL) {
-            int n = job_index_parse(e->d_name, prefix);
-            if (n > max_idx) {
-                max_idx = n;
+            int idx = job_index_parse(e->d_name, prefix);
+            if (idx > sd_max) {
+                sd_max = idx;
             }
         }
         closedir(d);
     }
-    if (max_idx >= 9999) {
-        ESP_LOGE(TAG, "index vycerpan pro prefix '%s' (max 9999)", prefix);
+
+    uint32_t stored = 0;
+    nvs_handle_t h;
+    if (nvs_open("ainoter", NVS_READWRITE, &h) != ESP_OK) {
+        ESP_LOGE(TAG, "next_index: nvs_open failed");
         return -1;
     }
-    return max_idx + 1;
+    nvs_get_u32(h, key, &stored);   // chybi -> stored zustane 0
+    uint32_t n = seq_next(stored, sd_max);
+    if (n > 9999u) {
+        ESP_LOGE(TAG, "index space exhausted for %s", prefix);
+        nvs_close(h);
+        return -1;
+    }
+    if (nvs_set_u32(h, key, n) != ESP_OK || nvs_commit(h) != ESP_OK) {
+        ESP_LOGE(TAG, "next_index: nvs commit failed");
+        nvs_close(h);
+        return -1;   // nedurable -> nezakladej soubor
+    }
+    nvs_close(h);
+    return (int)n;
+}
+
+// Stabilni install_id (32 hex + NUL): nacte z NVS, chybi -> vygeneruje a
+// ulozi. Kdyz je NVS nedostupna, vrati ephemeral id platne jen pro tento boot.
+const char *svc_jobs_install_id(void)
+{
+    if (s_install_id[0] != '\0') {
+        return s_install_id;
+    }
+    nvs_handle_t h;
+    size_t len = sizeof(s_install_id);
+    bool ok = false;
+    if (nvs_open("ainoter", NVS_READWRITE, &h) == ESP_OK) {
+        if (nvs_get_str(h, "install_id", s_install_id, &len) == ESP_OK &&
+            strlen(s_install_id) == 32) {
+            ok = true;
+        } else {
+            uint8_t b[16];
+            esp_fill_random(b, sizeof(b));           // >=128 bit
+            install_id_format(b, s_install_id);
+            if (nvs_set_str(h, "install_id", s_install_id) == ESP_OK &&
+                nvs_commit(h) == ESP_OK) {
+                ok = true;
+                ESP_LOGI(TAG, "install_id generated");
+            } else {
+                ESP_LOGW(TAG, "install_id: nvs persist failed (ephemeral this boot)");
+            }
+        }
+        nvs_close(h);
+    }
+    if (!ok && s_install_id[0] == '\0') {
+        // krajni fallback: nvs_open selhal uplne -> generuj ephemeral
+        uint8_t b[16];
+        esp_fill_random(b, sizeof(b));
+        install_id_format(b, s_install_id);
+        ESP_LOGW(TAG, "install_id: nvs unavailable (ephemeral this boot)");
+    }
+    return s_install_id;
 }
 
 // ---------------- Pomocne: cas / jitter ----------------
@@ -289,6 +371,10 @@ static int scan_pending(char names[][JOB_NAME_MAX], int *total)
         }
         if (L >= JOB_NAME_MAX) {
             continue;   // mimo domenu (prilis dlouhe jmeno)
+        }
+        if (job_index_parse(e->d_name, "rec_") < 0 && job_index_parse(e->d_name, "task_") < 0) {
+            ESP_LOGW(TAG, "scan: ignoruji neplatny nazev %s", e->d_name);
+            continue;
         }
         char full[PATH_MAX_LEN];
         snprintf(full, sizeof(full), "/sdcard/%s", e->d_name);
