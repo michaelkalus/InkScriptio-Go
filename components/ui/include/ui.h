@@ -30,6 +30,10 @@ void ui_set_activity(const char *text);
 // Pocet nahravek cekajicich na prepis (fronta). 0 skryje.
 void ui_set_pending(int n);
 
+// Titulek aktualniho rezimu (napr. "MEETING"/"UKOLY"). Volat pri bootu a po
+// kazdem uspesnem prepnuti rezimu (B-double, viz main.c).
+void ui_set_mode_label(const char *txt);
+
 #ifdef __cplusplus
 }
 #endif

@@ -20,6 +20,7 @@ static lv_obj_t *s_title = NULL;
 static lv_obj_t *s_rec = NULL;       // REC (nahravani)
 static lv_obj_t *s_trans = NULL;     // stav prepisu (UPLOAD/PREPIS/HOTOVO)
 static lv_obj_t *s_queue = NULL;     // pocet cekajicich na prepis (fronta)
+static lv_obj_t *s_mode = NULL;      // titulek rezimu (MEETING/UKOLY)
 static lv_obj_t *s_net = NULL;
 static lv_obj_t *s_bat = NULL;
 
@@ -45,7 +46,7 @@ esp_err_t ui_init(bool left_handed)
         .hres          = HAL_DISPLAY_WIDTH,
         .vres          = HAL_DISPLAY_HEIGHT,
         .monochrome    = false,
-        // Rotace 90° (tlacitka vlevo = levak) vs 270° (vpravo = pravak).
+        // Rotace 90 stupnu (tlacitka vlevo = levak) vs 270 stupnu (vpravo = pravak).
         .rotation = {
             .swap_xy  = true,
             .mirror_x = left_handed,
@@ -90,6 +91,13 @@ esp_err_t ui_init(bool left_handed)
     lv_label_set_text(s_queue, "");
     lv_obj_set_style_text_color(s_queue, lv_color_hex(0xE6DC3C), 0);
     lv_obj_align(s_queue, LV_ALIGN_TOP_RIGHT, -6, 4);
+
+    // Titulek rezimu (MEETING/UKOLY) - protilehly rohu fronty, nastavuje se
+    // pri bootu a po prepnuti (ui_set_mode_label).
+    s_mode = lv_label_create(s_main);
+    lv_label_set_text(s_mode, "");
+    lv_obj_set_style_text_color(s_mode, lv_color_hex(0x9EC8FF), 0);
+    lv_obj_align(s_mode, LV_ALIGN_TOP_LEFT, 6, 4);
 
     s_net = lv_label_create(s_main);
     lv_label_set_text(s_net, "WIFI ...");
@@ -176,6 +184,18 @@ void ui_set_pending(int n)
     } else {
         lv_label_set_text(s_queue, "");
     }
+    lvgl_port_unlock();
+}
+
+void ui_set_mode_label(const char *txt)
+{
+    if (s_mode == NULL) {   // UI se neinicializovalo
+        return;
+    }
+    if (!lvgl_port_lock(50)) {   // timeout - radeji preskoc update nez zaseknout task
+        return;
+    }
+    lv_label_set_text(s_mode, txt != NULL ? txt : "");
     lvgl_port_unlock();
 }
 

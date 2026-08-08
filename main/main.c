@@ -18,7 +18,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
+#include "nvs.h"
 
+#include "app_mode.h"
 #include "hal_display.h"
 #include "hal_i2c.h"
 #include "hal_input.h"
@@ -38,6 +40,7 @@ static const char *TAG = "main";
 static TaskHandle_t s_rec_task = NULL;
 static volatile bool s_recording = false;
 static bool s_audio_ok = false;
+static app_mode_t s_mode = APP_MODE_MEETING;   // nacteno z NVS v app_main; cteno rec_task (Task 8)
 
 #define REC_MAX_S  (2 * 60 * 60)   // bezpecnostni strop delky nahravky (2 h)
 
@@ -80,6 +83,28 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
     // Dlouhy stisk B = deep sleep (jen kdyz nenahravame).
     if (btn == HAL_BTN_B && evt == HAL_BTN_EVT_LONG && !s_recording) {
         hal_power_deep_sleep();
+    }
+    // Dvojklik B = prepnuti rezimu MEETING/UKOLY. Commit do NVS PRED zmenou
+    // RAM/UI (fail-safe) - pri selhani NVS zustane puvodni rezim + chybova
+    // indikace, aby RAM/UI/NVS nikdy nebyly nekonzistentni. Ignorovano behem
+    // nahravani (nemenit rezim uprostred nahravky).
+    if (btn == HAL_BTN_B && evt == HAL_BTN_EVT_DOUBLE && !s_recording) {
+        app_mode_t next = (s_mode == APP_MODE_TASKS) ? APP_MODE_MEETING : APP_MODE_TASKS;
+        nvs_handle_t h;
+        bool ok = false;
+        if (nvs_open("ainoter", NVS_READWRITE, &h) == ESP_OK) {
+            ok = (nvs_set_u8(h, "mode", (uint8_t)next) == ESP_OK) && (nvs_commit(h) == ESP_OK);
+            nvs_close(h);
+        }
+        if (ok) {
+            s_mode = next;                       // RAM/UI az po uspesnem commitu
+            ui_set_mode_label(next == APP_MODE_TASKS ? "UKOLY" : "MEETING");
+            ESP_LOGI(TAG, "mode -> %s", next == APP_MODE_TASKS ? "UKOLY" : "MEETING");
+        } else {
+            ESP_LOGE(TAG, "mode: nvs commit selhal - rezim nezmenen");
+            ui_set_activity("MODE ERR");         // nebo obdobna UI indikace
+        }
+        return;
     }
 }
 
@@ -204,6 +229,19 @@ void app_main(void)
     // Ulozici vrstva (NVS pro konfiguraci)
     hal_storage_nvs_init();
 
+    // Rezim (MEETING/UKOLY) - perzistentni v NVS, vychozi MEETING (chybejici
+    // klic i hodnota 0). Prepnuti dvojklikem B - viz on_button().
+    {
+        uint8_t m = 0;
+        nvs_handle_t h;
+        if (nvs_open("ainoter", NVS_READONLY, &h) == ESP_OK) {
+            nvs_get_u8(h, "mode", &m);   // chyba (napr. chybejici klic) -> m zustane 0
+            nvs_close(h);
+        }
+        s_mode = (app_mode_t)(m ? APP_MODE_TASKS : APP_MODE_MEETING);
+    }
+    ESP_LOGI(TAG, "mode=%s", s_mode == APP_MODE_TASKS ? "UKOLY" : "MEETING");
+
     // Panel bring-up (podsvit az po ui_init, aby nesviti sum z GRAM)
     ESP_ERROR_CHECK(hal_display_init());
 
@@ -214,6 +252,7 @@ void app_main(void)
     if (ui_init(read_orientation_left()) != ESP_OK) {
         ESP_LOGE(TAG, "ui_init failed");
     }
+    ui_set_mode_label(s_mode == APP_MODE_TASKS ? "UKOLY" : "MEETING");
     hal_display_backlight_set(80);
 
     // Sdilena I2C sbernice + IMU + audio kodeky (vse na I2C)
