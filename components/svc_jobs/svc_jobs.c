@@ -531,8 +531,20 @@ static void step_one(const char *name)
     uint32_t jfp = 0;
     bool jhas = false;
     read_job(jobp, id, sizeof(id), &attempts, &jfp, &jhas);
-    (void)jfp;
-    (void)jhas;   // origin_fp mismatch-invalidace prichazi v Task 3
+    if (id[0] != '\0') {
+        // Config-change re-enable: .job z jineho serveru (origin_fp mismatch)
+        // nebo legacy .job (bez origin_fp) -> zahod a re-uploaduj. Server
+        // dedup device_id+recording_id vrati puvodni job_id (viz Task 4).
+        if (jhas && jfp != svc_inkscriptio_server_fp()) {
+            ESP_LOGW(TAG, "%s: job z jineho serveru (origin_fp mismatch) -> re-upload", name);
+            unlink(jobp);
+            id[0] = '\0';
+        } else if (!jhas) {
+            ESP_LOGW(TAG, "%s: legacy .job bez origin_fp -> re-upload (dedup na serveru)", name);
+            unlink(jobp);
+            id[0] = '\0';
+        }
+    }
 
     int64_t t = now_us();
     svc_err_class_t ec = SVC_ERRC_NONE;
