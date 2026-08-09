@@ -465,8 +465,11 @@ static void step_one(const char *name)
         // ---- NEW / upload retry ----
         ui_set_activity("UPLOAD");
         char newid[128] = "";
-        const char *extra_tag = (job_index_parse(name, "task_") >= 0) ? "ukol" : NULL;
-        esp_err_t r = svc_inkscriptio_upload(wav, NULL, extra_tag, newid, sizeof(newid), NULL);
+        // Typ-tag dle rezimu (prefixu): task_ -> "ukol", jinak (rec_) -> "schuzka".
+        // Pridava se navic ke globalnim tagum ze server.txt (tags=). Globalni tagy
+        // proto NEMAJI obsahovat typ (schuzka/ukol) - jinak by se dublovaly.
+        const char *type_tag = (job_index_parse(name, "task_") >= 0) ? "ukol" : "schuzka";
+        esp_err_t r = svc_inkscriptio_upload(wav, NULL, type_tag, newid, sizeof(newid), NULL);
         if (r == ESP_OK) {
             // upload OK -> RESET attempts (poll faze ma cerstvy CAP)
             if (write_job(jobp, newid, 0) == ESP_OK) {
