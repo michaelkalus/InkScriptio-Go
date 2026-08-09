@@ -5,6 +5,7 @@
 
 #include <stddef.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include "esp_err.h"
 #include "job_view.h"   // job_ui_state_t
 
@@ -43,6 +44,17 @@ job_ui_state_t svc_jobs_item_state(const char *name);
 // Bounded stream .txt pro dane .wav basename: <= cap-1 B od offset, NUL-term.
 // Vraci pocet B (0 = EOF / zadny .txt), -1 chyba. Volajici loopuje offset+=n.
 int svc_jobs_read_txt_chunk(const char *name, size_t offset, char *buf, size_t cap);
+
+// Race-free deep sleep quiesce WORKERU (spec v3 sec.12). prepare_sleep pod
+// mutexem zakaze novy worker dispatch a pocka (do timeout_ms) az dobehne
+// pripadny bezici krok a s_active je prazdny (dojede uklid po nahravce). true ->
+// worker v klidu, dispatch ZUSTAVA zakazany, volajici smi esp_deep_sleep_start().
+// false -> timeout/busy, volajici MUSI svc_jobs_resume(). Rozhodnuti nahravat-vs-
+// uspat resi main.c (s_rec_lock), NE tato funkce.
+bool svc_jobs_prepare_sleep(uint32_t timeout_ms);
+void svc_jobs_resume(void);
+// Read-only snapshot workeru pro UI indikaci (nerozhoduje o sleepu).
+bool svc_jobs_is_idle(void);
 
 #ifdef __cplusplus
 }

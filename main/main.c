@@ -17,6 +17,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
 #include "nvs.h"
 
@@ -40,6 +41,10 @@ static const char *TAG = "main";
 static TaskHandle_t s_rec_task = NULL;
 static volatile bool s_recording = false;
 static bool s_audio_ok = false;
+static TaskHandle_t s_sleep_task = NULL;
+static SemaphoreHandle_t s_rec_lock = NULL;   // serializuje rozhodnuti start-nahravky vs commit-sleepu
+static bool s_sleep_committed = false;        // sleep_task se rozhodl uspat -> A-long uz nezacne nahravku
+static uint32_t s_rec_gen = 0;                // generace nahravky; ++ pri kazdem startu (guard proti clobberu, kolo 5)
 static app_mode_t s_mode = APP_MODE_MEETING;   // nacteno z NVS v app_main; cteno rec_task (Task 8)
 
 #define REC_MAX_S  (2 * 60 * 60)   // bezpecnostni strop delky nahravky (2 h)
@@ -70,20 +75,41 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
     (void)ctx;
     ESP_LOGI(TAG, "button %s: %s", btn_name(btn), evt_name(evt));
 
-    // Dlouhy stisk A = start/stop nahravani (toggle). on_button je serializovan
-    // (jeden button task), takze prepnuti priznaku je bezpecne.
+    // Dlouhy stisk A = start/stop nahravani (toggle). Rozhodnuti "start vs.
+    // usinani" je pod s_rec_lock (Codex kolo 2/3): sleep_task cte s_recording
+    // pod stejnym zamkem, takze zadne async okno mezi B-long a A-long.
     if (btn == HAL_BTN_A && evt == HAL_BTN_EVT_LONG && s_rec_task != NULL && s_audio_ok) {
-        if (!s_recording) {
-            s_recording = true;             // rec_task zacne nahravat
-            xTaskNotifyGive(s_rec_task);
-        } else {
-            s_recording = false;            // rec_task smycku ukonci a soubor uzavre
+        bool start = false, refused = false;
+        if (s_rec_lock != NULL) {
+            xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+            if (!s_recording) {
+                if (!s_sleep_committed) {   // usinani neprobiha -> smime zacit
+                    s_recording = true;
+                    s_rec_gen++;            // nova generace (guard proti clobberu ze stare rec_task)
+                    start = true;
+                } else {
+                    refused = true;         // zarizeni usina -> start ignoruj (log az po unlocku)
+                }
+            } else {
+                s_recording = false;        // stop (aktualni generace)
+            }
+            xSemaphoreGive(s_rec_lock);
+        }
+        if (start) {
+            xTaskNotifyGive(s_rec_task);    // rec_task zacne nahravat
+        } else if (refused) {
+            ESP_LOGW(TAG, "nahravku nelze zacit - zarizeni usina");
         }
         return;
     }
-    // Dlouhy stisk B = deep sleep (jen kdyz nenahravame).
-    if (btn == HAL_BTN_B && evt == HAL_BTN_EVT_LONG && !s_recording) {
-        hal_power_deep_sleep();
+    // Dlouhy stisk B = deep sleep. Callback se hned vraci (spec v3 sec.11).
+    // ROZHODNUTI (vcetne "nahrava se?") dela sleep_task pod s_rec_lock - tady
+    // ZADNE cteni s_recording (bylo by nezamcene), jen notifikace.
+    if (btn == HAL_BTN_B && evt == HAL_BTN_EVT_LONG) {
+        if (s_sleep_task != NULL) {
+            xTaskNotifyGive(s_sleep_task);
+        }
+        return;
     }
     // Dvojklik B = prepnuti rezimu MEETING/UKOLY. Commit do NVS PRED zmenou
     // RAM/UI (fail-safe) - pri selhani NVS zustane puvodni rezim + chybova
@@ -150,11 +176,79 @@ static float read_mic_gain(void)
     return g;
 }
 
+static bool rec_is_recording(void)
+{
+    if (s_rec_lock == NULL) {
+        return s_recording;   // fail-safe (bez zamku aspon volatile read)
+    }
+    xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+    bool r = s_recording;
+    xSemaphoreGive(s_rec_lock);
+    return r;
+}
+
+// Shodi s_recording na false JEN kdyz od zachyceni `gen` nezacala novejsi
+// nahravka (generacni guard - stara rec_task nesmi klobnout novy start; kolo 5).
+static void rec_clear_if_gen(uint32_t gen)
+{
+    if (s_rec_lock == NULL) {
+        s_recording = false;
+        return;
+    }
+    xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+    if (s_rec_gen == gen) {
+        s_recording = false;
+    }
+    xSemaphoreGive(s_rec_lock);
+}
+
+static void sleep_task(void *arg)
+{
+    (void)arg;
+    while (true) {
+        ulTaskNotifyTake(pdTRUE, portMAX_DELAY);   // B-long notifikuje
+        if (s_rec_lock == NULL) {
+            continue;   // fail-safe: bez zamku nelze bezpecne rozhodnout -> neusinat
+        }
+
+        // Atomicky vuci A-long: usnout smime jen kdyz se prave nenahrava.
+        xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+        bool may_sleep = !s_recording;
+        if (may_sleep) {
+            s_sleep_committed = true;   // od ted A-long odmitne start nahravky
+        }
+        xSemaphoreGive(s_rec_lock);
+        if (!may_sleep) {
+            continue;   // prave se nahrava -> sleep se rusi
+        }
+
+        // Worker quiesce (dojede bezici upload/poll + uklid po nahravce v s_active).
+        if (svc_jobs_prepare_sleep(2000)) {
+            hal_power_deep_sleep();   // nevraci se (cip se restartuje)
+        } else {
+            ESP_LOGW(TAG, "sleep zruseno - worker busy");
+            ui_set_activity("BUSY");
+            svc_jobs_resume();
+            xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+            s_sleep_committed = false;   // sleep se nekonal -> nahravky zase smi
+            xSemaphoreGive(s_rec_lock);
+        }
+    }
+}
+
 static void rec_task(void *arg)
 {
     (void)arg;
     while (true) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);   // ceka na start (s_recording=true)
+        uint32_t my_gen;
+        if (s_rec_lock != NULL) {
+            xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+            my_gen = s_rec_gen;
+            xSemaphoreGive(s_rec_lock);
+        } else {
+            my_gen = s_rec_gen;
+        }
         // Zachyt rezim v okamziku startu (B-double je pri nahravani ignorovan,
         // takze rezim se behem nahravani nemeni).
         const char *prefix = (s_mode == APP_MODE_TASKS) ? "task_" : "rec_";
@@ -162,21 +256,21 @@ static void rec_task(void *arg)
         if (idx < 1) {                            // -1 = preteceni/nvs chyba
             ESP_LOGE(TAG, "nelze zalozit nahravku (%s) - index/nvs", prefix);
             ui_set_activity("PLNO");
-            s_recording = false;
+            rec_clear_if_gen(my_gen);
             continue;
         }
         char path[PATH_MAX_LEN];   // >=300 B (drive 48)
         snprintf(path, sizeof(path), "%s/%s%04d.wav", HAL_STORAGE_MOUNT_POINT, prefix, idx);
         svc_jobs_set_active(path);   // worker tento soubor preskoci (nahrava se)
         if (svc_recorder_start(path) != ESP_OK) {
-            s_recording = false;
+            rec_clear_if_gen(my_gen);
             svc_jobs_set_active(NULL);
             ui_show_recording(false, 0);
             continue;
         }
         ui_show_recording(true, 0);
         uint32_t last = 0xFFFFFFFFu;
-        while (s_recording) {
+        while (rec_is_recording()) {
             if (svc_recorder_write() != ESP_OK) {
                 break;   // chyba SD/audio -> ukonci nahravku
             }
@@ -186,11 +280,11 @@ static void rec_task(void *arg)
                 ui_show_recording(true, s);
             }
             if (s >= REC_MAX_S) {
-                s_recording = false;   // bezpecnostni strop delky
+                rec_clear_if_gen(my_gen);   // bezpecnostni strop delky
             }
         }
         svc_recorder_stop();
-        s_recording = false;
+        rec_clear_if_gen(my_gen);
         ui_show_recording(false, 0);
 
         // Nahravka hotova -> predej frontu workeru (upload+prepis bezi na pozadi,
@@ -274,7 +368,13 @@ void app_main(void)
         }
     }
 
-    // Tlacitka
+    // Tlacitka (s_rec_lock musi vzniknout PRED buttons_init, aby A-long/B-long
+    // meli zamek k dispozici hned od prvniho stisku).
+    s_rec_lock = xSemaphoreCreateMutex();
+    if (s_rec_lock == NULL) {
+        ESP_LOGE(TAG, "s_rec_lock alloc selhal");   // fail-safe: A-long/sleep gate nize NULL-testuje
+    }
+    xTaskCreate(sleep_task, "sleep", 4096, NULL, 4, &s_sleep_task);
     hal_input_buttons_init(on_button, NULL);
 
     // Napajeni / baterie

@@ -16,6 +16,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -55,6 +56,10 @@ static TaskHandle_t s_worker = NULL;
 static char s_active[PATH_MAX_LEN] = "";   // prave nahravany soubor (worker preskoci)
 static char s_install_id[33] = "";         // 32 hex + NUL; prazdne = jeste nenacteno
 
+static SemaphoreHandle_t s_lock = NULL;      // chrani s_dispatch_disabled/s_step_busy/s_active
+static bool s_dispatch_disabled = false;     // prepare_sleep zakazal novy worker krok
+static bool s_step_busy = false;             // worker je uprostred step_one
+
 // RAM due-table (file-scope static; worker je jediny vlastnik, zadny zamek)
 typedef struct {
     char    name[JOB_NAME_MAX];   // basename .wav; prazdne = volny slot
@@ -71,6 +76,13 @@ static job_due_entry_t  s_entries[MAX_PENDING];
 
 esp_err_t svc_jobs_init(void)
 {
+    if (s_lock == NULL) {
+        s_lock = xSemaphoreCreateMutex();
+        if (s_lock == NULL) {
+            ESP_LOGE(TAG, "mutex alloc selhal - quiesce degradovan (sleep se zablokuje pokud bezi worker)");
+        }
+    }
+
     // Baseline install_id musi existovat po kazdem bootu bez ohledu na to,
     // jestli je server nakonfigurovan (nize muze funkce skoncit predcasne).
     (void)svc_jobs_install_id();
@@ -98,13 +110,39 @@ bool svc_jobs_ready(void)
     return s_ready;
 }
 
+static inline void jobs_lock(void)   { if (s_lock != NULL) xSemaphoreTake(s_lock, portMAX_DELAY); }
+static inline void jobs_unlock(void) { if (s_lock != NULL) xSemaphoreGive(s_lock); }
+
+// Snapshoty pod zamkem (spec v3 sec.12: ZADNE nezamcene cteni s_active).
+// quiet_locked = worker v klidu (JEN pod drzenym zamkem): zadny bezici krok a
+// zadna aktivni nahravka (s_active dojede uklid po skonceni nahravky).
+static inline bool quiet_locked(void)
+{
+    return !s_step_busy && s_active[0] == '\0';
+}
+static bool active_is_empty(void)
+{
+    jobs_lock();
+    bool e = (s_active[0] == '\0');
+    jobs_unlock();
+    return e;
+}
+static void active_snapshot(char *out, size_t cap)
+{
+    jobs_lock();
+    strlcpy(out, s_active, cap);
+    jobs_unlock();
+}
+
 void svc_jobs_set_active(const char *wav_path)
 {
+    jobs_lock();
     if (wav_path != NULL) {
         strlcpy(s_active, wav_path, sizeof(s_active));
     } else {
         s_active[0] = '\0';
     }
+    jobs_unlock();
 }
 
 // Mapovani prefixu na NVS klic citace. NULL = neznamy prefix.
@@ -554,6 +592,8 @@ static int scan_pending(char names[][JOB_NAME_MAX], int *total)
 {
     int n = 0;
     int tot = 0;
+    char active[PATH_MAX_LEN];
+    active_snapshot(active, sizeof(active));
     DIR *d = opendir("/sdcard");
     if (d == NULL) {
         ESP_LOGW(TAG, "scan_pending: opendir(/sdcard) failed");
@@ -577,7 +617,7 @@ static int scan_pending(char names[][JOB_NAME_MAX], int *total)
         }
         char full[PATH_MAX_LEN];
         snprintf(full, sizeof(full), "/sdcard/%s", e->d_name);
-        if (strcasecmp(full, s_active) == 0) {
+        if (strcasecmp(full, active) == 0) {
             continue;   // prave se nahrava
         }
         if (has_result(e->d_name)) {
@@ -768,6 +808,27 @@ static void step_one(const char *name)
 
 // ---------------- Worker ----------------
 
+// Atomicky: smi worker zacit dalsi krok? true -> nastavi s_step_busy a je nutne
+// pozdeji zavolat end_step(). false -> dispatch zakazan (prepare_sleep) nebo bezi nahravka.
+static bool try_begin_step(void)
+{
+    bool ok = false;
+    jobs_lock();
+    if (!s_dispatch_disabled && s_active[0] == '\0') {
+        s_step_busy = true;
+        ok = true;
+    }
+    jobs_unlock();
+    return ok;
+}
+
+static void end_step(void)
+{
+    jobs_lock();
+    s_step_busy = false;
+    jobs_unlock();
+}
+
 static void worker_task(void *arg)
 {
     (void)arg;
@@ -777,7 +838,7 @@ static void worker_task(void *arg)
 
     while (true) {
         // Nahravani ma prednost.
-        if (s_active[0] != '\0') {
+        if (!active_is_empty()) {
             vTaskDelay(pdMS_TO_TICKS(500));
             continue;
         }
@@ -842,7 +903,13 @@ static void worker_task(void *arg)
                 vTaskDelay(pdMS_TO_TICKS(DISPATCH_SPACING_MS - (int)spent_ms));
             }
         }
+        if (!try_begin_step()) {
+            // dispatch zakazan (prepare_sleep) nebo bezi nahravka -> pockej
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WIFI_WAIT_MS));
+            continue;
+        }
         step_one(s_names[idx]);
+        end_step();
         last_dispatch = now_us();
     }
 }
@@ -861,4 +928,51 @@ void svc_jobs_notify(void)
     if (s_worker != NULL) {
         xTaskNotifyGive(s_worker);
     }
+}
+
+bool svc_jobs_prepare_sleep(uint32_t timeout_ms)
+{
+    if (s_lock == NULL) {
+        // Zadny worker -> nic ke quiesce (safe). Worker bez zamku (alloc fail)
+        // -> nelze bezpecne quiesce -> NEuspavat (busy).
+        return (s_worker == NULL);
+    }
+    jobs_lock();
+    s_dispatch_disabled = true;
+    jobs_unlock();
+
+    int64_t deadline = now_us() + (int64_t)timeout_ms * 1000;
+    while (now_us() < deadline) {
+        jobs_lock();
+        bool quiet = quiet_locked();   // !step_busy && s_active prazdny
+        jobs_unlock();
+        if (quiet) {
+            return true;   // worker v klidu, dispatch ZUSTAVA zakazany -> volajici uspi
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    // timeout -> volajici zavola resume() (ten dispatch znovu povoli).
+    return false;
+}
+
+void svc_jobs_resume(void)
+{
+    if (s_lock == NULL) {
+        return;
+    }
+    jobs_lock();
+    s_dispatch_disabled = false;
+    jobs_unlock();
+    svc_jobs_notify();
+}
+
+bool svc_jobs_is_idle(void)
+{
+    if (s_lock == NULL) {
+        return (s_worker == NULL);   // stejna fail-safe logika jako prepare_sleep
+    }
+    jobs_lock();
+    bool r = quiet_locked();
+    jobs_unlock();
+    return r;
 }
