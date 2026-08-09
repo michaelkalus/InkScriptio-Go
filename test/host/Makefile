@@ -7,19 +7,21 @@ JOBIDX_SRC = ../../components/svc_jobs/job_index.c test_job_index.c
 SCHED_SRC  = ../../components/svc_jobs/job_sched.c test_job_sched.c
 SEQ_SRC = ../../components/svc_jobs/job_seq.c test_job_seq.c
 ERRST_SRC = ../../components/svc_jobs/err_state.c test_err_state.c
+VIEW_SRC = ../../components/svc_jobs/job_view.c test_job_view.c
 HERR_SRC = ../../components/svc_inkscriptio/http_err.c test_http_err.c
 HERR_INC = -I../../components/svc_inkscriptio/include
 
 CFG_SRC = ../../components/svc_tasksync/tasksync_cfg.c ../../components/svc_fsutil/fnv1a.c test_tasksync_cfg.c
 CFG_INC = -I../../components/svc_tasksync/include -I../../components/svc_fsutil/include
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
 	./test_http_err
 	./test_tasksync_cfg
 	./test_err_state
+	./test_job_view
 
 test_job_index: $(JOBIDX_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(JOBIDX_SRC)
@@ -33,6 +35,9 @@ test_job_seq: $(SEQ_SRC)
 test_err_state: $(ERRST_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(ERRST_SRC)
 
+test_job_view: $(VIEW_SRC)
+	$(CC) $(CFLAGS) $(INC) -o $@ $(VIEW_SRC)
+
 test_http_err: $(HERR_SRC)
 	$(CC) $(CFLAGS) $(HERR_INC) -o $@ $(HERR_SRC)
 
@@ -40,4 +45,4 @@ test_tasksync_cfg: $(CFG_SRC)
 	$(CC) $(CFLAGS) $(CFG_INC) -o $@ $(CFG_SRC)
 
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view
