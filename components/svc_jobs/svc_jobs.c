@@ -10,6 +10,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>    // unlink
+#include <errno.h>
+#include <time.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -21,8 +23,10 @@
 
 #include "svc_inkscriptio.h"
 #include "svc_wifi.h"
+#include "svc_time.h"
 #include "ui.h"
 #include "fsutil.h"
+#include "err_state.h"
 
 static const char *TAG = "svc_jobs";
 
@@ -38,6 +42,7 @@ static const char *TAG = "svc_jobs";
 #define DISPATCH_SPACING_MS 500     // min. rozestup mezi sit. dispatchi (anti-burst)
 #define IDLE_WAIT_MS        60000   // probuzeni kdyz neni prace
 #define WIFI_WAIT_MS        15000   // cekani kdyz je WiFi dole
+#define RETRY_COOLDOWN_S    3600    // strukturovany .err: cooldown pred RETRY (sec 5.x)
 // ---------------------------------------------------------------------
 
 #define MEETING_TAG   "schuzka"    // typ nahravky (identitu resi server z klice)
@@ -230,7 +235,25 @@ static void sidecar_path(const char *name, const char *ext, char *out, size_t le
     }
 }
 
-// Ma dany .wav vysledek? (.txt hotov NEBO .err terminal) -> "vyrizeno".
+// Mapovani http_err/svc_err_class_t (T0c) na perzistovanou err_class_t (T3).
+static err_class_t map_svc_err(svc_err_class_t e)
+{
+    switch (e) {
+        case SVC_ERRC_HTTP_4XX: return ERR_CLASS_4XX;
+        case SVC_ERRC_HTTP_5XX: return ERR_CLASS_5XX;
+        case SVC_ERRC_TLS:      return ERR_CLASS_TLS;
+        case SVC_ERRC_WRITE:    return ERR_CLASS_WRITE;
+        default:                return ERR_CLASS_TRANSPORT;   // NONE/TRANSPORT
+    }
+}
+
+// Ma dany .wav vysledek k preskoceni ve scanu? CISTY PREDIKAT - ZADNA mutace
+// (zadny unlink; mazani stale .err resi step_one). .txt existuje -> true
+// (hotovo, kontroluje se PRVNI). Jinak precte .err (kdyz existuje):
+//   STRUCTURED -> err_disposition(): PARKED/COOLING -> true (nezpracovavat),
+//                 RETRY -> false (zpet do pending, .err zustava).
+//   LEGACY/MALFORMED -> false (konzervativne retry).
+// Zadny .txt/.err -> false (pending).
 static bool has_result(const char *wav_name)
 {
     char base[PATH_MAX_LEN];
@@ -245,7 +268,30 @@ static bool has_result(const char *wav_name)
         return true;
     }
     strcpy(base + L - 4, ".err");
-    return stat(base, &st) == 0;
+    FILE *f = fopen(base, "r");
+    if (f == NULL) {
+        return false;   // zadny .err -> pending
+    }
+    char buf[192];
+    size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
+    buf[rd] = '\0';
+    fclose(f);
+
+    err_class_t cls;
+    int64_t ts;
+    bool ts_valid;
+    int attempts;
+    uint32_t origin_fp;
+    bool has_origin;
+    err_parse_result_t pr = err_state_parse(buf, &cls, &ts, &ts_valid, &attempts,
+                                            &origin_fp, &has_origin);
+    if (pr != ERR_PARSE_STRUCTURED) {
+        return false;   // LEGACY/MALFORMED -> konzervativne retry
+    }
+    err_disposition_t d = err_disposition(cls, ts, ts_valid, origin_fp, has_origin,
+                                          (int64_t)time(NULL), svc_time_is_valid(),
+                                          RETRY_COOLDOWN_S, svc_inkscriptio_server_fp());
+    return d != ERR_DISPOSITION_RETRY;   // PARKED/COOLING -> true, RETRY -> false
 }
 
 // ---------------- Pomocne: .job I/O ----------------
@@ -419,16 +465,21 @@ static int scan_pending(char names[][JOB_NAME_MAX], int *total)
 
 // ---------------- Terminal .err ----------------
 
-// Zapise .err; .job smaze JEN kdyz .err vznikl. Jinak necha .job -> retry.
+// Zapise strukturovany .err (class/ts/ts_valid/attempts/origin_fp); .job
+// smaze JEN kdyz .err vznikl. Jinak necha .job -> retry. Log ASCII bez tajemstvi.
 static void write_err_and_cleanup(const char *name, const char *jobp,
-                                  const char *errp, const char *msg,
+                                  const char *errp, err_class_t cls,
                                   int attempts, int64_t t)
 {
-    char body[64];
-    int bl = snprintf(body, sizeof(body), "%s\n", msg);
+    int64_t ts = (int64_t)time(NULL);
+    bool tsv = svc_time_is_valid();
+    uint32_t ofp = svc_inkscriptio_server_fp();
+    char body[128];
+    int bl = err_state_serialize(cls, ts, tsv, attempts, ofp, body, sizeof(body));
     if (bl > 0 && fsutil_write_atomic(errp, body, (size_t)bl) == ESP_OK) {
         unlink(jobp);
         drop_due(name);
+        ESP_LOGW(TAG, "err %s class=%s attempts=%d", name, err_class_str(cls), attempts);
         ui_set_activity("CHYBA");
         vTaskDelay(pdMS_TO_TICKS(1500));
         ui_set_activity("");
@@ -440,12 +491,12 @@ static void write_err_and_cleanup(const char *name, const char *jobp,
 
 // Spolecna vetev selhani pollu (transport/UNKNOWN/.txt chybi): attempts++, cap -> .err.
 static void poll_failure(const char *name, const char *jobp, const char *errp,
-                         const char *id, int attempts, int64_t t, const char *msg)
+                         const char *id, int attempts, int64_t t, err_class_t cls)
 {
     attempts++;
     write_job(jobp, id, attempts);   // best-effort (selhani viz spec sekce 5.3)
     if (job_should_give_up(attempts, JOB_ATTEMPT_CAP)) {
-        write_err_and_cleanup(name, jobp, errp, msg, attempts, t);
+        write_err_and_cleanup(name, jobp, errp, cls, attempts, t);
     } else {
         schedule_after(name, t, job_backoff_ms(attempts, BACKOFF_BASE_MS, BACKOFF_CAP_MS));
     }
@@ -464,6 +515,17 @@ static void step_one(const char *name)
     sidecar_path(name, ".txt", txtp, sizeof(txtp));
     sidecar_path(name, ".err", errp, sizeof(errp));
 
+    // Uklid stale .err (mutace zamerne AZ TADY, ne v has_result/scanu): kdyz
+    // polozka presla z has_result() do RETRY, stary .err uz nema platit -
+    // novy pokus ho nahradi bud cerstvym .err, nebo .txt. Selhani unlinku je
+    // non-fatalni (idempotentni - znovu se vyhodnoti pri dalsim scanu).
+    struct stat est;
+    if (stat(errp, &est) == 0) {
+        if (unlink(errp) != 0) {
+            ESP_LOGW(TAG, "%s: stale .err unlink failed (errno=%d) - nechavam", name, errno);
+        }
+    }
+
     char id[128] = "";
     int attempts = 0;
     uint32_t jfp = 0;
@@ -473,6 +535,7 @@ static void step_one(const char *name)
     (void)jhas;   // origin_fp mismatch-invalidace prichazi v Task 3
 
     int64_t t = now_us();
+    svc_err_class_t ec = SVC_ERRC_NONE;
 
     if (id[0] == '\0') {
         // ---- NEW / upload retry ----
@@ -482,7 +545,7 @@ static void step_one(const char *name)
         // Pridava se navic ke globalnim tagum ze server.txt (tags=). Globalni tagy
         // proto NEMAJI obsahovat typ (schuzka/ukol) - jinak by se dublovaly.
         const char *type_tag = (job_index_parse(name, "task_") >= 0) ? "ukol" : "schuzka";
-        esp_err_t r = svc_inkscriptio_upload(wav, NULL, type_tag, newid, sizeof(newid), NULL);
+        esp_err_t r = svc_inkscriptio_upload(wav, NULL, type_tag, newid, sizeof(newid), &ec);
         if (r == ESP_OK) {
             // upload OK -> RESET attempts (poll faze ma cerstvy CAP)
             if (write_job(jobp, newid, 0) == ESP_OK) {
@@ -500,7 +563,7 @@ static void step_one(const char *name)
             attempts++;
             write_job(jobp, "", attempts);   // best-effort
             if (job_should_give_up(attempts, JOB_ATTEMPT_CAP)) {
-                write_err_and_cleanup(name, jobp, errp, "[upload opakovane selhal]", attempts, t);
+                write_err_and_cleanup(name, jobp, errp, map_svc_err(ec), attempts, t);
             } else {
                 schedule_after(name, t, job_backoff_ms(attempts, BACKOFF_BASE_MS, BACKOFF_CAP_MS));
             }
@@ -511,9 +574,9 @@ static void step_one(const char *name)
     // ---- POLLING ----
     ui_set_activity("PREPIS");
     svc_transcribe_status_t st = SVC_TRANSCRIBE_UNKNOWN;
-    esp_err_t r = svc_inkscriptio_poll(id, &st, txtp, NULL);
+    esp_err_t r = svc_inkscriptio_poll(id, &st, txtp, &ec);
     if (r != ESP_OK) {
-        poll_failure(name, jobp, errp, id, attempts, t, "[poll opakovane selhal]");
+        poll_failure(name, jobp, errp, id, attempts, t, map_svc_err(ec));
         return;
     }
     if (st == SVC_TRANSCRIBE_DONE) {
@@ -526,12 +589,12 @@ static void step_one(const char *name)
             vTaskDelay(pdMS_TO_TICKS(1500));
             ui_set_activity("");
         } else {
-            poll_failure(name, jobp, errp, id, attempts, t, "[.txt zapis opakovane selhal]");
+            poll_failure(name, jobp, errp, id, attempts, t, ERR_CLASS_WRITE);
         }
         return;
     }
     if (st == SVC_TRANSCRIBE_ERROR) {
-        write_err_and_cleanup(name, jobp, errp, "[prepis selhal na serveru]", attempts, t);
+        write_err_and_cleanup(name, jobp, errp, ERR_CLASS_SERVER, attempts, t);
         return;
     }
     if (st == SVC_TRANSCRIBE_QUEUED || st == SVC_TRANSCRIBE_PROCESSING) {
@@ -544,7 +607,7 @@ static void step_one(const char *name)
         return;
     }
     // SVC_TRANSCRIBE_UNKNOWN = soft chyba -> pocita do CAP
-    poll_failure(name, jobp, errp, id, attempts, t, "[neznamy stav serveru]");
+    poll_failure(name, jobp, errp, id, attempts, t, ERR_CLASS_TRANSPORT);
 }
 
 // ---------------- Worker ----------------
