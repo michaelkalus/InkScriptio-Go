@@ -27,6 +27,13 @@ int main(void)
     // NULL argumenty
     assert(job_index_parse(NULL, "rec_") == -1);
     assert(job_index_parse("rec_0007.wav", NULL) == -1);
+    // Accessor basename validace (T5a): tyto MUSI byt odmitnute (< 0),
+    // jinak by svc_jobs_item_state/read_txt_chunk cetly mimo job sidecary.
+    assert(job_index_parse("../task_0001.wav", "task_") < 0);      // path traversal
+    assert(job_index_parse("task_0001.txt", "task_") < 0);         // spatna pripona
+    assert(job_index_parse("task_00007.wav", "task_") < 0);        // 5 cislic
+    assert(job_index_parse("rec_0001.wav", "task_") < 0);          // cizi prefix
+    assert(job_index_parse("/sdcard/task_0001.wav", "task_") < 0); // absolutni cesta
     printf("job_index: all asserts passed\n");
     return 0;
 }

@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include "esp_err.h"
+#include "job_view.h"   // job_ui_state_t
 
 #ifdef __cplusplus
 extern "C" {
@@ -21,6 +22,27 @@ void      svc_jobs_set_active(const char *wav_path);
 int       svc_jobs_next_index(const char *prefix);
 // Stabilni install_id (32 hex + NUL). Init z NVS; chybi -> vygeneruj+uloz.
 const char *svc_jobs_install_id(void);
+
+// Read-only nahled na stav fronty pro browse UI (mode_tasks, Plan B / T5b).
+// Ctou SD - volat MIMO drzeny LVGL lock (spec v3 sec.7).
+
+typedef struct {
+    char           name[64];   // basename .wav (napr. "task_0007.wav")
+    int            index;      // NNNN vyparsovany z nazvu
+    job_ui_state_t state;      // PENDING/ERROR/DONE (spec v3 sec.3)
+} svc_jobs_item_t;
+
+// Enumeruje validni <prefix>NNNN.wav (prefix "task_"/"rec_"), newest-first
+// (nejvyssi index prvni), max cap polozek. Vraci pocet zapsanych do out.
+int svc_jobs_list(const char *prefix, svc_jobs_item_t *out, int cap);
+
+// UI stav polozky dle basename .wav (.txt -> DONE, aktivni .err -> ERROR,
+// jinak PENDING). Zrcadli has_result() pres stejne ciste primitivy.
+job_ui_state_t svc_jobs_item_state(const char *name);
+
+// Bounded stream .txt pro dane .wav basename: <= cap-1 B od offset, NUL-term.
+// Vraci pocet B (0 = EOF / zadny .txt), -1 chyba. Volajici loopuje offset+=n.
+int svc_jobs_read_txt_chunk(const char *name, size_t offset, char *buf, size_t cap);
 
 #ifdef __cplusplus
 }

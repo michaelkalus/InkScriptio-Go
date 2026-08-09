@@ -12,6 +12,7 @@
 #include <unistd.h>    // unlink
 #include <errno.h>
 #include <time.h>
+#include <limits.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -27,6 +28,7 @@
 #include "ui.h"
 #include "fsutil.h"
 #include "err_state.h"
+#include "job_view.h"
 
 static const char *TAG = "svc_jobs";
 
@@ -292,6 +294,148 @@ static bool has_result(const char *wav_name)
                                           (int64_t)time(NULL), svc_time_is_valid(),
                                           RETRY_COOLDOWN_S, svc_inkscriptio_server_fp());
     return d != ERR_DISPOSITION_RETRY;   // PARKED/COOLING -> true, RETRY -> false
+}
+
+// ---------------- Read accessory pro browse UI (T5a) ----------------
+
+// Povoleny jen validni job basename (rec_/task_ + NNNN + .wav). job_index_parse
+// je striktni: odmita '/', '..', spatnou priponu i nespravny pocet cislic.
+static bool job_name_ok(const char *name)
+{
+    return name != NULL &&
+           (job_index_parse(name, "rec_") >= 0 || job_index_parse(name, "task_") >= 0);
+}
+
+job_ui_state_t svc_jobs_item_state(const char *name)
+{
+    if (!job_name_ok(name)) {
+        return JOB_UI_PENDING;   // neplatny vstup: konzervativne (zadny stav)
+    }
+    char base[PATH_MAX_LEN];
+    snprintf(base, sizeof(base), "/sdcard/%s", name);
+    size_t L = strlen(base);
+    if (L <= 4) {
+        return JOB_UI_PENDING;
+    }
+    struct stat st;
+    strcpy(base + L - 4, ".txt");
+    bool has_txt = (stat(base, &st) == 0);
+
+    strcpy(base + L - 4, ".err");
+    bool has_err = false;
+    err_parse_result_t pr = ERR_PARSE_LEGACY;
+    err_disposition_t d = ERR_DISPOSITION_RETRY;
+    FILE *f = fopen(base, "r");
+    if (f != NULL) {
+        has_err = true;
+        char buf[192];
+        size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
+        buf[rd] = '\0';
+        fclose(f);
+        err_class_t cls;
+        int64_t ts;
+        bool ts_valid;
+        int attempts;
+        uint32_t origin_fp;
+        bool has_origin;
+        pr = err_state_parse(buf, &cls, &ts, &ts_valid, &attempts, &origin_fp, &has_origin);
+        if (pr == ERR_PARSE_STRUCTURED) {
+            d = err_disposition(cls, ts, ts_valid, origin_fp, has_origin,
+                                (int64_t)time(NULL), svc_time_is_valid(),
+                                RETRY_COOLDOWN_S, svc_inkscriptio_server_fp());
+        }
+    }
+    return job_ui_state(has_txt, has_err, pr, d);
+}
+
+int svc_jobs_list(const char *prefix, svc_jobs_item_t *out, int cap)
+{
+    if (prefix == NULL || out == NULL || cap <= 0) {
+        return 0;
+    }
+    int n = 0;
+    DIR *dir = opendir("/sdcard");
+    if (dir == NULL) {
+        return 0;
+    }
+    struct dirent *e;
+    while ((e = readdir(dir)) != NULL) {
+        int idx = job_index_parse(e->d_name, prefix);   // striktni: prefix+NNNN+.wav
+        if (idx < 0) {
+            continue;
+        }
+        if (n < cap) {
+            strlcpy(out[n].name, e->d_name, sizeof(out[n].name));
+            out[n].index = idx;
+            n++;
+        } else {
+            // fronta plna: nahrad nejmensi index (drzime cap nejnovejsich)
+            int min_i = 0;
+            for (int i = 1; i < n; i++) {
+                if (out[i].index < out[min_i].index) {
+                    min_i = i;
+                }
+            }
+            if (idx > out[min_i].index) {
+                strlcpy(out[min_i].name, e->d_name, sizeof(out[min_i].name));
+                out[min_i].index = idx;
+            }
+        }
+    }
+    closedir(dir);
+
+    // serazeni newest-first (insertion sort, cap<=64)
+    for (int i = 1; i < n; i++) {
+        svc_jobs_item_t key = out[i];
+        int j = i - 1;
+        while (j >= 0 && out[j].index < key.index) {
+            out[j + 1] = out[j];
+            j--;
+        }
+        out[j + 1] = key;
+    }
+    // stav az po serazeni (min. stat/fopen volani, cap polozek)
+    for (int i = 0; i < n; i++) {
+        out[i].state = svc_jobs_item_state(out[i].name);
+    }
+    return n;
+}
+
+int svc_jobs_read_txt_chunk(const char *name, size_t offset, char *buf, size_t cap)
+{
+    if (!job_name_ok(name) || buf == NULL || cap == 0) {
+        return -1;
+    }
+    if (offset > (size_t)LONG_MAX) {
+        return -1;   // fseek bere long -> chran pred pretecenim castu
+    }
+    if (cap > 0) {
+        buf[0] = '\0';
+    }
+    char base[PATH_MAX_LEN];
+    snprintf(base, sizeof(base), "/sdcard/%s", name);
+    size_t L = strlen(base);
+    if (L <= 4) {
+        return -1;
+    }
+    strcpy(base + L - 4, ".txt");
+    errno = 0;
+    FILE *f = fopen(base, "r");
+    if (f == NULL) {
+        return (errno == ENOENT) ? 0 : -1;   // chybejici .txt = 0, jina chyba = -1
+    }
+    if (fseek(f, (long)offset, SEEK_SET) != 0) {
+        fclose(f);
+        return -1;
+    }
+    size_t rd = fread(buf, 1, cap - 1, f);
+    if (rd < cap - 1 && ferror(f)) {   // kratke cteni z chyby (ne EOF) = -1
+        fclose(f);
+        return -1;
+    }
+    buf[rd] = '\0';
+    fclose(f);
+    return (int)rd;   // 0 = EOF / za koncem souboru
 }
 
 // ---------------- Pomocne: .job I/O ----------------
