@@ -250,10 +250,19 @@ static bool has_result(const char *wav_name)
 
 // ---------------- Pomocne: .job I/O ----------------
 
-static void read_job(const char *jobp, char *id, size_t idlen, int *attempts)
+// origin_fp/has_origin: NULL-safe; oznacuji server_fp platny pri uploadu (Task 3
+// resi mismatch-invalidaci proti aktualnimu svc_inkscriptio_server_fp()).
+static void read_job(const char *jobp, char *id, size_t idlen, int *attempts,
+                     uint32_t *origin_fp, bool *has_origin)
 {
     id[0] = '\0';
     *attempts = 0;
+    if (origin_fp != NULL) {
+        *origin_fp = 0;
+    }
+    if (has_origin != NULL) {
+        *has_origin = false;
+    }
     FILE *f = fopen(jobp, "r");
     if (f == NULL) {
         return;
@@ -262,13 +271,13 @@ static void read_job(const char *jobp, char *id, size_t idlen, int *attempts)
     size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
     buf[rd] = '\0';
     fclose(f);
-    job_state_parse(buf, id, idlen, JOB_ATTEMPT_CAP, attempts);
+    job_state_parse(buf, id, idlen, JOB_ATTEMPT_CAP, attempts, origin_fp, has_origin);
 }
 
 static esp_err_t write_job(const char *jobp, const char *id, int attempts)
 {
     char buf[192];
-    int n = job_state_serialize(id, attempts, buf, sizeof(buf));
+    int n = job_state_serialize(id, attempts, svc_inkscriptio_server_fp(), buf, sizeof(buf));
     if (n < 0) {
         return ESP_FAIL;
     }
@@ -457,7 +466,11 @@ static void step_one(const char *name)
 
     char id[128] = "";
     int attempts = 0;
-    read_job(jobp, id, sizeof(id), &attempts);
+    uint32_t jfp = 0;
+    bool jhas = false;
+    read_job(jobp, id, sizeof(id), &attempts, &jfp, &jhas);
+    (void)jfp;
+    (void)jhas;   // origin_fp mismatch-invalidace prichazi v Task 3
 
     int64_t t = now_us();
 

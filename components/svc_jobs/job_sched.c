@@ -5,13 +5,20 @@
 #include <stdint.h>
 
 bool job_state_parse(const char *buf, char *job_id_out, size_t id_len,
-                     int attempts_cap, int *attempts_out)
+                     int attempts_cap, int *attempts_out,
+                     uint32_t *origin_fp_out, bool *has_origin_out)
 {
     if (job_id_out != NULL && id_len > 0) {
         job_id_out[0] = '\0';
     }
     if (attempts_out != NULL) {
         *attempts_out = 0;
+    }
+    if (origin_fp_out != NULL) {
+        *origin_fp_out = 0;
+    }
+    if (has_origin_out != NULL) {
+        *has_origin_out = false;
     }
     if (buf == NULL || job_id_out == NULL || id_len == 0 || attempts_out == NULL) {
         return false;
@@ -67,6 +74,39 @@ bool job_state_parse(const char *buf, char *job_id_out, size_t id_len,
                     *attempts_out = (int)a;
                 }
                 seen_key = true;
+            } else if (klen == 9 && strncmp(p, "origin_fp", 9) == 0) {
+                char tmp[16];
+                if (vlen == 0 || vlen >= sizeof(tmp)) {
+                    // prazdne NEBO prilis dlouhe (nevejde se) = malformed -> 0/false
+                    if (origin_fp_out != NULL) {
+                        *origin_fp_out = 0;
+                    }
+                    if (has_origin_out != NULL) {
+                        *has_origin_out = false;
+                    }
+                } else {
+                    memcpy(tmp, val, vlen);
+                    tmp[vlen] = '\0';
+                    char *end = NULL;
+                    unsigned long fpv = strtoul(tmp, &end, 10);
+                    if (end == tmp || *end != '\0') {
+                        // necislo -> malformed -> 0/false
+                        if (origin_fp_out != NULL) {
+                            *origin_fp_out = 0;
+                        }
+                        if (has_origin_out != NULL) {
+                            *has_origin_out = false;
+                        }
+                    } else {
+                        if (origin_fp_out != NULL) {
+                            *origin_fp_out = (uint32_t)fpv;
+                        }
+                        if (has_origin_out != NULL) {
+                            *has_origin_out = true;
+                        }
+                    }
+                }
+                seen_key = true;
             }
         }
         if (nl == NULL) {
@@ -82,14 +122,14 @@ bool job_state_parse(const char *buf, char *job_id_out, size_t id_len,
     return seen_key;
 }
 
-int job_state_serialize(const char *job_id, int attempts,
+int job_state_serialize(const char *job_id, int attempts, uint32_t origin_fp,
                         char *out, size_t out_len)
 {
     if (out == NULL) {
         return -1;
     }
-    int r = snprintf(out, out_len, "job=%s\nattempts=%d\n",
-                     (job_id != NULL) ? job_id : "", attempts);
+    int r = snprintf(out, out_len, "job=%s\nattempts=%d\norigin_fp=%u\n",
+                     (job_id != NULL) ? job_id : "", attempts, (unsigned)origin_fp);
     if (r < 0 || (size_t)r >= out_len) {
         return -1;
     }

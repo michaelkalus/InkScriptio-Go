@@ -10,18 +10,24 @@
 extern "C" {
 #endif
 
-// Parse obsahu .job ("job=<id>\nattempts=<n>\n"). Vzdy nastavi vystupy:
-// job_id_out="" a *attempts_out=0 jako default. Neznamy klic se ignoruje,
-// duplicitni klic -> posledni vyhrava, trailing \r/mezera/tab se orizne.
-// job_id delsi nez (id_len-1) => truncate = malformed (job_id_out="", vraci false).
-// attempts se parsuje dekadicky a clampuje do [0, attempts_cap]; necislo/zaporne -> 0.
-// Vraci true kdyz byl rozpoznan aspon jeden platny klic, jinak false.
+// Parse obsahu .job ("job=<id>\nattempts=<n>\norigin_fp=<u32>\n"). Vzdy
+// nastavi vystupy: job_id_out="" a *attempts_out=0 jako default; origin_fp_out
+// (kdyz != NULL) *=0 a has_origin_out (kdyz != NULL) *=false. Neznamy klic se
+// ignoruje, duplicitni klic -> posledni vyhrava, trailing \r/mezera/tab se
+// orizne. job_id delsi nez (id_len-1) => truncate = malformed (job_id_out="",
+// vraci false). attempts se parsuje dekadicky a clampuje do [0, attempts_cap];
+// necislo/zaporne -> 0. origin_fp je volitelny klic (NULL-safe out params);
+// chybi-li v buf (stary .job pred T3) -> has_origin_out=false, origin_fp_out=0
+// (backward-compat). Vraci true kdyz byl rozpoznan aspon jeden platny klic,
+// jinak false.
 bool job_state_parse(const char *buf, char *job_id_out, size_t id_len,
-                     int attempts_cap, int *attempts_out);
+                     int attempts_cap, int *attempts_out,
+                     uint32_t *origin_fp_out, bool *has_origin_out);
 
-// Serializace do out ve tvaru "job=<id>\nattempts=<n>\n" (id prazdne kdyz NULL).
-// Vraci delku (bez NUL), nebo -1 kdyz se nevesla do out_len.
-int job_state_serialize(const char *job_id, int attempts,
+// Serializace do out ve tvaru "job=<id>\nattempts=<n>\norigin_fp=<u32>\n"
+// (id prazdne kdyz NULL). Vraci delku (bez NUL), nebo -1 kdyz se nevesla do
+// out_len.
+int job_state_serialize(const char *job_id, int attempts, uint32_t origin_fp,
                         char *out, size_t out_len);
 
 // Exponencialni backoff: base_ms << min(max(n,1)-1, 30), srazeno na cap_ms.
