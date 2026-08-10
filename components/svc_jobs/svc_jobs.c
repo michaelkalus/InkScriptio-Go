@@ -48,7 +48,6 @@ static const char *TAG = "svc_jobs";
 #define RETRY_COOLDOWN_S    3600    // strukturovany .err: cooldown pred RETRY (sec 5.x)
 // ---------------------------------------------------------------------
 
-#define MEETING_TAG   "schuzka"    // typ nahravky (identitu resi server z klice)
 #define PATH_MAX_LEN  300
 
 static bool s_ready = false;
@@ -93,9 +92,11 @@ esp_err_t svc_jobs_init(void)
         s_ready = false;
         return ESP_ERR_NOT_FOUND;
     }
-    if (cfg.tags[0] == '\0') {
-        strlcpy(cfg.tags, MEETING_TAG, sizeof(cfg.tags));
-    }
+    // Zadny globalni default typ-tagu: typ nahravky (schuzka/ukol) dodava rezim
+    // per-upload v step_one (viz 062f1f2). Kdyby se tu doplnil "schuzka", pripleti
+    // se ke KAZDEMU uploadu vc. tasku (task by dostal schuzka+ukol) - to je presne
+    // bug, ktery mode-driven typ-tag resi. Globalni tags= (server.txt) proto zustava
+    // prazdny kdyz neni nastaven a NESMI obsahovat typ.
     if (svc_inkscriptio_init(&cfg) != ESP_OK) {
         s_ready = false;
         return ESP_FAIL;
