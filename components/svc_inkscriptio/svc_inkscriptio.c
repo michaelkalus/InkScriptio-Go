@@ -1,12 +1,12 @@
 #include "svc_inkscriptio.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>        // strcasecmp
 #include <sys/stat.h>
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
-#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_tls_errors.h"
 #include "cJSON.h"
@@ -15,13 +15,20 @@
 #include "fsutil.h"
 #include "fnv1a.h"
 #include "http_err.h"
+#include "json_stream.h"
 
 static const char *TAG = "svc_inkscriptio";
 
 #define MULTIPART_BOUNDARY  "----ainoterBOUNDARY7MA4YWxkTrZu0gW"
 #define HTTP_TIMEOUT_MS     30000
-// Strop odpovedi pri pollu (transcript se cte do PSRAM, pak zapise na SD).
-#define POLL_RESP_CAP       (64 * 1024)
+// Poll odpoved se cte po kusech a streamuje (json_stream -> .txt.tmp na SD),
+// v RAM je jen POLL_READ_CHUNK + pevny stav scanneru - delka prepisu neni
+// omezena velikosti bufferu (dlouhe ceske schuzky s \uXXXX escapy > 64 KB).
+#define POLL_READ_CHUNK     2048
+// Pojistka proti runaway odpovedi (plneni SD): max dekodovanych bajtu
+// transcriptu. 4 MB UTF-8 ~ desitky hodin reci, realne prepisy jsou radove
+// stovky KB. Prekroceni -> tmp smazan, ESP_FAIL (TRANSPORT).
+#define POLL_TRANSCRIPT_MAX (4u * 1024u * 1024u)
 
 #define SERVER_FP_NVS_NS    "ainoter"
 #define SERVER_FP_NVS_KEY   "server_fp"
@@ -416,6 +423,49 @@ static svc_transcribe_status_t status_from_str(const char *s)
     return SVC_TRANSCRIBE_UNKNOWN;
 }
 
+
+// Stav streamovaneho pollu (jeden malloc, zadny velky buffer).
+typedef struct {
+    json_stream_t js;
+    fsutil_stream_t fs;
+    const char *path;       // NULL = jen scan, bez zapisu
+    bool opened;            // fs otevren (.tmp existuje)
+    bool write_failed;      // lokalni zapis selhal (lepive) -> SVC_ERRC_WRITE
+    bool too_big;           // prekrocen POLL_TRANSCRIPT_MAX
+    size_t written;         // dekodovane bajty transcriptu
+    char rbuf[POLL_READ_CHUNK];
+} poll_io_t;
+
+// Callback json_stream: dekodovany kus transcriptu -> .txt.tmp.
+// Transcript se streamuje DRIV, nez je znam status (poradi klicu neni dane);
+// o commit/abort se rozhodne az po uplnem parse. Chyba zapisu se jen zapamatuje
+// a zbytek odpovedi se dal parsuje (status je potreba pro semantiku WRITE).
+static int poll_on_transcript(void *user, const char *buf, size_t n)
+{
+    poll_io_t *io = user;
+    if (n > POLL_TRANSCRIPT_MAX - io->written) {
+        io->too_big = true;
+        return -1;   // zastavi scanner -> ESP_FAIL
+    }
+    io->written += n;
+    if (io->path == NULL || io->write_failed) {
+        return 0;
+    }
+    if (!io->opened) {
+        if (fsutil_stream_open(&io->fs, io->path) != ESP_OK) {
+            io->write_failed = true;
+            return 0;
+        }
+        io->opened = true;
+    }
+    if (fsutil_stream_write(&io->fs, buf, n) != ESP_OK) {
+        io->write_failed = true;
+        fsutil_stream_abort(&io->fs);
+        io->opened = false;
+    }
+    return 0;
+}
+
 esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *status,
                                const char *transcript_out_path,
                                svc_err_class_t *err_class)
@@ -428,6 +478,13 @@ esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *stat
     }
     *status = SVC_TRANSCRIBE_UNKNOWN;
 
+    poll_io_t *io = calloc(1, sizeof(*io));
+    if (io == NULL) {
+        return ESP_ERR_NO_MEM;
+    }
+    io->path = transcript_out_path;
+    json_stream_init(&io->js, poll_on_transcript, io);
+
     char url[224];
     snprintf(url, sizeof(url), "%s/api/device/recordings/%s", s_cfg.base_url, job_id);
     esp_http_client_config_t hc = {
@@ -437,44 +494,55 @@ esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *stat
         .crt_bundle_attach = esp_crt_bundle_attach,
     };
     esp_http_client_handle_t c = esp_http_client_init(&hc);
-    set_auth_header(c);
-
-    // Odpoved (vc. transcriptu) muze byt velka -> buffer v PSRAM.
-    char *resp = heap_caps_malloc(POLL_RESP_CAP, MALLOC_CAP_SPIRAM);
-    if (resp == NULL) {
-        resp = heap_caps_malloc(POLL_RESP_CAP, MALLOC_CAP_DEFAULT);
-    }
-    if (resp == NULL) {
-        esp_http_client_cleanup(c);
-        return ESP_ERR_NO_MEM;
-    }
-
-    esp_err_t err = esp_http_client_open(c, 0);
-    int read_len = 0;
-    if (err == ESP_OK) {
-        esp_http_client_fetch_headers(c);
-        read_len = esp_http_client_read_response(c, resp, POLL_RESP_CAP - 1);
-        if (read_len >= 0) {
-            resp[read_len] = '\0';
-        }
-    }
-    int code = esp_http_client_get_status_code(c);
-    esp_http_client_close(c);
-    esp_http_client_cleanup(c);
-
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "poll failed (err=%s, HTTP %d)", esp_err_to_name(err), code);
-        set_transport_err_class(err_class, err);
-        free(resp);
-        return ESP_FAIL;
-    }
-    if (read_len < 0) {
-        ESP_LOGW(TAG, "poll failed (read_len<0, HTTP %d)", code);
+    if (c == NULL) {
+        free(io);
         if (err_class != NULL) {
             *err_class = SVC_ERRC_TRANSPORT;
         }
-        free(resp);
         return ESP_FAIL;
+    }
+    set_auth_header(c);
+
+    esp_err_t err = esp_http_client_open(c, 0);
+    int code = -1;
+    bool read_err = false;             // transport chyba pri cteni tela
+    json_stream_rc_t jrc = JSON_STREAM_OK;
+    bool complete = true;
+    if (err == ESP_OK) {
+        esp_http_client_fetch_headers(c);
+        code = esp_http_client_get_status_code(c);
+        // Telo ne-2xx odpovedi se necte (jen status code; close ho zahodi).
+        if (code >= 200 && code < 300) {
+            for (;;) {
+                int n = esp_http_client_read(c, io->rbuf, sizeof(io->rbuf));
+                if (n == 0) {
+                    break;   // konec tela (Content-Length / posledni chunk / FIN)
+                }
+                if (n < 0) {
+                    read_err = true;   // ESP_FAIL / -ESP_ERR_HTTP_EAGAIN (timeout)
+                    break;
+                }
+                jrc = json_stream_feed(&io->js, io->rbuf, (size_t)n);
+                if (jrc != JSON_STREAM_OK) {
+                    break;
+                }
+            }
+            if (!read_err && jrc == JSON_STREAM_OK) {
+                jrc = json_stream_finish(&io->js);
+            }
+            complete = esp_http_client_is_complete_data_received(c);
+        }
+    } else {
+        code = esp_http_client_get_status_code(c);
+    }
+    esp_http_client_close(c);
+    esp_http_client_cleanup(c);
+
+    esp_err_t ret = ESP_FAIL;
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "poll failed (err=%s, HTTP %d)", esp_err_to_name(err), code);
+        set_transport_err_class(err_class, err);
+        goto out;
     }
     // Error-class dle HTTP statusu (sec 5.1) - vzdy, bez ohledu na 2xx/4xx/5xx.
     if (err_class != NULL) {
@@ -482,33 +550,60 @@ esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *stat
     }
     if (code < 200 || code >= 300) {
         ESP_LOGW(TAG, "poll failed (HTTP %d)", code);
-        free(resp);
-        return ESP_FAIL;
+        goto out;
+    }
+    // Useknute / poskozene telo: rozhoduje uplny parse (objekt cisty uzavren).
+    // is_complete_data_received je jen diagnostika (JSON muze byt cely i bez
+    // korektne ukonceneho chunked/Content-Length ramce a naopak).
+    if (read_err || jrc != JSON_STREAM_OK) {
+        if (io->too_big) {
+            ESP_LOGE(TAG, "poll: transcript > %u B - zahozeno", (unsigned)POLL_TRANSCRIPT_MAX);
+        } else {
+            ESP_LOGW(TAG, "poll: telo neuplne/neplatne (read_err=%d json=%d complete=%d, %u B transcriptu)",
+                     read_err, (int)jrc, complete, (unsigned)io->written);
+        }
+        if (err_class != NULL) {
+            *err_class = SVC_ERRC_TRANSPORT;
+        }
+        goto out;
+    }
+    if (!complete) {
+        ESP_LOGW(TAG, "poll: JSON cely, ale HTTP ramec neuplny - pokracuji");
     }
 
-    cJSON *j = cJSON_Parse(resp);
-    free(resp);
-    if (j == NULL) {
-        return ESP_FAIL;
-    }
-    cJSON *jstatus = cJSON_GetObjectItem(j, "status");
-    *status = status_from_str(cJSON_IsString(jstatus) ? jstatus->valuestring : NULL);
+    *status = status_from_str(json_stream_status(&io->js));
+    ret = ESP_OK;
 
-    // Ulozeni prepisu na SD, kdyz je hotovo.
-    if (*status == SVC_TRANSCRIBE_DONE && transcript_out_path != NULL) {
-        cJSON *jt = cJSON_GetObjectItem(j, "transcript");
-        if (cJSON_IsString(jt) && jt->valuestring != NULL) {
-            size_t tlen = strlen(jt->valuestring);
-            if (fsutil_write_atomic(transcript_out_path, jt->valuestring, tlen) == ESP_OK) {
-                ESP_LOGI(TAG, "transcript saved -> %s", transcript_out_path);
+    // Ulozeni prepisu na SD, kdyz je hotovo (i prazdny "" -> 0B .txt je validni).
+    if (*status == SVC_TRANSCRIBE_DONE && io->path != NULL &&
+        json_stream_transcript_is_string(&io->js)) {
+        if (!io->write_failed && !io->opened) {   // prazdny transcript: zadny kus
+            if (fsutil_stream_open(&io->fs, io->path) == ESP_OK) {
+                io->opened = true;
             } else {
-                ESP_LOGE(TAG, "cannot write transcript to %s", transcript_out_path);
-                if (err_class != NULL) {
-                    *err_class = SVC_ERRC_WRITE;
-                }
+                io->write_failed = true;
             }
         }
+        if (!io->write_failed) {
+            io->opened = false;   // commit handle uzavre (OK i chyba)
+            if (fsutil_stream_commit(&io->fs) != ESP_OK) {
+                io->write_failed = true;
+            }
+        }
+        if (io->write_failed) {
+            ESP_LOGE(TAG, "cannot write transcript to %s", io->path);
+            if (err_class != NULL) {
+                *err_class = SVC_ERRC_WRITE;
+            }
+        } else {
+            ESP_LOGI(TAG, "transcript saved -> %s (%u B)", io->path, (unsigned)io->written);
+        }
     }
-    cJSON_Delete(j);
-    return ESP_OK;
+
+out:
+    if (io->opened) {
+        fsutil_stream_abort(&io->fs);   // status != done / chyba -> tmp pryc
+    }
+    free(io);
+    return ret;
 }
