@@ -9,39 +9,88 @@
 
 static const char *TAG = "svc_fsutil";
 
-esp_err_t fsutil_write_atomic(const char *final_path, const void *data, size_t len)
+esp_err_t fsutil_stream_open(fsutil_stream_t *s, const char *final_path)
 {
-    if (final_path == NULL || (data == NULL && len > 0)) {
+    if (s == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    char tmp[300];
-    int n = snprintf(tmp, sizeof(tmp), "%s.tmp", final_path);
-    if (n <= 0 || n >= (int)sizeof(tmp)) {
+    s->f = NULL;
+    s->final_path = final_path;
+    s->tmp[0] = '\0';
+    s->ok = false;
+    if (final_path == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
-    FILE *f = fopen(tmp, "wb");
-    if (f == NULL) {
-        ESP_LOGE(TAG, "fopen('%s') failed", tmp);
+    int n = snprintf(s->tmp, sizeof(s->tmp), "%s.tmp", final_path);
+    if (n <= 0 || n >= (int)sizeof(s->tmp)) {
+        s->tmp[0] = '\0';
+        return ESP_ERR_INVALID_ARG;
+    }
+    s->f = fopen(s->tmp, "wb");
+    if (s->f == NULL) {
+        ESP_LOGE(TAG, "fopen('%s') failed", s->tmp);
+        s->tmp[0] = '\0';   // nic k uklidu
         return ESP_FAIL;
     }
-    bool ok = (len == 0) || (fwrite(data, 1, len, f) == len);
-    if (!ok) {
-        ESP_LOGE(TAG, "fwrite('%s') failed", tmp);
+    s->ok = true;
+    return ESP_OK;
+}
+
+esp_err_t fsutil_stream_write(fsutil_stream_t *s, const void *data, size_t len)
+{
+    if (s == NULL || s->f == NULL || !s->ok) {
+        return ESP_FAIL;
     }
-    if (ok && fflush(f) != 0) {
+    if (len == 0) {
+        return ESP_OK;
+    }
+    if (data == NULL || fwrite(data, 1, len, s->f) != len) {
+        ESP_LOGE(TAG, "fwrite('%s') failed", s->tmp);
+        s->ok = false;
+        return ESP_FAIL;
+    }
+    return ESP_OK;
+}
+
+void fsutil_stream_abort(fsutil_stream_t *s)
+{
+    if (s == NULL) {
+        return;
+    }
+    if (s->f != NULL) {
+        fclose(s->f);
+        s->f = NULL;
+    }
+    if (s->tmp[0] != '\0') {
+        unlink(s->tmp);
+        s->tmp[0] = '\0';
+    }
+    s->ok = false;
+}
+
+esp_err_t fsutil_stream_commit(fsutil_stream_t *s)
+{
+    if (s == NULL || s->f == NULL) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    const char *tmp = s->tmp;
+    const char *final_path = s->final_path;
+    bool ok = s->ok;
+    if (ok && fflush(s->f) != 0) {
         ESP_LOGE(TAG, "fflush('%s') failed", tmp);
         ok = false;
     }
-    if (ok && fsync(fileno(f)) < 0) {   // FATFS VFS podporuje fsync
+    if (ok && fsync(fileno(s->f)) < 0) {   // FATFS VFS podporuje fsync
         ESP_LOGE(TAG, "fsync('%s') failed", tmp);
         ok = false;
     }
-    if (fclose(f) != 0) {
+    if (fclose(s->f) != 0) {
         ESP_LOGE(TAG, "fclose('%s') failed", tmp);
         ok = false;
     }
+    s->f = NULL;
     if (!ok) {
-        unlink(tmp);
+        fsutil_stream_abort(s);   // smaze .tmp
         return ESP_FAIL;
     }
     if (rename(tmp, final_path) != 0) {
@@ -53,15 +102,34 @@ esp_err_t fsutil_write_atomic(const char *final_path, const void *data, size_t l
         // = NEmazat cil, radeji selhat nez ztratit posledni platny obsah.
         if (errno != EEXIST) {
             ESP_LOGE(TAG, "rename('%s'->'%s') failed (errno=%d)", tmp, final_path, errno);
-            unlink(tmp);
+            fsutil_stream_abort(s);
             return ESP_FAIL;
         }
         unlink(final_path);
         if (rename(tmp, final_path) != 0) {
             ESP_LOGE(TAG, "rename retry ('%s'->'%s') failed (errno=%d)", tmp, final_path, errno);
-            unlink(tmp);
+            fsutil_stream_abort(s);
             return ESP_FAIL;
         }
     }
+    s->tmp[0] = '\0';   // prejmenovano - abort uz nic nemaze
+    s->ok = false;
     return ESP_OK;
+}
+
+esp_err_t fsutil_write_atomic(const char *final_path, const void *data, size_t len)
+{
+    if (final_path == NULL || (data == NULL && len > 0)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    fsutil_stream_t s;
+    esp_err_t r = fsutil_stream_open(&s, final_path);
+    if (r != ESP_OK) {
+        return r;
+    }
+    if (fsutil_stream_write(&s, data, len) != ESP_OK) {
+        fsutil_stream_abort(&s);
+        return ESP_FAIL;
+    }
+    return fsutil_stream_commit(&s);
 }
