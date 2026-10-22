@@ -30,3 +30,4 @@ CLAUDE.md
 /test/host/test_err_state
 /test/host/test_job_view
 /test/host/test_json_stream
+/test/host/test_browse_util

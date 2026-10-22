@@ -15,7 +15,10 @@ JSTR_SRC = ../../components/svc_inkscriptio/json_stream.c test_json_stream.c
 CFG_SRC = ../../components/svc_tasksync/tasksync_cfg.c ../../components/svc_fsutil/fnv1a.c test_tasksync_cfg.c
 CFG_INC = -I../../components/svc_tasksync/include -I../../components/svc_fsutil/include
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream
+BROWSE_INC = -I../../components/mode_tasks/include
+BUTIL_SRC = ../../components/mode_tasks/browse_util.c test_browse_util.c
+
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -24,6 +27,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_err_state
 	./test_job_view
 	./test_json_stream
+	./test_browse_util
 
 test_job_index: $(JOBIDX_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(JOBIDX_SRC)
@@ -49,5 +53,8 @@ test_http_err: $(HERR_SRC)
 test_tasksync_cfg: $(CFG_SRC)
 	$(CC) $(CFLAGS) $(CFG_INC) -o $@ $(CFG_SRC)
 
+test_browse_util: $(BUTIL_SRC)
+	$(CC) $(CFLAGS) $(BROWSE_INC) -o $@ $(BUTIL_SRC)
+
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util
