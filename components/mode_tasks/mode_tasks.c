@@ -15,6 +15,7 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "svc_jobs.h"
 #include "ui.h"
 #include "browse_util.h"
@@ -173,7 +174,11 @@ static ex_res_t act_list(nav_state_t *c, bool reload)
         if (should_stop()) {
             return EX_STOP;
         }
+        int64_t t0 = esp_timer_get_time();
         s_item_count = svc_jobs_list(mode_prefix(), s_items, BROWSE_LIST_CAP);   // MIMO lock
+        ESP_LOGI(TAG, "list %s: %d polozek za %lld ms, stack hwm %u B", mode_prefix(),
+                 s_item_count, (long long)((esp_timer_get_time() - t0) / 1000),
+                 (unsigned)uxTaskGetStackHighWaterMark(NULL));
         if (should_stop()) {
             return EX_STOP;
         }
@@ -408,13 +413,22 @@ static void task_main(void *arg)
         }
         // 2) GO_HOME (zahodi pending)
         if (bits & NB_GO_HOME) {
+            // klik(y) zafrontovane PRED A-long jsou zastarale - jinak by po navratu
+            // domu otevrely menu nad REC obrazovkou
+            xQueueReset(s_q);
             nav_state_t base = s_pending.valid ? s_pending.cand : s_nav;
             run(&base, NAV_IN_GO_HOME);
         }
         // 3) SET_MODE (titulek vzdy, seznam dle matice)
         if (bits & NB_SET_MODE) {
             s_mode = s_mode_req;
-            ui_set_mode_label(s_mode == APP_MODE_TASKS ? "UKOLY" : "MEETING");
+            xQueueReset(s_q);   // kliky pred B-double jsou zastarale (stary rezim)
+            for (int t = 0; t < RENDER_TRIES; t++) {
+                if (ui_set_mode_label(s_mode == APP_MODE_TASKS ? "UKOLY" : "MEETING")) {
+                    break;
+                }
+                vTaskDelay(pdMS_TO_TICKS(RENDER_RETRY_MS));
+            }
             nav_state_t base = s_pending.valid ? s_pending.cand : s_nav;
             run(&base, NAV_IN_SET_MODE);
         }

@@ -1,8 +1,8 @@
-// ai-noter-device - Phase 0 bring-up
+// ai-noter-device - firmware main
 //
 // Inicializuje HAL vrstvu (displej/LVGL, I2C, tlacitka, IMU, baterie, SD, audio,
-// WiFi) a spusti status task. Slouzi k overeni hardwaru na realne desce.
-// Rezimy (meeting/notes) pribudou nad touto vrstvou.
+// WiFi), spusti status/rec tasky a rezimy MEETING/UKOLY (prepinani B-double).
+// Browse UI (menu, seznam, detail) obsluhuje task v mode_tasks.
 //
 // Ovladani (Phase 0 test):
 //   - dlouhy stisk A (PWR)  = start/stop nahravky (rezim urcuje rec_/task_)

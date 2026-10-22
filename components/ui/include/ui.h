@@ -33,7 +33,8 @@ void ui_set_pending(int n);
 
 // Titulek aktualniho rezimu (napr. "MEETING"/"UKOLY"). Volat pri bootu a po
 // kazdem uspesnem prepnuti rezimu (B-double, viz main.c).
-void ui_set_mode_label(const char *txt);
+// Vraci true = zapsano, false = timeout locku / UI neinicializovano.
+bool ui_set_mode_label(const char *txt);
 
 // ---- Browse UI (T5b) - vola JEN mode_tasks task, nikdy button callback ----
 // Neutralni typy: ui NEzavisi na svc_jobs (svc_jobs REQUIRES ui -> cyklus).

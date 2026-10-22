@@ -256,6 +256,10 @@ bool ui_browse_detail_show_page(const char *title, ui_item_state_t state, bool w
     set_detail_title(title, state, worker_busy);
     set_detail_text(page, COL_TEXT);
     show_screen();
+    lv_mem_monitor_t mon;
+    lv_mem_monitor(&mon);
+    ESP_LOGI(TAG, "browse page set: lv mem used %d%% frag %d%% free %u B",
+             mon.used_pct, mon.frag_pct, (unsigned)mon.free_size);
     lvgl_port_unlock();
     return true;
 }

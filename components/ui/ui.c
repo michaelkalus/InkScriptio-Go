@@ -189,16 +189,17 @@ void ui_set_pending(int n)
     lvgl_port_unlock();
 }
 
-void ui_set_mode_label(const char *txt)
+bool ui_set_mode_label(const char *txt)
 {
     if (s_mode == NULL) {   // UI se neinicializovalo
-        return;
+        return false;
     }
     if (!lvgl_port_lock(50)) {   // timeout - radeji preskoc update nez zaseknout task
-        return;
+        return false;
     }
     lv_label_set_text(s_mode, txt != NULL ? txt : "");
     lvgl_port_unlock();
+    return true;
 }
 
 void ui_show_recording(bool recording, uint32_t seconds)
