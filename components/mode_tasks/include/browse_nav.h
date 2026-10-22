@@ -1,0 +1,48 @@
+// browse_nav - cisty navigacni automat browse UI (T5b). Bez ESP-IDF.
+// Vstup (gesto / prikaz) + commitnuty stav -> kandidatni stav + akce, kterou
+// mode_tasks vykona a teprve po uspesnem renderu kandidata commitne.
+#pragma once
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef enum { NAV_HOME = 0, NAV_MENU, NAV_LIST, NAV_DETAIL } nav_screen_t;
+
+typedef enum {
+    NAV_IN_A_CLICK = 0,
+    NAV_IN_B_CLICK,
+    NAV_IN_A_DOUBLE,   // zpet na HOME z browse
+    NAV_IN_GO_HOME,    // prikaz (A-long start nahravky)
+    NAV_IN_SET_MODE,   // prikaz (B-double, rezim uz commitnuty v NVS)
+} nav_input_t;
+
+typedef enum {
+    NAV_ACT_NONE = 0,     // nic (navigace beze zmeny)
+    NAV_ACT_LABEL_ONLY,   // jen titulek rezimu na HOME, navigace beze zmeny
+    NAV_ACT_SHOW_HOME,
+    NAV_ACT_SHOW_MENU,
+    NAV_ACT_LOAD_LIST,    // nacist seznam znovu + vykreslit
+    NAV_ACT_SHOW_LIST,    // prekreslit seznam z nactenych polozek (posun kurzoru)
+    NAV_ACT_OPEN_DETAIL,  // otevrit detail polozky list_sel
+    NAV_ACT_DETAIL_DOWN,  // scroll / dalsi stranka / [konec]
+} nav_action_t;
+
+typedef struct {
+    nav_screen_t screen;
+    int menu_sel;
+    int list_sel;
+    int list_first;
+    int list_total;
+} nav_state_t;
+
+#define NAV_MENU_ITEMS      2
+#define NAV_MENU_RECORDINGS 0   // "Nahravky"
+#define NAV_MENU_BACK       1   // "Zpet"
+
+nav_action_t browse_nav_step(const nav_state_t *cur, nav_input_t in, int list_rows,
+                             nav_state_t *cand);
+
+#ifdef __cplusplus
+}
+#endif

@@ -18,7 +18,9 @@ CFG_INC = -I../../components/svc_tasksync/include -I../../components/svc_fsutil/
 BROWSE_INC = -I../../components/mode_tasks/include
 BUTIL_SRC = ../../components/mode_tasks/browse_util.c test_browse_util.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util
+BNAV_SRC = ../../components/mode_tasks/browse_nav.c ../../components/mode_tasks/browse_util.c test_browse_nav.c
+
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -28,6 +30,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_job_view
 	./test_json_stream
 	./test_browse_util
+	./test_browse_nav
 
 test_job_index: $(JOBIDX_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(JOBIDX_SRC)
@@ -56,5 +59,8 @@ test_tasksync_cfg: $(CFG_SRC)
 test_browse_util: $(BUTIL_SRC)
 	$(CC) $(CFLAGS) $(BROWSE_INC) -o $@ $(BUTIL_SRC)
 
+test_browse_nav: $(BNAV_SRC)
+	$(CC) $(CFLAGS) $(BROWSE_INC) -o $@ $(BNAV_SRC)
+
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav
