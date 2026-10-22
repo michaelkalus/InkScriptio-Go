@@ -5,6 +5,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -33,6 +34,41 @@ void ui_set_pending(int n);
 // Titulek aktualniho rezimu (napr. "MEETING"/"UKOLY"). Volat pri bootu a po
 // kazdem uspesnem prepnuti rezimu (B-double, viz main.c).
 void ui_set_mode_label(const char *txt);
+
+// ---- Browse UI (T5b) - vola JEN mode_tasks task, nikdy button callback ----
+// Neutralni typy: ui NEzavisi na svc_jobs (svc_jobs REQUIRES ui -> cyklus).
+// Vsechny funkce berou LVGL lock s timeoutem; false = lock timeout, obrazovka
+// se nezmenila (volajici necommituje navigaci). Vstupy se synchronne kopiruji,
+// zadny pointer se nedrzi.
+
+typedef enum { UI_ITEM_PENDING = 0, UI_ITEM_ERROR = 1, UI_ITEM_DONE = 2 } ui_item_state_t;
+
+typedef struct {
+    char            name[24];   // "rec_0051" (bez .wav), vlastni kopie
+    ui_item_state_t state;
+    char            date[8];    // "08-10" / "--"
+} ui_row_t;
+
+#define UI_LIST_ROWS 6   // viditelne radky seznamu (pool objektu, LVGL heap 32 KB)
+
+typedef enum { UI_SCROLL_MOVED = 0, UI_SCROLL_AT_BOTTOM, UI_SCROLL_LOCK_FAIL } ui_scroll_res_t;
+
+bool ui_home_show(void);
+bool ui_show_menu(const char *const *items, int count, int selected);
+// Okno seznamu: rows[0..count) (count <= UI_LIST_ROWS), kurzor selected_in_window,
+// total = pocet nactenych polozek, first_index = index prvniho radku okna.
+// count == 0 -> hlaska "Zadne nahravky".
+bool ui_show_browse_list(const ui_row_t *rows, int count, int selected_in_window,
+                         int total, int first_index, bool is_meeting);
+// Detail: nova stranka (NUL-terminovana) vzdy od vrchu; [PROC] kdyz worker_busy.
+bool ui_browse_detail_show_page(const char *title, ui_item_state_t state, bool worker_busy,
+                                const char *page);
+// Detail bez textu prepisu (PENDING/ERROR/chyba cteni/prazdny).
+bool ui_browse_detail_show_msg(const char *title, ui_item_state_t state, const char *msg);
+// "[konec]" pod textem + scroll na konec.
+bool ui_browse_detail_show_end(void);
+// B-click v detailu: posun o obrazovku; AT_BOTTOM = konec aktualni stranky.
+ui_scroll_res_t ui_browse_detail_scroll_down(void);
 
 #ifdef __cplusplus
 }

@@ -1,0 +1,316 @@
+// ui_browse - browse obrazovky (MENU / LIST / DETAIL) na vlastnim screenu s_scr
+// (T5b). Vola je jen mode_tasks task. Objekty se vytvori jednou pri prvnim
+// pouziti (LVGL heap 32 KB) a pak se jen prepisuji. Text prepisu pouziva vlastni
+// font s Latin Extended-A (vestaveny Montserrat nema diakritiku), symboly
+// LV_SYMBOL_* pres fallback na vestaveny font.
+#include "ui.h"
+
+#include <stdio.h>
+#include <string.h>
+#include "esp_lvgl_port.h"
+#include "esp_log.h"
+#include "lvgl.h"
+
+static const char *TAG = "ui_browse";
+
+LV_FONT_DECLARE(ui_font_text_14);
+
+#define LOCK_MS  100
+#define SCR_W    240
+#define SCR_H    240
+#define TITLE_H  26
+#define ROW_H    30
+#define PAD      6
+
+#define COL_BG      0x080A16
+#define COL_TEXT    0xFFFFFF
+#define COL_DIM     0x9EC8FF
+#define COL_SEL_BG  0x1E2A4A
+#define COL_DONE    0x3CC864
+#define COL_PENDING 0xE6DC3C
+#define COL_ERROR   0xFF4040
+
+static lv_font_t s_font;   // mutable kopie const ui_font_text_14 (kvuli .fallback)
+static lv_obj_t *s_scr;
+static lv_obj_t *s_title;
+static lv_obj_t *s_list;
+static lv_obj_t *s_row[UI_LIST_ROWS];
+static lv_obj_t *s_row_icon[UI_LIST_ROWS];
+static lv_obj_t *s_row_name[UI_LIST_ROWS];
+static lv_obj_t *s_row_date[UI_LIST_ROWS];
+static lv_obj_t *s_empty;
+static lv_obj_t *s_det;
+static lv_obj_t *s_det_text;
+static lv_obj_t *s_det_end;
+
+static lv_obj_t *plain_box(lv_obj_t *parent)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+    return o;
+}
+
+static lv_obj_t *text_label(lv_obj_t *parent, uint32_t color)
+{
+    lv_obj_t *l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, &s_font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_label_set_text(l, "");
+    return l;
+}
+
+// Vytvori browse screen jednou (volat pod drzenym LVGL lockem).
+static void ensure_screen(void)
+{
+    if (s_scr != NULL) {
+        return;
+    }
+    s_font = ui_font_text_14;
+    s_font.fallback = &lv_font_montserrat_14;   // LV_SYMBOL_* glyfy
+
+    s_scr = lv_obj_create(NULL);
+    lv_obj_set_style_bg_color(s_scr, lv_color_hex(COL_BG), 0);
+    lv_obj_clear_flag(s_scr, LV_OBJ_FLAG_SCROLLABLE);
+
+    s_title = text_label(s_scr, COL_DIM);
+    lv_label_set_long_mode(s_title, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_title, SCR_W - 2 * PAD);
+    lv_obj_set_pos(s_title, PAD, 5);
+
+    s_list = plain_box(s_scr);
+    lv_obj_set_pos(s_list, 0, TITLE_H);
+    lv_obj_set_size(s_list, SCR_W, SCR_H - TITLE_H);
+    for (int i = 0; i < UI_LIST_ROWS; i++) {
+        s_row[i] = plain_box(s_list);
+        lv_obj_set_pos(s_row[i], 0, i * ROW_H);
+        lv_obj_set_size(s_row[i], SCR_W, ROW_H);
+        lv_obj_set_style_bg_color(s_row[i], lv_color_hex(COL_SEL_BG), 0);
+        lv_obj_set_style_bg_opa(s_row[i], LV_OPA_TRANSP, 0);
+        s_row_icon[i] = text_label(s_row[i], COL_TEXT);
+        lv_obj_align(s_row_icon[i], LV_ALIGN_LEFT_MID, PAD, 0);
+        s_row_name[i] = text_label(s_row[i], COL_TEXT);
+        lv_obj_align(s_row_name[i], LV_ALIGN_LEFT_MID, 30, 0);
+        s_row_date[i] = text_label(s_row[i], COL_DIM);
+        lv_obj_align(s_row_date[i], LV_ALIGN_RIGHT_MID, -PAD, 0);
+    }
+    s_empty = text_label(s_list, COL_DIM);
+    lv_obj_align(s_empty, LV_ALIGN_CENTER, 0, 0);
+
+    s_det = lv_obj_create(s_scr);   // theme styl ponechan kvuli scrollbaru
+    lv_obj_set_style_bg_opa(s_det, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(s_det, 0, 0);
+    lv_obj_set_style_radius(s_det, 0, 0);
+    lv_obj_set_style_pad_all(s_det, PAD, 0);
+    lv_obj_set_pos(s_det, 0, TITLE_H);
+    lv_obj_set_size(s_det, SCR_W, SCR_H - TITLE_H);
+    lv_obj_set_flex_flow(s_det, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_scroll_dir(s_det, LV_DIR_VER);
+    lv_obj_set_scrollbar_mode(s_det, LV_SCROLLBAR_MODE_AUTO);
+    s_det_text = text_label(s_det, COL_TEXT);
+    lv_label_set_long_mode(s_det_text, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(s_det_text, lv_pct(100));
+    s_det_end = text_label(s_det, COL_DIM);
+    lv_obj_add_flag(s_det_end, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_det, LV_OBJ_FLAG_HIDDEN);
+
+    lv_mem_monitor_t mon;
+    lv_mem_monitor(&mon);
+    ESP_LOGI(TAG, "browse screen created: lv mem used %d%% frag %d%% free %u B",
+             mon.used_pct, mon.frag_pct, (unsigned)mon.free_size);
+}
+
+static void show_screen(void)
+{
+    if (lv_scr_act() != s_scr) {
+        lv_scr_load(s_scr);
+    }
+}
+
+static void show_list_part(void)
+{
+    lv_obj_clear_flag(s_list, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(s_det, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void show_detail_part(void)
+{
+    lv_obj_add_flag(s_list, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(s_det, LV_OBJ_FLAG_HIDDEN);
+}
+
+static const char *state_sym(ui_item_state_t s)
+{
+    switch (s) {
+    case UI_ITEM_DONE:  return LV_SYMBOL_OK;
+    case UI_ITEM_ERROR: return LV_SYMBOL_CLOSE;
+    default:            return LV_SYMBOL_REFRESH;
+    }
+}
+
+static uint32_t state_col(ui_item_state_t s)
+{
+    switch (s) {
+    case UI_ITEM_DONE:  return COL_DONE;
+    case UI_ITEM_ERROR: return COL_ERROR;
+    default:            return COL_PENDING;
+    }
+}
+
+static void set_row(int i, const char *icon, uint32_t icon_col, const char *name,
+                    const char *date, bool selected)
+{
+    lv_obj_clear_flag(s_row[i], LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(s_row_icon[i], icon);
+    lv_obj_set_style_text_color(s_row_icon[i], lv_color_hex(icon_col), 0);
+    lv_label_set_text(s_row_name[i], name);
+    lv_label_set_text(s_row_date[i], date);
+    lv_obj_set_style_bg_opa(s_row[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+}
+
+bool ui_show_menu(const char *const *items, int count, int selected)
+{
+    if (!lvgl_port_lock(LOCK_MS)) {
+        return false;
+    }
+    ensure_screen();
+    lv_label_set_text(s_title, "MENU");
+    show_list_part();
+    lv_obj_add_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
+    for (int i = 0; i < UI_LIST_ROWS; i++) {
+        if (items == NULL || i >= count) {
+            lv_obj_add_flag(s_row[i], LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        set_row(i, i == selected ? LV_SYMBOL_RIGHT : "", COL_TEXT, items[i], "", i == selected);
+    }
+    show_screen();
+    lvgl_port_unlock();
+    return true;
+}
+
+bool ui_show_browse_list(const ui_row_t *rows, int count, int selected_in_window,
+                         int total, int first_index, bool is_meeting)
+{
+    if (!lvgl_port_lock(LOCK_MS)) {
+        return false;
+    }
+    ensure_screen();
+    const char *mode = is_meeting ? "MEETING" : "UKOLY";
+    char t[40];
+    if (total > 0) {
+        snprintf(t, sizeof(t), "%s  %d/%d", mode, first_index + selected_in_window + 1, total);
+    } else {
+        snprintf(t, sizeof(t), "%s", mode);
+    }
+    lv_label_set_text(s_title, t);
+    show_list_part();
+    if (rows == NULL || count <= 0) {
+        for (int i = 0; i < UI_LIST_ROWS; i++) {
+            lv_obj_add_flag(s_row[i], LV_OBJ_FLAG_HIDDEN);
+        }
+        lv_label_set_text(s_empty, "Zadne nahravky");
+        lv_obj_clear_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
+        for (int i = 0; i < UI_LIST_ROWS; i++) {
+            if (i >= count) {
+                lv_obj_add_flag(s_row[i], LV_OBJ_FLAG_HIDDEN);
+                continue;
+            }
+            set_row(i, state_sym(rows[i].state), state_col(rows[i].state), rows[i].name,
+                    rows[i].date, i == selected_in_window);
+        }
+    }
+    show_screen();
+    lvgl_port_unlock();
+    return true;
+}
+
+static void set_detail_title(const char *title, ui_item_state_t state, bool busy)
+{
+    char t[48];
+    snprintf(t, sizeof(t), "%s %s%s", title != NULL ? title : "", state_sym(state),
+             busy ? "  [PROC]" : "");
+    lv_label_set_text(s_title, t);
+}
+
+// Novy obsah detailu od vrchu (pod lockem): text, skryty [konec], scroll 0, layout.
+static void set_detail_text(const char *text, uint32_t color)
+{
+    show_detail_part();
+    lv_label_set_text(s_det_text, text != NULL ? text : "");
+    lv_obj_set_style_text_color(s_det_text, lv_color_hex(color), 0);
+    lv_obj_add_flag(s_det_end, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_scroll_to_y(s_det, 0, LV_ANIM_OFF);
+    lv_obj_update_layout(s_det);
+}
+
+bool ui_browse_detail_show_page(const char *title, ui_item_state_t state, bool worker_busy,
+                                const char *page)
+{
+    if (!lvgl_port_lock(LOCK_MS)) {
+        return false;
+    }
+    ensure_screen();
+    set_detail_title(title, state, worker_busy);
+    set_detail_text(page, COL_TEXT);
+    show_screen();
+    lvgl_port_unlock();
+    return true;
+}
+
+bool ui_browse_detail_show_msg(const char *title, ui_item_state_t state, const char *msg)
+{
+    if (!lvgl_port_lock(LOCK_MS)) {
+        return false;
+    }
+    ensure_screen();
+    set_detail_title(title, state, false);
+    set_detail_text(msg, COL_DIM);
+    show_screen();
+    lvgl_port_unlock();
+    return true;
+}
+
+bool ui_browse_detail_show_end(void)
+{
+    if (!lvgl_port_lock(LOCK_MS)) {
+        return false;
+    }
+    ensure_screen();
+    lv_label_set_text(s_det_end, "[konec]");
+    lv_obj_clear_flag(s_det_end, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_update_layout(s_det);
+    lv_coord_t bottom = lv_obj_get_scroll_bottom(s_det);
+    if (bottom > 0) {
+        lv_obj_scroll_by(s_det, 0, -bottom, LV_ANIM_OFF);   // zaporne dy = pohled dolu
+    }
+    lvgl_port_unlock();
+    return true;
+}
+
+ui_scroll_res_t ui_browse_detail_scroll_down(void)
+{
+    if (!lvgl_port_lock(LOCK_MS)) {
+        return UI_SCROLL_LOCK_FAIL;
+    }
+    ui_scroll_res_t r = UI_SCROLL_AT_BOTTOM;
+    if (s_det != NULL) {
+        lv_obj_update_layout(s_det);
+        lv_coord_t bottom = lv_obj_get_scroll_bottom(s_det);
+        if (bottom > 0) {
+            lv_coord_t step = lv_obj_get_content_height(s_det) - lv_font_get_line_height(&s_font);
+            if (step < 1) {
+                step = 1;
+            }
+            if (step > bottom) {
+                step = bottom;
+            }
+            lv_obj_scroll_by(s_det, 0, -step, LV_ANIM_OFF);
+            r = UI_SCROLL_MOVED;
+        }
+    }
+    lvgl_port_unlock();
+    return r;
+}
