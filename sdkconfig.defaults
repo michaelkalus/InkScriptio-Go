@@ -24,3 +24,12 @@ CONFIG_LV_COLOR_16_SWAP=y
 # case-sensitive porovnani. S LFN vraci readdir realny (mala pismena) nazev.
 # HEAP (ne STACK): work buffer jde do haldy, nezatezuje male stacky tasku.
 CONFIG_FATFS_LFN_HEAP=y
+
+# Propustnost uploadu (dlouhe WAV pres hotspot). Default send buf/okno 5760 B
+# (4x MSS) omezuje TCP na ~okno/RTT (~70 KB/s pri RTT 80 ms). 32 KB okno
+# zvedne strop ~5x. Buffery WiFi/lwIP prednostne do PSRAM (8 MB), at vetsi
+# okno nezere internal RAM. RECVMBOX = WND/MSS + 2 (doporuceni z Kconfig).
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=25
