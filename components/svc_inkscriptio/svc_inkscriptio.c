@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_tls_errors.h"
 #include "cJSON.h"
@@ -332,7 +333,10 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     esp_http_client_set_header(c, "Content-Type",
                                "multipart/form-data; boundary=" MULTIPART_BOUNDARY);
 
+    // Mereni propustnosti uploadu (open = TCP+TLS handshake, send = telo).
+    int64_t t_open = esp_timer_get_time();
     esp_err_t err = esp_http_client_open(c, content_len);
+    int64_t t_send = esp_timer_get_time();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "http open failed: %s", esp_err_to_name(err));
         set_transport_err_class(err_class, err);
@@ -353,6 +357,14 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     fclose(f);
     if (err == ESP_OK) {
         esp_http_client_write(c, epi, epi_len);
+    }
+
+    int64_t t_sent = esp_timer_get_time();
+    if (err == ESP_OK) {
+        int64_t send_us = t_sent - t_send;
+        ESP_LOGI(TAG, "upload: %d B, open %lld ms, send %lld ms (%lld KB/s)",
+                 content_len, (t_send - t_open) / 1000, send_us / 1000,
+                 send_us > 0 ? ((int64_t)content_len * 1000000 / send_us) / 1024 : 0);
     }
 
     char resp[512] = {0};
