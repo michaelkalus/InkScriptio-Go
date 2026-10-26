@@ -55,6 +55,12 @@ svc_wifi_state_t svc_wifi_state(void);
 // nebo pred prvnim pripojenim.
 esp_err_t svc_wifi_reconnect(void);
 
+// Vykonny rezim radia pro objemny prenos (upload nahravky). true = vypne WiFi
+// power save (WIFI_PS_NONE) - modem sleep jinak brzdi TCP (zpozdene ACK/odesilani),
+// false = zpet na default (WIFI_PS_MIN_MODEM). Volat v paru kolem prenosu.
+// Pred startem driveru vraci ESP_ERR_INVALID_STATE (nic nemeni).
+esp_err_t svc_wifi_set_high_throughput(bool on);
+
 // Aktualni IP zarizeni (STA po pripojeni, nebo 192.168.4.1 v portal rezimu).
 // Vraci ESP_OK a naplni buf (napr. "192.168.1.42"), jinak chybu.
 esp_err_t svc_wifi_get_ip(char *buf, size_t len);

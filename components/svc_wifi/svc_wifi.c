@@ -755,6 +755,18 @@ esp_err_t svc_wifi_reconnect(void)
     return esp_wifi_connect();
 }
 
+esp_err_t svc_wifi_set_high_throughput(bool on)
+{
+    if (!s_started) {
+        return ESP_ERR_INVALID_STATE;   // driver jeste nebezi
+    }
+    esp_err_t r = esp_wifi_set_ps(on ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM);
+    if (r != ESP_OK) {
+        ESP_LOGW(TAG, "esp_wifi_set_ps(%d) failed: %s", on, esp_err_to_name(r));
+    }
+    return r;
+}
+
 svc_wifi_state_t svc_wifi_state(void)
 {
     return s_state;

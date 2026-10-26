@@ -742,7 +742,11 @@ static void step_one(const char *name)
         // Pridava se navic ke globalnim tagum ze server.txt (tags=). Globalni tagy
         // proto NEMAJI obsahovat typ (schuzka/ukol) - jinak by se dublovaly.
         const char *type_tag = (job_index_parse(name, "task_") >= 0) ? "ukol" : "schuzka";
+        // Upload = objemny prenos (radove MB) -> radio bez power save jen po dobu
+        // uploadu (modem sleep jinak propustnost nekolikanasobne snizi).
+        svc_wifi_set_high_throughput(true);
         esp_err_t r = svc_inkscriptio_upload(wav, NULL, type_tag, newid, sizeof(newid), &ec);
+        svc_wifi_set_high_throughput(false);
         if (r == ESP_OK) {
             // upload OK -> RESET attempts (poll faze ma cerstvy CAP)
             if (write_job(jobp, newid, 0) == ESP_OK) {

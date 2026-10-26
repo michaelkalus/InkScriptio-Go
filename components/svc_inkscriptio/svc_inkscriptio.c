@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 #include "esp_http_client.h"
 #include "esp_crt_bundle.h"
+#include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_log.h"
 #include "esp_tls_errors.h"
@@ -22,6 +23,10 @@ static const char *TAG = "svc_inkscriptio";
 
 #define MULTIPART_BOUNDARY  "----ainoterBOUNDARY7MA4YWxkTrZu0gW"
 #define HTTP_TIMEOUT_MS     30000
+// Kus WAV ctene ze SD a posilane do TLS pri uploadu. Vetsi kus = mene fread
+// (vicesektorove cteni) a mene volani do TLS vrstvy; buffer v DMA-capable
+// internal RAM (SDMMC cte primo bez bounce), fallback kamkoli.
+#define UPLOAD_CHUNK        (16 * 1024)
 // Poll odpoved se cte po kusech a streamuje (json_stream -> .txt.tmp na SD),
 // v RAM je jen POLL_READ_CHUNK + pevny stav scanneru - delka prepisu neni
 // omezena velikosti bufferu (dlouhe ceske schuzky s \uXXXX escapy > 64 KB).
@@ -328,6 +333,14 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
         .timeout_ms        = HTTP_TIMEOUT_MS,
         .crt_bundle_attach = esp_crt_bundle_attach,
     };
+    uint8_t *buf = heap_caps_malloc(UPLOAD_CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (buf == NULL) {
+        buf = heap_caps_malloc(UPLOAD_CHUNK, MALLOC_CAP_DEFAULT);
+    }
+    if (buf == NULL) {
+        fclose(f);
+        return ESP_ERR_NO_MEM;
+    }
     esp_http_client_handle_t c = esp_http_client_init(&hc);
     set_auth_header(c);
     esp_http_client_set_header(c, "Content-Type",
@@ -341,20 +354,23 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
         ESP_LOGE(TAG, "http open failed: %s", esp_err_to_name(err));
         set_transport_err_class(err_class, err);
         fclose(f);
+        free(buf);
         esp_http_client_cleanup(c);
         return err;
     }
 
     esp_http_client_write(c, pre, pre_len);
-    uint8_t buf[2048];
     size_t n;
-    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
-        if (esp_http_client_write(c, (const char *)buf, n) < 0) {
+    while ((n = fread(buf, 1, UPLOAD_CHUNK, f)) > 0) {
+        // != n (ne < 0): write vraci 0 pri timeoutu -> jinak by se tise
+        // preskocil zbytek souboru a server dostal useknute telo.
+        if (esp_http_client_write(c, (const char *)buf, (int)n) != (int)n) {
             err = ESP_FAIL;
             break;
         }
     }
     fclose(f);
+    free(buf);
     if (err == ESP_OK) {
         esp_http_client_write(c, epi, epi_len);
     }
