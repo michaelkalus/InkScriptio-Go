@@ -45,6 +45,9 @@ static bool s_audio_ok = false;
 static TaskHandle_t s_sleep_task = NULL;
 static SemaphoreHandle_t s_rec_lock = NULL;   // serializuje rozhodnuti start-nahravky vs commit-sleepu
 static bool s_sleep_committed = false;        // sleep_task se rozhodl uspat -> A-long uz nezacne nahravku
+static bool s_rec_busy = false;               // od A-long startu do konce uklidu v rec_task (pod s_rec_lock);
+                                              // pokryva i okno, kdy s_recording uz je false, ale rec_task jeste
+                                              // nezalozila/nedokoncila soubor
 static bool s_restart_pending = false;        // web portal si zarezervoval restart (pod s_rec_lock)
 static uint32_t s_rec_gen = 0;                // generace nahravky; ++ pri kazdem startu (guard proti clobberu, kolo 5)
 static app_mode_t s_mode = APP_MODE_MEETING;   // nacteno z NVS v app_main; cteno rec_task (Task 8)
@@ -87,6 +90,7 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
             if (!s_recording) {
                 if (!s_sleep_committed && !s_restart_pending) {   // neusina ani nerestartuje
                     s_recording = true;
+                    s_rec_busy = true;      // drzi se, dokud rec_task nedokonci uklid
                     s_rec_gen++;            // nova generace (guard proti clobberu ze stare rec_task)
                     start = true;
                 } else {
@@ -214,7 +218,7 @@ static bool restart_gate_acquire(void)
         return false;
     }
     xSemaphoreTake(s_rec_lock, portMAX_DELAY);
-    bool ok = !s_recording && !s_sleep_committed && !s_restart_pending;
+    bool ok = !s_recording && !s_rec_busy && !s_sleep_committed && !s_restart_pending;
     if (ok) {
         s_restart_pending = true;
     }
@@ -253,7 +257,7 @@ static void sleep_task(void *arg)
 
         // Atomicky vuci A-long: usnout smime jen kdyz se prave nenahrava.
         xSemaphoreTake(s_rec_lock, portMAX_DELAY);
-        bool may_sleep = !s_recording && !s_restart_pending;
+        bool may_sleep = !s_recording && !s_rec_busy && !s_restart_pending;
         if (may_sleep) {
             s_sleep_committed = true;   // od ted A-long odmitne start nahravky
         }
@@ -274,6 +278,22 @@ static void sleep_task(void *arg)
             xSemaphoreGive(s_rec_lock);
         }
     }
+}
+
+// Konec jedne iterace rec_task: nahravka (vcetne uklidu) je hotova. Kdyz mezitim
+// prisel dalsi start (s_recording == true), priznak zustava a uvolni ho az dalsi
+// iterace.
+static void rec_iteration_done(void)
+{
+    if (s_rec_lock == NULL) {
+        s_rec_busy = false;
+        return;
+    }
+    xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+    if (!s_recording) {
+        s_rec_busy = false;
+    }
+    xSemaphoreGive(s_rec_lock);
 }
 
 static void rec_task(void *arg)
@@ -297,6 +317,7 @@ static void rec_task(void *arg)
             ESP_LOGE(TAG, "nelze zalozit nahravku (%s) - index/nvs", prefix);
             ui_set_activity("PLNO");
             rec_clear_if_gen(my_gen);
+            rec_iteration_done();
             continue;
         }
         char path[PATH_MAX_LEN];   // >=300 B (drive 48)
@@ -306,6 +327,7 @@ static void rec_task(void *arg)
             rec_clear_if_gen(my_gen);
             svc_jobs_set_active(NULL);
             ui_show_recording(false, 0);
+            rec_iteration_done();
             continue;
         }
         ui_show_recording(true, 0);
@@ -330,6 +352,7 @@ static void rec_task(void *arg)
         // Nahravka hotova -> predej frontu workeru (upload+prepis bezi na pozadi,
         // takze muzes hned nahravat dal).
         svc_jobs_set_active(NULL);
+        rec_iteration_done();
         svc_jobs_notify();
     }
 }
@@ -387,7 +410,12 @@ void app_main(void)
     hal_storage_sdcard_mount();
     // Dokonci/vrat pripadnou rozdelanou vymenu device.txt (web nastaveni) driv,
     // nez ho kdokoli precte (orientace, zisk mikrofonu, heslo portalu).
-    fs_replace_recover(HAL_STORAGE_MOUNT_POINT "/device.txt");
+    if (!fs_replace_recover(HAL_STORAGE_MOUNT_POINT "/device.txt")) {
+        // Nedoresena zmena = nevime, jake heslo portalu plati -> STA portal zustane
+        // zavreny (jinak by mohl bezet s vychozim heslem).
+        ESP_LOGE(TAG, "device.txt: rozdelanou zmenu nejde doresit - web portal zamcen");
+        svc_wifi_set_web_locked(true);
+    }
 
     // LVGL UI s orientaci dle /sdcard/device.txt (vychozi levak)
     if (ui_init(read_orientation_left()) != ESP_OK) {

@@ -1,5 +1,6 @@
 #include "formenc.h"
 
+#include <stdbool.h>
 #include <string.h>
 
 static int hexv(char c)
@@ -83,4 +84,40 @@ int form_field(const char *body, size_t len, const char *name, char *out, size_t
         pos += plen + 1;
     }
     return result;
+}
+
+bool form_valid(const char *body, size_t len)
+{
+    if (body == NULL) {
+        return len == 0;
+    }
+    size_t pos = 0;
+    while (pos < len) {
+        const char *amp = memchr(body + pos, '&', len - pos);
+        size_t plen = (amp != NULL) ? (size_t)(amp - (body + pos)) : len - pos;
+        const char *pair = body + pos;
+        const char *eq = memchr(pair, '=', plen);
+        size_t nl = (eq != NULL) ? (size_t)(eq - pair) : plen;
+        if (nl == 0) {
+            return false;   // prazdne jmeno / prazdny par
+        }
+        for (size_t i = 0; i < nl; i++) {
+            char c = pair[i];
+            bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                      (c >= '0' && c <= '9') || c == '_';
+            if (!ok) {
+                return false;   // i %xx ve jmene: zakodovane jmeno by obeslo shodu
+            }
+        }
+        for (size_t i = nl + 1; i < plen; i++) {
+            if (pair[i] == '%') {
+                if (plen - i < 3 || hexv(pair[i + 1]) < 0 || hexv(pair[i + 2]) < 0) {
+                    return false;
+                }
+                i += 2;
+            }
+        }
+        pos += plen + 1;
+    }
+    return true;
 }

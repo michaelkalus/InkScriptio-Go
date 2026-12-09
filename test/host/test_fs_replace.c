@@ -9,7 +9,7 @@
 #include <unistd.h>
 #include "fs_replace.h"
 
-static char P[64], PN[72], PB[72];
+static char P[64], PN[72];
 
 static void put(const char *path, const char *s)
 {
@@ -27,14 +27,15 @@ static bool has(const char *path)
 
 static const char *get(const char *path)
 {
-    static char b[64];
+    static char b[128];
     int n = fs_read_all(path, b, sizeof(b));
     return (n >= 0) ? b : NULL;
 }
 
 static void wipe(void)
 {
-    unlink(P); unlink(PN); unlink(PB);
+    chmod(P, 0644);
+    unlink(P); unlink(PN);
 }
 
 int main(void)
@@ -43,7 +44,6 @@ int main(void)
     assert(mkdtemp(dir) != NULL);
     snprintf(P, sizeof(P), "%s/device.txt", dir);
     snprintf(PN, sizeof(PN), "%s.new", P);
-    snprintf(PB, sizeof(PB), "%s.bak", P);
     char b[8];
 
     // read_all: chybi / presne do bufferu / o bajt vic / adresar
@@ -58,52 +58,81 @@ int main(void)
     wipe();
 
     // commit: novy soubor, nahrada, zadne zbytky
-    assert(fs_replace_commit(P, "a=1\n", 4));
-    assert(strcmp(get(P), "a=1\n") == 0 && !has(PN) && !has(PB));
-    assert(fs_replace_commit(P, "a=2\n", 4));
-    assert(strcmp(get(P), "a=2\n") == 0 && !has(PN) && !has(PB));
-    // stary zapomenuty .bak / .new commit nerozbije
-    put(PB, "stale"); put(PN, "stale");
-    assert(fs_replace_commit(P, "a=3\n", 4));
-    assert(strcmp(get(P), "a=3\n") == 0 && !has(PN) && !has(PB));
-    // prazdny obsah
-    assert(fs_replace_commit(P, NULL, 0) && fs_read_all(P, b, sizeof(b)) == 0);
-    // commit do neexistujiciho adresare selze a nic nevytvori
-    assert(!fs_replace_commit("/tmp/neexistuje-fsrepl/x.txt", "a", 1));
+    assert(fs_replace_commit(P, "a=1\n", 4) == FS_REPLACE_OK);
+    assert(strcmp(get(P), "a=1\n") == 0 && !has(PN));
+    assert(fs_replace_commit(P, "a=2\n", 4) == FS_REPLACE_OK);
+    assert(strcmp(get(P), "a=2\n") == 0 && !has(PN));
+    assert(fs_replace_commit(P, NULL, 0) == FS_REPLACE_OK && fs_read_all(P, b, sizeof(b)) == 0);
+    // prilis velky obsah / neexistujici adresar -> nic
+    static char big[FS_REPLACE_MAX + 1];
+    memset(big, 'x', sizeof(big));
+    put(P, "keep");
+    assert(fs_replace_commit(P, big, sizeof(big)) == FS_REPLACE_FAILED);
+    assert(strcmp(get(P), "keep") == 0 && !has(PN));
+    assert(fs_replace_commit(P, big, FS_REPLACE_MAX) == FS_REPLACE_OK);
+    assert(fs_replace_commit("/tmp/neexistuje-fsrepl/x.txt", "a", 1) == FS_REPLACE_FAILED);
+    // soubor jen pro cteni -> odmitnuto predem, zadny viseci log
+    put(P, "ro");
+    chmod(P, 0444);
+    if (access(P, W_OK) != 0) {   // (root by prosel)
+        assert(fs_replace_commit(P, "x", 1) == FS_REPLACE_FAILED);
+        assert(strcmp(get(P), "ro") == 0 && !has(PN));
+    }
     wipe();
 
-    // recover: vypadek pri zapisu .new (stary soubor na miste) -> stary zustane
-    put(P, "old"); put(PN, "par");
-    fs_replace_recover(P);
-    assert(strcmp(get(P), "old") == 0 && !has(PN) && !has(PB));
-    wipe();
-    // vypadek po kroku 2 pred krokem 3 je totez; po kroku 3 (path chybi, .new + .bak)
-    put(PN, "new"); put(PB, "old");
-    fs_replace_recover(P);
-    assert(strcmp(get(P), "new") == 0 && !has(PN) && !has(PB));
-    wipe();
-    // vypadek po kroku 4 pred krokem 5 (path novy + .bak) -> novy zustane
-    put(P, "new"); put(PB, "old");
-    fs_replace_recover(P);
-    assert(strcmp(get(P), "new") == 0 && !has(PB));
-    wipe();
-    // jen .bak (napr. selhany navrat v kroku 4) -> vrati stary
-    put(PB, "old");
-    fs_replace_recover(P);
-    assert(strcmp(get(P), "old") == 0 && !has(PB));
-    wipe();
-    // jen .new bez puvodniho souboru -> nedokonceny prvni zapis se zahodi
-    put(PN, "par");
-    fs_replace_recover(P);
-    assert(!has(P) && !has(PN));
-    // nic -> nic
-    fs_replace_recover(P);
-    assert(!has(P));
-    // obnova je idempotentni
-    put(PN, "new"); put(PB, "old");
-    fs_replace_recover(P);
-    fs_replace_recover(P);
-    assert(strcmp(get(P), "new") == 0);
+    // --- obnova ---
+    // nic rozdelaneho
+    assert(fs_replace_recover(P) && !has(P));
+    // vypadek pri zapisu .new: neuplny log (delka nesedi) -> zmena neplati
+    put(P, "old");
+    put(PN, "AINOTER-CFG1 4 00000000\nne");
+    assert(fs_replace_recover(P));
+    assert(strcmp(get(P), "old") == 0 && !has(PN));
+    // spatny soucet / spatna hlavicka / prazdny / smeti
+    const char *bad[] = { "AINOTER-CFG1 3 00000000\nnew", "AINOTER-CFG2 3 0\nnew", "",
+                          "garbage without newline", "AINOTER-CFG1 3 zz\nnew",
+                          "AINOTER-CFG1 99999 0\nnew", "AINOTER-CFG1 3 811c9dc5 x\nnew" };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        put(PN, bad[i]);
+        assert(fs_replace_recover(P));
+        assert(strcmp(get(P), "old") == 0 && !has(PN));
+    }
+    // platny log vyrobeny commitem: simulace vypadku po kroku 1 (cil stary),
+    // uprostred kroku 2 (cil useknuty / prazdny / chybi) i po kroku 2
+    assert(fs_replace_commit(P, "new=1\n", 6) == FS_REPLACE_OK);
+    const char *valid = "AINOTER-CFG1 6 ";
+    char logbuf[64];
+    {
+        // soucet si nechame spocitat commitem do jineho souboru a precteme log
+        // pred uklidem: zopakuj zapis rucne pres znamou hodnotu FNV-1a("new=1\n")
+        unsigned h = 2166136261u;
+        for (const char *q = "new=1\n"; *q; q++) { h ^= (unsigned char)*q; h *= 16777619u; }
+        snprintf(logbuf, sizeof(logbuf), "%s%08x\nnew=1\n", valid, h);
+    }
+    const char *targets[] = { "old", "ne", "", NULL, "new=1\n" };
+    for (size_t i = 0; i < sizeof(targets) / sizeof(targets[0]); i++) {
+        wipe();
+        if (targets[i] != NULL) {
+            put(P, targets[i]);
+        }
+        put(PN, logbuf);
+        assert(fs_replace_recover(P));
+        assert(strcmp(get(P), "new=1\n") == 0 && !has(PN));
+        assert(fs_replace_recover(P));              // idempotentni
+        assert(strcmp(get(P), "new=1\n") == 0);
+    }
+    // commit nejdriv doresi starou rozdelanou zmenu, pak zapise novou
+    put(P, "old"); put(PN, logbuf);
+    assert(fs_replace_commit(P, "z=9\n", 4) == FS_REPLACE_OK);
+    assert(strcmp(get(P), "z=9\n") == 0 && !has(PN));
+    // log vetsi nez jakykoli platny -> zahodi se
+    {
+        FILE *f = fopen(PN, "wb");
+        for (int i = 0; i < 6000; i++) { fputc('x', f); }
+        fclose(f);
+        assert(fs_replace_recover(P));
+        assert(strcmp(get(P), "z=9\n") == 0 && !has(PN));
+    }
     wipe();
     rmdir(dir);
     printf("test_fs_replace OK\n");

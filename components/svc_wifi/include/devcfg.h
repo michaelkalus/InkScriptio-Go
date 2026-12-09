@@ -29,9 +29,12 @@ bool devcfg_valid_orientation(const char *s);
 bool devcfg_valid_onoff(const char *s);
 // Zisk mikrofonu v dB: cislice, volitelne '.' a jedna cislice, rozsah 0-42.
 bool devcfg_valid_gain(const char *s);
+// Tataz hodnota v desetinach dB (0-420), nebo -1 kdyz neni platna.
+int devcfg_gain_tenths(const char *s);
 
 // Ctecky device.txt pri bootu ctou po radcich do 64 B bufferu: delsi radek se
 // rozpadne na kusy a pokracovani muze vypadat jako klic. Web proto upravuje jen
-// soubor, kteremu rozumi stejne jako ctecky: bez NUL, bez BOM, radky <= 60 B.
+// soubor, kteremu rozumi stejne jako ctecky: bez NUL, bez BOM, radky <= 60 B,
+// zadny CR mimo konec radku CRLF.
 #define DEVCFG_LINE_MAX  60
 bool devcfg_editable(const char *in, size_t in_len);

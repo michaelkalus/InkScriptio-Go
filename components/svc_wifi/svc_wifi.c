@@ -49,6 +49,7 @@ static bool s_reconnecting = false;  // true = retryujeme ztracene NAVAZANE spoj
 
 // Web portal (STA rezim): zap/vyp + heslo (Basic Auth) z /sdcard/device.txt.
 static bool s_web_enabled = true;
+static bool s_web_locked = false;   // main: nastaveni neni duveryhodne -> STA portal nespoustet
 static char s_web_pass[48] = "noter1234";
 static char s_expected_auth[96];   // "Basic <base64(admin:heslo)>"
 
@@ -716,6 +717,11 @@ static void restart_task(void *arg)
 static bool (*s_gate_acquire)(void) = NULL;
 static void (*s_gate_release)(void) = NULL;
 
+void svc_wifi_set_web_locked(bool locked)
+{
+    s_web_locked = locked;
+}
+
 void svc_wifi_set_restart_gate(bool (*acquire)(void), void (*release)(void))
 {
     s_gate_acquire = acquire;
@@ -748,12 +754,26 @@ static void schedule_restart(void)
 // IP zarizeni (ne cizi jmeno smerovane na nasi IP) a Origin - nebo pri jeho
 // absenci Referer - musi byt http://<IP>. Bez dukazu puvodu se odmita.
 // POZOR: volat PRED prvnim odeslanym kusem odpovedi (pak uz hlavicky nejsou).
+// Hlavicka do bufferu; NOT_FOUND kdyz chybi, FAIL kdyz se cela nevejde
+// (httpd_req_get_hdr_value_str hlasi useknuti az od delky > cap).
+static esp_err_t hdr_get(httpd_req_t *req, const char *name, char *buf, size_t cap)
+{
+    size_t l = httpd_req_get_hdr_value_len(req, name);
+    if (l == 0) {
+        return ESP_ERR_NOT_FOUND;
+    }
+    if (l >= cap) {
+        return ESP_FAIL;
+    }
+    return httpd_req_get_hdr_value_str(req, name, buf, cap);
+}
+
 static bool same_origin(httpd_req_t *req)
 {
     char ip[16];
     char host[32];
     if (svc_wifi_get_ip(ip, sizeof(ip)) != ESP_OK ||
-        httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) {
+        hdr_get(req, "Host", host, sizeof(host)) != ESP_OK) {
         return false;
     }
     size_t il = strlen(ip);
@@ -764,7 +784,7 @@ static bool same_origin(httpd_req_t *req)
     snprintf(want, sizeof(want), "http://%s", ip);
     size_t wl = strlen(want);
     char src[160];
-    esp_err_t e = httpd_req_get_hdr_value_str(req, "Origin", src, sizeof(src));
+    esp_err_t e = hdr_get(req, "Origin", src, sizeof(src));
     if (e == ESP_OK) {
         return strcmp(src, want) == 0 ||
                (strncmp(src, want, wl) == 0 && strcmp(src + wl, ":80") == 0);
@@ -772,7 +792,7 @@ static bool same_origin(httpd_req_t *req)
     if (e != ESP_ERR_NOT_FOUND) {
         return false;   // useknuta / necitelna hlavicka
     }
-    if (httpd_req_get_hdr_value_str(req, "Referer", src, sizeof(src)) != ESP_OK) {
+    if (hdr_get(req, "Referer", src, sizeof(src)) != ESP_OK) {
         return false;
     }
     if (strncmp(src, want, wl) != 0) {
@@ -823,7 +843,7 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
         return page_end(&p);
     }
     // Hodnoty tak, jak je uvidi ctecky pri bootu.
-    char v[24];
+    char v[DEVCFG_LINE_MAX + 4];   // hodnota se vzdy vejde (radek <= DEVCFG_LINE_MAX)
     bool left = !devcfg_get(cfg, (size_t)n, "orientation", v, sizeof(v)) || strcmp(v, "left") == 0;
     bool web_on = !devcfg_get(cfg, (size_t)n, "web_portal", v, sizeof(v)) || strcmp(v, "off") != 0;
     char gain[8] = "";
@@ -878,6 +898,9 @@ static const char *settings_apply(const char *body, size_t len)
     int r_2 = form_field(body, len, "pass2", p2, sizeof(p2));
 
     // 1) Vse zvalidovat driv, nez se na cokoli sahne.
+    if (!form_valid(body, len)) {
+        return "Neplatny formular.";
+    }
     if (r_o < 0 || !devcfg_valid_orientation(orient) || r_w < 0 || !devcfg_valid_onoff(web) ||
         r_c == FORM_BAD || r_g == FORM_BAD) {
         return "Neplatny formular.";
@@ -919,12 +942,13 @@ static const char *settings_apply(const char *body, size_t len)
     // 3) Zmenit jen klice, jejichz ucinna hodnota se lisi (ostatni radky beze zmeny).
     int changes = 0;
     if (err == NULL) {
-        char v[24];
+        char v[DEVCFG_LINE_MAX + 4];
         bool left = !devcfg_get(a, (size_t)n, "orientation", v, sizeof(v)) || strcmp(v, "left") == 0;
         bool web_on = !devcfg_get(a, (size_t)n, "web_portal", v, sizeof(v)) || strcmp(v, "off") != 0;
         bool want_left = (strcmp(orient, "left") == 0);
         bool want_web = (strcmp(web, "on") == 0);
-        bool gain_same = devcfg_get(a, (size_t)n, "mic_gain", v, sizeof(v)) && strcmp(v, gain) == 0;
+        bool gain_same = r_g > 0 && devcfg_get(a, (size_t)n, "mic_gain", v, sizeof(v)) &&
+                         devcfg_gain_tenths(v) == devcfg_gain_tenths(gain);
 
         if (web_on && !want_web && !(r_c > 0 && strcmp(conf, "1") == 0)) {
             err = "Vypnuti portalu je potreba potvrdit zaskrtnutim.";
@@ -951,8 +975,14 @@ static const char *settings_apply(const char *body, size_t len)
             char *t = src; src = dst; dst = t;
         }
         // 4) Zapis s obnovou po vypadku (viz fs_replace.h).
-        if (err == NULL && !fs_replace_commit(DEVICE_TXT, src, (size_t)n)) {
-            err = "Zapis na SD kartu selhal. Nastaveni se nezmenilo.";
+        if (err == NULL) {
+            fs_replace_result_t r = fs_replace_commit(DEVICE_TXT, src, (size_t)n);
+            if (r == FS_REPLACE_FAILED) {
+                err = "Zapis na SD kartu selhal. Nastaveni se nezmenilo.";
+            } else if (r == FS_REPLACE_PENDING) {
+                // Zmena je potvrzena v logu; dokonci ji obnova pri startu.
+                ESP_LOGW(TAG, "settings: prepis device.txt selhal, dokonci se po restartu");
+            }
         }
     }
     free(a);
@@ -973,7 +1003,13 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
         return send_401(req);
     }
     if (!same_origin(req)) {
-        return send_403(req, "cross-site request refused");
+        return send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
+    }
+    char ctype[48];
+    if (hdr_get(req, "Content-Type", ctype, sizeof(ctype)) != ESP_OK ||
+        strncasecmp(ctype, "application/x-www-form-urlencoded", 33) != 0) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "form expected");
+        return ESP_FAIL;
     }
     int total = req->content_len;
     if (total > SETTINGS_BODY_MAX) {
@@ -1100,7 +1136,7 @@ static esp_err_t reconfig_post_handler(httpd_req_t *req)
         return send_401(req);
     }
     if (!same_origin(req)) {
-        return send_403(req, "cross-site request refused");
+        return send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
     }
     if (!gate_acquire()) {
         return send_message_page(req, "Zarizeni prave nahrava nebo odesila. "
@@ -1149,6 +1185,10 @@ static void start_httpd(void)
 static void start_web_if_enabled(void)
 {
     web_load_cfg();
+    if (s_web_locked) {
+        ESP_LOGE(TAG, "web portal zamcen (device.txt neni duveryhodny)");
+        return;
+    }
     if (s_web_enabled) {
         start_httpd();
     } else {

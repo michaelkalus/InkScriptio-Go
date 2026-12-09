@@ -46,6 +46,12 @@ int main(void)
     assert(form_field("a=1&b=2", 3, "b", v, sizeof(v)) == FORM_MISSING);
     assert(form_field("a=12", 3, "a", v, sizeof(v)) == 1 && strcmp(v, "1") == 0);
     assert(form_field("a=1", 3, "a", v, 0) == FORM_BAD);
+    // form_valid
+    assert(form_valid("", 0) && form_valid("a=1&b_2=x%20y&c", 15));
+    assert(!form_valid("mic%5Fgain=20", 13));     // zakodovane jmeno
+    assert(!form_valid("a=1&&b=2", 8) && !form_valid("=1", 2) && form_valid("a=1&", 4));
+    assert(!form_valid("a=%zz", 5) && !form_valid("a=%4", 4) && !form_valid("a b=1", 5));
+    assert(!form_valid("x=1&y=%", 7));
     printf("test_formenc OK\n");
     return 0;
 }

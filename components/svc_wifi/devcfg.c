@@ -157,8 +157,13 @@ bool devcfg_valid_onoff(const char *s)
 
 bool devcfg_valid_gain(const char *s)
 {
+    return devcfg_gain_tenths(s) >= 0;
+}
+
+int devcfg_gain_tenths(const char *s)
+{
     if (s == NULL) {
-        return false;
+        return -1;
     }
     // 1-2 cislice, volitelne '.' + 1 cislice; hodnota v desetinach 0..420
     int i = 0;
@@ -168,20 +173,21 @@ bool devcfg_valid_gain(const char *s)
         i++;
     }
     if (i == 0) {
-        return false;
+        return -1;
     }
     int tenth = 0;
     if (s[i] == '.') {
         if (s[i + 1] < '0' || s[i + 1] > '9') {
-            return false;
+            return -1;
         }
         tenth = s[i + 1] - '0';
         i += 2;
     }
     if (s[i] != '\0') {
-        return false;
+        return -1;
     }
-    return whole * 10 + tenth <= 420;
+    int t = whole * 10 + tenth;
+    return (t <= 420) ? t : -1;
 }
 
 bool devcfg_editable(const char *in, size_t in_len)
@@ -200,6 +206,10 @@ bool devcfg_editable(const char *in, size_t in_len)
         size_t eol;
         size_t len = line_len(in + pos, in_len - pos, &eol);
         if (len > DEVCFG_LINE_MAX) {
+            return false;
+        }
+        // CR uprostred radku: ctecky pri bootu by hodnotu uriznuly driv nez editor
+        if (memchr(in + pos, '\r', len) != NULL) {
             return false;
         }
         pos += len + eol;

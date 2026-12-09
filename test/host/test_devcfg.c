@@ -122,6 +122,10 @@ static void test_editable(void)
     assert(devcfg_editable("a=1\r\nb=2", 8));
     assert(!devcfg_editable("\xEF\xBB\xBForientation=left\n", 20));
     assert(!devcfg_editable("a=1\0b=2\n", 8));
+    assert(!devcfg_editable("orientation=left\rlegacy\n", 24));   // CR uprostred radku
+    assert(devcfg_gain_tenths("34.5") == 345 && devcfg_gain_tenths("34") == 340 &&
+           devcfg_gain_tenths("0") == 0 && devcfg_gain_tenths("42.1") == -1 &&
+           devcfg_gain_tenths("34.50") == -1);
     char l[80];
     memset(l, '#', sizeof(l));
     l[60] = '\n';
