@@ -65,6 +65,17 @@ esp_err_t svc_wifi_set_high_throughput(bool on);
 // Vraci ESP_OK a naplni buf (napr. "192.168.1.42"), jinak chybu.
 esp_err_t svc_wifi_get_ip(char *buf, size_t len);
 
+// true = STA web portal se nespusti (nastaveni z device.txt neni duveryhodne).
+// Volat pred svc_wifi_start(). Setup AP portal tim neni dotcen.
+void svc_wifi_set_web_locked(bool locked);
+
+// Brana restartu pro web portal (zmena nastaveni / WiFi konci restartem).
+// acquire: zarezervuj restart - zakaz novou nahravku a uspani, pockej na klid
+// workeru; vrat false, kdyz je zarizeni zaneprazdnene (pak se nic nemeni).
+// Po true drzi portal rezervaci az do restartu, nebo ji vrati pres release.
+// Volat pred svc_wifi_start(). Bez registrace portal restartuje bez cekani.
+void svc_wifi_set_restart_gate(bool (*acquire)(void), void (*release)(void));
+
 #ifdef __cplusplus
 }
 #endif
