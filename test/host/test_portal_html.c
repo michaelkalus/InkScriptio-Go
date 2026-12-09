@@ -1,5 +1,6 @@
 // Host test ciste logiky web portalu (portal_html).
 #include <assert.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include "portal_html.h"
@@ -53,6 +54,9 @@ static void test_size(void)
     portal_fmt_size(3670016, b, sizeof(b));        assert(strcmp(b, "3.5 MB") == 0);
     portal_fmt_size(5ULL * 1024 * 1024 * 1024, b, sizeof(b));
     assert(strcmp(b, "5120.0 MB") == 0);
+    char w[32];
+    portal_fmt_size(UINT64_MAX, w, sizeof(w));     assert(strcmp(w, "17592186044415.9 MB") == 0);
+    portal_fmt_size(3221225472ULL, b, sizeof(b));  assert(strcmp(b, "3072.0 MB") == 0);
     char s[4];
     portal_fmt_size(123456789, s, sizeof(s));      assert(strlen(s) == 3);
 }

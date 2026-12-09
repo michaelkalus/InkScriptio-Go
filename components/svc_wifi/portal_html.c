@@ -47,10 +47,10 @@ void portal_fmt_size(uint64_t bytes, char *dst, size_t cap)
     } else if (bytes < 1024u * 1024u) {
         snprintf(dst, cap, "%u kB", (unsigned)(bytes / 1024u));
     } else {
-        // desetiny MB bez floatu
-        uint64_t tenths = (bytes * 10u) / (1024u * 1024u);
-        snprintf(dst, cap, "%llu.%u MB", (unsigned long long)(tenths / 10u),
-                 (unsigned)(tenths % 10u));
+        // desetiny MB bez floatu a bez preteceni (desetina se pocita ze zbytku)
+        uint64_t whole = bytes >> 20;
+        unsigned tenth = (unsigned)(((bytes & 0xFFFFFu) * 10u) >> 20);
+        snprintf(dst, cap, "%llu.%u MB", (unsigned long long)whole, tenth);
     }
 }
 

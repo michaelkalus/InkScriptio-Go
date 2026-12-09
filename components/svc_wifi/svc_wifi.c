@@ -172,6 +172,11 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
     } else if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         // Lehky handler (mensi stack) - jen stav+bit. Web/httpd startuje az
         // svc_wifi_start v normalnim kontextu (SD I/O + mbedtls potrebuji stack).
+        if (s_state == SVC_WIFI_PROVISIONING) {
+            // Opozdeny event z pokusu pred prechodem do portalu - neprepisuj stav
+            // (setup stranka i /save se ridi stavem PROVISIONING).
+            return;
+        }
         s_retry = 0;
         s_reconnecting = false;
         s_state = SVC_WIFI_CONNECTED;
@@ -253,14 +258,19 @@ static int hex_val(char c)
     return -1;
 }
 
-static void urldecode(char *s)
+// Vraci false, kdyz vstup obsahuje %00 (dekodovana hodnota by se tise usekla).
+static bool urldecode(char *s)
 {
+    bool ok = true;
     char *d = s;
     while (*s) {
         if (*s == '%' && s[1] && s[2]) {
             int hi = hex_val(s[1]);
             int lo = hex_val(s[2]);
             if (hi >= 0 && lo >= 0) {
+                if (hi == 0 && lo == 0) {
+                    ok = false;
+                }
                 *d++ = (char)((hi << 4) | lo);
                 s += 3;
                 continue;
@@ -274,6 +284,7 @@ static void urldecode(char *s)
         *d++ = *s++;
     }
     *d = '\0';
+    return ok;
 }
 
 // ---------------- Web portal: konfigurace + Basic Auth ----------------
@@ -399,9 +410,9 @@ static esp_err_t send_message_page(httpd_req_t *req, const char *text)
 
 // ---------------- Nahravky (seznam + stazeni) ----------------
 
-// Polozka seznamu. Jmena z firmwaru maji 12-13 znaku ("task_0007.wav").
-#define REC_NAME_MAX   23
-#define REC_LIST_MAX   512   // strop poctu polozek na strance (512 * 40 B = 20 KB)
+// Polozka seznamu. Limit jmena je stejny jako u /rec (portal_file_allowed: 63 B).
+#define REC_NAME_MAX   63
+#define REC_LIST_MAX   512   // strop poctu polozek na strance (512 * 80 B = 40 KB, PSRAM)
 
 typedef struct {
     time_t   mtime;      // 0 = bez platneho casu
@@ -431,7 +442,7 @@ static bool sibling_exists(const char *name, const char *ext, char *base_out, si
         return false;
     }
     strcpy(base_out + l - 4, ext);
-    char path[48];
+    char path[REC_NAME_MAX + 9];
     snprintf(path, sizeof(path), "/sdcard/%s", base_out);
     struct stat st;
     return stat(path, &st) == 0;
@@ -454,7 +465,7 @@ static void send_rec_item(page_t *p, const rec_item_t *it)
     }
 
     char sib[REC_NAME_MAX + 1];
-    char line[256];
+    char line[320];
     // Jmeno proslo portal_file_allowed -> jen [A-Za-z0-9_.-], bezpecne do href i textu.
     snprintf(line, sizeof(line),
              "<li><span class=n><a href=\"/rec?f=%s\">%s</a><br>"
@@ -484,7 +495,8 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
     page_send(&p, "<p><a href=/>&larr; Zpet</a></p>");
 
     // 1) Sber polozek (poradi adresare FAT neni poradi vzniku -> radi se v RAM).
-    //    20 KB jde pres malloc do PSRAM (nad prah SPIRAM_MALLOC_ALWAYSINTERNAL).
+    //    40 KB jde pres malloc do PSRAM (nad prah SPIRAM_MALLOC_ALWAYSINTERNAL).
+    //    Projde se cely adresar; kdyz je polozek vic nez strop, drzi se nejnovejsi.
     rec_item_t *items = malloc(REC_LIST_MAX * sizeof(rec_item_t));
     int count = 0;
     bool more = false;
@@ -499,31 +511,42 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
                 !portal_file_allowed(e->d_name)) {
                 continue;
             }
-            if (count == REC_LIST_MAX) {
-                more = true;
-                break;
-            }
-            rec_item_t *it = &items[count];
-            memcpy(it->name, e->d_name, L + 1);
-            it->mtime = 0;
-            it->size = 0;
+            rec_item_t it;
+            memcpy(it.name, e->d_name, L + 1);
+            it.mtime = 0;
+            it.size = 0;
             // stat hned po readdir (FATFS VFS umi vyuzit prave nactenou polozku)
-            char path[48];
-            snprintf(path, sizeof(path), "/sdcard/%s", it->name);
+            char path[REC_NAME_MAX + 9];
+            snprintf(path, sizeof(path), "/sdcard/%s", it.name);
             struct stat st;
             if (stat(path, &st) == 0) {
                 if (!S_ISREG(st.st_mode)) {
                     continue;
                 }
-                it->size = (uint64_t)st.st_size;
+                // st_size je 32bit se znamenkem, FAT velikost bez znamenka (az 4 GB).
+                it.size = (uint32_t)st.st_size;
                 // Soubor zapsany bez platneho casu ma FAT 1980 -> bez data.
                 time_t mt = st.st_mtime;
                 struct tm tm;
                 if (localtime_r(&mt, &tm) != NULL && tm.tm_year + 1900 >= 2024) {
-                    it->mtime = mt;
+                    it.mtime = mt;
                 }
             }
-            count++;
+            if (count < REC_LIST_MAX) {
+                items[count++] = it;
+                continue;
+            }
+            // Plno: nahrad nejstarsi drzenou polozku, je-li nova novejsi.
+            more = true;
+            int worst = 0;
+            for (int i = 1; i < REC_LIST_MAX; i++) {
+                if (rec_item_cmp(&items[i], &items[worst]) > 0) {
+                    worst = i;
+                }
+            }
+            if (rec_item_cmp(&it, &items[worst]) < 0) {
+                items[worst] = it;
+            }
         }
         closedir(d);
     }
@@ -544,7 +567,7 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
         page_send(&p, "</ul>");
         char tail[96];
         snprintf(tail, sizeof(tail), "<p class=mut>Celkem: %d%s</p>", count,
-                 more ? " (dalsi se na stranku nevesly)" : "");
+                 more ? " nejnovejsich (starsi se na stranku nevesly)" : "");
         page_send(&p, tail);
     }
     free(items);
@@ -690,6 +713,12 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     // 640 B: SSID(32) + heslo(64) po URL-encode (%xx = 3 B/znak) se do 255 nevejde.
     char buf[640];
     int total = req->content_len;
+    if (total >= (int)sizeof(buf)) {
+        // Delsi telo by se parsovalo jen zcasti (pole za hranici by vypadalo jako
+        // chybejici). Platny formular se sem vejde vzdy.
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too long");
+        return ESP_FAIL;
+    }
     int cap = (total < (int)sizeof(buf) - 1) ? total : (int)sizeof(buf) - 1;
     int received = 0;
     while (received < cap) {
@@ -720,15 +749,23 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     char pass[64 * 3 + 1] = {0};
     esp_err_t e_ssid = httpd_query_key_value(buf, "ssid", ssid, sizeof(ssid));
     esp_err_t e_pass = httpd_query_key_value(buf, "pass", pass, sizeof(pass));
-    urldecode(ssid);
-    urldecode(pass);
+    bool dec_ok = urldecode(ssid);
+    dec_ok = urldecode(pass) && dec_ok;
 
+    if (!dec_ok) {
+        return send_message_page(req, "Neplatny znak v SSID nebo hesle. <a href=/>Zpet</a>");
+    }
     if (e_ssid != ESP_OK || strlen(ssid) == 0) {
         return send_message_page(req, "SSID chybi nebo je prilis dlouhe. <a href=/>Zpet</a>");
     }
     if ((e_pass != ESP_OK && e_pass != ESP_ERR_NOT_FOUND) ||
         strlen(ssid) > 32 || strlen(pass) > 64) {
         return send_message_page(req, "SSID nebo heslo je prilis dlouhe. <a href=/>Zpet</a>");
+    }
+    // 64 znaku = WPA klic zapsany hexadecimalne (driver jinou 64znakovou hodnotu neprijme).
+    if (strlen(pass) == 64 && strspn(pass, "0123456789abcdefABCDEF") != 64) {
+        return send_message_page(req, "Heslo muze mit nejvys 63 znaku "
+                                      "(64 jen jako hexadecimalni klic). <a href=/>Zpet</a>");
     }
 
     esp_err_t err = creds_save(ssid, pass);
@@ -739,9 +776,9 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     }
     ESP_LOGI(TAG, "credentials saved for '%s', restarting", ssid);
     // Restart se planuje i kdyz odeslani stranky selze (credentials uz jsou ulozene).
-    send_message_page(req, "Ulozeno. Zarizeni se restartuje...");
+    esp_err_t sent = send_message_page(req, "Ulozeno. Zarizeni se restartuje...");
     xTaskCreate(restart_task, "restart", 2048, NULL, 5, NULL);
-    return ESP_OK;
+    return sent;
 }
 
 // Home page "Zmenit WiFi" -> smaz credentials a restartuj (nabootuje do portalu).
@@ -752,9 +789,9 @@ static esp_err_t reconfig_post_handler(httpd_req_t *req)
     }
     svc_wifi_clear_credentials();
     ESP_LOGI(TAG, "reconfig requested, clearing WiFi + restart");
-    send_message_page(req, "WiFi vymazana. Zarizeni se restartuje do rezimu nastaveni...");
+    esp_err_t sent = send_message_page(req, "WiFi vymazana. Zarizeni se restartuje do rezimu nastaveni...");
     xTaskCreate(restart_task, "restart", 2048, NULL, 5, NULL);
-    return ESP_OK;
+    return sent;
 }
 
 static void start_httpd(void)
