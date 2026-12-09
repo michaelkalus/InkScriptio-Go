@@ -17,9 +17,11 @@ CFG_INC = -I../../components/svc_tasksync/include -I../../components/svc_fsutil/
 
 PORTAL_SRC = ../../components/svc_wifi/portal_html.c test_portal_html.c
 PORTAL_INC = -I../../components/svc_wifi/include
+FSREPL_SRC = ../../components/svc_fsutil/fs_replace.c test_fs_replace.c
+FORMENC_SRC = ../../components/svc_wifi/formenc.c test_formenc.c
 DEVCFG_SRC = ../../components/svc_wifi/devcfg.c test_devcfg.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_portal_html test_devcfg
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_portal_html test_devcfg test_formenc test_fs_replace
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -30,6 +32,8 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_json_stream
 	./test_portal_html
 	./test_devcfg
+	./test_formenc
+	./test_fs_replace
 
 test_job_index: $(JOBIDX_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(JOBIDX_SRC)
@@ -61,5 +65,11 @@ test_portal_html: $(PORTAL_SRC)
 test_devcfg: $(DEVCFG_SRC)
 	$(CC) $(CFLAGS) $(PORTAL_INC) -o $@ $(DEVCFG_SRC)
 
+test_formenc: $(FORMENC_SRC)
+	$(CC) $(CFLAGS) $(PORTAL_INC) -o $@ $(FORMENC_SRC)
+
+test_fs_replace: $(FSREPL_SRC)
+	$(CC) $(CFLAGS) $(CFG_INC) -o $@ $(FSREPL_SRC)
+
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_portal_html test_devcfg
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_portal_html test_devcfg test_formenc test_fs_replace

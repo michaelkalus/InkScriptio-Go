@@ -133,7 +133,7 @@ bool devcfg_valid_pass(const char *s)
         return false;
     }
     size_t l = strlen(s);
-    if (l < 8 || l > 63) {
+    if (l < 8 || l > DEVCFG_PASS_MAX) {
         return false;
     }
     for (size_t i = 0; i < l; i++) {
@@ -182,4 +182,27 @@ bool devcfg_valid_gain(const char *s)
         return false;
     }
     return whole * 10 + tenth <= 420;
+}
+
+bool devcfg_editable(const char *in, size_t in_len)
+{
+    if (in == NULL) {
+        return in_len == 0;
+    }
+    if (memchr(in, '\0', in_len) != NULL) {
+        return false;
+    }
+    if (in_len >= 3 && memcmp(in, "\xEF\xBB\xBF", 3) == 0) {
+        return false;   // BOM: ctecky pri bootu by prvni klic nevidely
+    }
+    size_t pos = 0;
+    while (pos < in_len) {
+        size_t eol;
+        size_t len = line_len(in + pos, in_len - pos, &eol);
+        if (len > DEVCFG_LINE_MAX) {
+            return false;
+        }
+        pos += len + eol;
+    }
+    return true;
 }

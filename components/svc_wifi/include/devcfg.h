@@ -19,7 +19,9 @@ bool devcfg_get(const char *in, size_t in_len, const char *key, char *val, size_
 int devcfg_set(const char *in, size_t in_len, const char *key, const char *value,
                char *out, size_t cap);
 
-// Heslo portalu: 8-63 B, jen tisknutelne ASCII bez mezery (0x21-0x7E).
+// Heslo portalu: 8-47 B (buffer hesla ve svc_wifi je 48 B), jen tisknutelne
+// ASCII bez mezery (0x21-0x7E).
+#define DEVCFG_PASS_MAX  47
 bool devcfg_valid_pass(const char *s);
 // "left" / "right"
 bool devcfg_valid_orientation(const char *s);
@@ -27,3 +29,9 @@ bool devcfg_valid_orientation(const char *s);
 bool devcfg_valid_onoff(const char *s);
 // Zisk mikrofonu v dB: cislice, volitelne '.' a jedna cislice, rozsah 0-42.
 bool devcfg_valid_gain(const char *s);
+
+// Ctecky device.txt pri bootu ctou po radcich do 64 B bufferu: delsi radek se
+// rozpadne na kusy a pokracovani muze vypadat jako klic. Web proto upravuje jen
+// soubor, kteremu rozumi stejne jako ctecky: bez NUL, bez BOM, radky <= 60 B.
+#define DEVCFG_LINE_MAX  60
+bool devcfg_editable(const char *in, size_t in_len);

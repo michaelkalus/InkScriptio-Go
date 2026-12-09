@@ -1,5 +1,8 @@
 #include "svc_wifi.h"
 #include "portal_html.h"
+#include "devcfg.h"
+#include "formenc.h"
+#include "fs_replace.h"
 
 #include <string.h>
 #include <strings.h>   // strcasecmp, strncasecmp
@@ -94,8 +97,10 @@ esp_err_t svc_wifi_clear_credentials(void)
     if (err != ESP_OK) {
         return err;
     }
-    nvs_erase_all(h);
-    err = nvs_commit(h);
+    err = nvs_erase_all(h);
+    if (err == ESP_OK) {
+        err = nvs_commit(h);
+    }
     nvs_close(h);
     return err;
 }
@@ -642,7 +647,8 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         page_send(&p, "<div class=card>Pripojeno k WiFi<br><span class=mut>IP: ");
         page_send(&p, ip);
         page_send(&p,
-            "</span><br><a class=btn href=/recordings>Nahravky a prepisy</a></div>"
+            "</span><br><a class=btn href=/recordings>Nahravky a prepisy</a> "
+            "<a class=btn href=/settings>Nastaveni</a></div>"
             // Potvrzeni bez JS: tlacitko je az v rozbalenem <details>.
             "<details class=card><summary>Zmenit WiFi</summary>"
             "<p class=mut>Smaze ulozenou sit a restartuje zarizeni do rezimu "
@@ -700,6 +706,304 @@ static void restart_task(void *arg)
     (void)arg;
     vTaskDelay(pdMS_TO_TICKS(1500));
     esp_restart();
+}
+
+// ---------------- Restart po zmene nastaveni ----------------
+
+// Brana restartu (registruje main): acquire zarezervuje restart - zakaze novou
+// nahravku i uspani a pocka na klid workeru; false = zarizeni je zaneprazdnene
+// a nic se nezmenilo. release rezervaci vrati (zmena se nakonec nekonala).
+static bool (*s_gate_acquire)(void) = NULL;
+static void (*s_gate_release)(void) = NULL;
+
+void svc_wifi_set_restart_gate(bool (*acquire)(void), void (*release)(void))
+{
+    s_gate_acquire = acquire;
+    s_gate_release = release;
+}
+
+static bool gate_acquire(void)
+{
+    return (s_gate_acquire == NULL) || s_gate_acquire();
+}
+
+static void gate_release(void)
+{
+    if (s_gate_release != NULL) {
+        s_gate_release();
+    }
+}
+
+// Volat az po uspesne zmene trvaleho stavu (rezervace brany se drzi do restartu).
+static void schedule_restart(void)
+{
+    if (xTaskCreate(restart_task, "restart", 2048, NULL, 5, NULL) != pdPASS) {
+        // Bez tasku: restartuj primo (jinak by bezel stary stav s novym configem).
+        vTaskDelay(pdMS_TO_TICKS(1500));
+        esp_restart();
+    }
+}
+
+// Zmenove pozadavky v STA rezimu jen z vlastnich stranek portalu: Host musi byt
+// IP zarizeni (ne cizi jmeno smerovane na nasi IP) a Origin - nebo pri jeho
+// absenci Referer - musi byt http://<IP>. Bez dukazu puvodu se odmita.
+// POZOR: volat PRED prvnim odeslanym kusem odpovedi (pak uz hlavicky nejsou).
+static bool same_origin(httpd_req_t *req)
+{
+    char ip[16];
+    char host[32];
+    if (svc_wifi_get_ip(ip, sizeof(ip)) != ESP_OK ||
+        httpd_req_get_hdr_value_str(req, "Host", host, sizeof(host)) != ESP_OK) {
+        return false;
+    }
+    size_t il = strlen(ip);
+    if (strncmp(host, ip, il) != 0 || (host[il] != '\0' && strcmp(host + il, ":80") != 0)) {
+        return false;
+    }
+    char want[32];
+    snprintf(want, sizeof(want), "http://%s", ip);
+    size_t wl = strlen(want);
+    char src[160];
+    esp_err_t e = httpd_req_get_hdr_value_str(req, "Origin", src, sizeof(src));
+    if (e == ESP_OK) {
+        return strcmp(src, want) == 0 ||
+               (strncmp(src, want, wl) == 0 && strcmp(src + wl, ":80") == 0);
+    }
+    if (e != ESP_ERR_NOT_FOUND) {
+        return false;   // useknuta / necitelna hlavicka
+    }
+    if (httpd_req_get_hdr_value_str(req, "Referer", src, sizeof(src)) != ESP_OK) {
+        return false;
+    }
+    if (strncmp(src, want, wl) != 0) {
+        return false;
+    }
+    const char *rest = src + wl;
+    if (strncmp(rest, ":80", 3) == 0) {
+        rest += 3;
+    }
+    return rest[0] == '/' || rest[0] == '\0';
+}
+
+static esp_err_t send_403(httpd_req_t *req, const char *msg)
+{
+    httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, msg);
+    return ESP_FAIL;
+}
+
+// ---------------- Nastaveni zarizeni (device.txt) ----------------
+
+#define DEVICE_TXT        "/sdcard/device.txt"
+#define DEVICE_TXT_MAX    2048   // strop vstupu i vystupu
+#define SETTINGS_BODY_MAX 512
+
+static esp_err_t settings_get_handler(httpd_req_t *req)
+{
+    if (s_state == SVC_WIFI_PROVISIONING) {
+        return send_403(req, "not available in setup mode");
+    }
+    if (!auth_ok(req)) {
+        return send_401(req);
+    }
+    page_t p;
+    page_begin(&p, req, "Nastaveni");
+    page_send(&p, "<p><a href=/>&larr; Zpet</a></p>");
+
+    char *cfg = malloc(DEVICE_TXT_MAX + 1);
+    int n = (cfg != NULL) ? fs_read_all(DEVICE_TXT, cfg, DEVICE_TXT_MAX + 1) : FS_READ_ERROR;
+    if (n == FS_READ_MISSING) {
+        n = 0;
+    }
+    if (cfg == NULL || n < 0 || !devcfg_editable(cfg, (size_t)n)) {
+        page_send(&p, "<div class=card>Soubor device.txt nejde z webu upravit "
+                      "(chybi SD karta, soubor je vetsi nez 2 kB, ma radek delsi nez "
+                      "60 znaku nebo neni v cistem ASCII/UTF-8 bez BOM). "
+                      "Upravte ho primo na karte.</div>");
+        free(cfg);
+        return page_end(&p);
+    }
+    // Hodnoty tak, jak je uvidi ctecky pri bootu.
+    char v[24];
+    bool left = !devcfg_get(cfg, (size_t)n, "orientation", v, sizeof(v)) || strcmp(v, "left") == 0;
+    bool web_on = !devcfg_get(cfg, (size_t)n, "web_portal", v, sizeof(v)) || strcmp(v, "off") != 0;
+    char gain[8] = "";
+    if (devcfg_get(cfg, (size_t)n, "mic_gain", v, sizeof(v)) && devcfg_valid_gain(v)) {
+        strlcpy(gain, v, sizeof(gain));   // jen cislice a tecka -> bezpecne do HTML
+    }
+    free(cfg);
+
+    page_send(&p, "<form class=card method=POST action=/settings>"
+                  "<label for=o>Orientace displeje</label><select id=o name=orientation>"
+                  "<option value=left");
+    page_send(&p, left ? " selected" : "");
+    page_send(&p, ">Levak (vychozi)</option><option value=right");
+    page_send(&p, left ? "" : " selected");
+    page_send(&p, ">Pravak (otoceno o 180)</option></select>"
+                  "<label for=g>Zisk mikrofonu v dB (prazdne = beze zmeny)</label>"
+                  "<input id=g name=mic_gain inputmode=decimal maxlength=4 "
+                  "placeholder=34.5 value=\"");
+    page_send(&p, gain);
+    page_send(&p, "\"><p class=mut>0 az 42, nejvys jedno desetinne misto. Vyssi = "
+                  "hlasitejsi, ale vic sumu.</p>"
+                  "<label for=n1>Nove heslo portalu (prazdne = beze zmeny)</label>"
+                  "<input id=n1 name=pass1 type=password autocomplete=new-password "
+                  "maxlength=47>"
+                  "<label for=n2>Nove heslo znovu</label>"
+                  "<input id=n2 name=pass2 type=password autocomplete=new-password "
+                  "maxlength=47>"
+                  "<p class=mut>8 az 47 znaku, bez mezer a diakritiky. Jmeno zustava "
+                  "admin. Spojeni neni sifrovane.</p>"
+                  "<label for=w>Web portal</label><select id=w name=web_portal>"
+                  "<option value=on");
+    page_send(&p, web_on ? " selected" : "");
+    page_send(&p, ">Zapnuty</option><option value=off");
+    page_send(&p, web_on ? "" : " selected");
+    page_send(&p, ">Vypnuty</option></select>"
+                  "<label class=c><input type=checkbox name=confirm_off value=1> "
+                  "Rozumim: vypnuty portal pujde zapnout jen upravou device.txt na "
+                  "karte</label>"
+                  "<button>Ulozit a restartovat</button></form>");
+    return page_end(&p);
+}
+
+// Vysledek zpracovani formulare: NULL = ulozeno, jinak text chyby (nic se nezmenilo).
+static const char *settings_apply(const char *body, size_t len)
+{
+    char orient[8], web[8], conf[4], gain[8], p1[DEVCFG_PASS_MAX + 2], p2[DEVCFG_PASS_MAX + 2];
+    int r_o = form_field(body, len, "orientation", orient, sizeof(orient));
+    int r_w = form_field(body, len, "web_portal", web, sizeof(web));
+    int r_c = form_field(body, len, "confirm_off", conf, sizeof(conf));
+    int r_g = form_field(body, len, "mic_gain", gain, sizeof(gain));
+    int r_1 = form_field(body, len, "pass1", p1, sizeof(p1));
+    int r_2 = form_field(body, len, "pass2", p2, sizeof(p2));
+
+    // 1) Vse zvalidovat driv, nez se na cokoli sahne.
+    if (r_o < 0 || !devcfg_valid_orientation(orient) || r_w < 0 || !devcfg_valid_onoff(web) ||
+        r_c == FORM_BAD || r_g == FORM_BAD) {
+        return "Neplatny formular.";
+    }
+    if (r_g > 0 && !devcfg_valid_gain(gain)) {
+        return "Zisk mikrofonu musi byt cislo 0 az 42 (nejvys jedno desetinne misto).";
+    }
+    if (r_1 == FORM_BAD || r_2 == FORM_BAD) {
+        return "Heslo je prilis dlouhe nebo obsahuje neplatny znak.";
+    }
+    bool new_pass = (r_1 > 0 || r_2 > 0);
+    if (new_pass) {
+        if (r_1 <= 0 || r_2 <= 0 || strcmp(p1, p2) != 0) {
+            return "Hesla se neshoduji.";
+        }
+        if (!devcfg_valid_pass(p1)) {
+            return "Heslo musi mit 8 az 47 znaku, bez mezer a diakritiky.";
+        }
+    }
+
+    // 2) Rezervace restartu: od ted se nenahrava, neusina a worker stoji.
+    if (!gate_acquire()) {
+        return "Zarizeni prave nahrava nebo odesila. Zkuste to za chvili.";
+    }
+
+    const char *err = NULL;
+    char *a = malloc(2 * (DEVICE_TXT_MAX + 1));
+    char *b = (a != NULL) ? a + DEVICE_TXT_MAX + 1 : NULL;
+    int n = (a != NULL) ? fs_read_all(DEVICE_TXT, a, DEVICE_TXT_MAX + 1) : FS_READ_ERROR;
+    if (n == FS_READ_MISSING) {
+        n = 0;   // soubor neexistuje -> zalozi se
+    }
+    if (a == NULL) {
+        err = "Malo pameti, zkuste to znovu.";
+    } else if (n < 0 || !devcfg_editable(a, (size_t)n)) {
+        err = "Soubor device.txt nejde z webu upravit. Upravte ho na karte.";
+    }
+
+    // 3) Zmenit jen klice, jejichz ucinna hodnota se lisi (ostatni radky beze zmeny).
+    int changes = 0;
+    if (err == NULL) {
+        char v[24];
+        bool left = !devcfg_get(a, (size_t)n, "orientation", v, sizeof(v)) || strcmp(v, "left") == 0;
+        bool web_on = !devcfg_get(a, (size_t)n, "web_portal", v, sizeof(v)) || strcmp(v, "off") != 0;
+        bool want_left = (strcmp(orient, "left") == 0);
+        bool want_web = (strcmp(web, "on") == 0);
+        bool gain_same = devcfg_get(a, (size_t)n, "mic_gain", v, sizeof(v)) && strcmp(v, gain) == 0;
+
+        if (web_on && !want_web && !(r_c > 0 && strcmp(conf, "1") == 0)) {
+            err = "Vypnuti portalu je potreba potvrdit zaskrtnutim.";
+        }
+        const char *keys[4];
+        const char *vals[4];
+        if (err == NULL) {
+            if (left != want_left) { keys[changes] = "orientation"; vals[changes++] = orient; }
+            if (web_on != want_web) { keys[changes] = "web_portal"; vals[changes++] = web; }
+            if (r_g > 0 && !gain_same) { keys[changes] = "mic_gain"; vals[changes++] = gain; }
+            if (new_pass) { keys[changes] = "web_pass"; vals[changes++] = p1; }
+            if (changes == 0) {
+                err = "Zadna zmena.";
+            }
+        }
+        char *src = a;
+        char *dst = b;
+        for (int i = 0; err == NULL && i < changes; i++) {
+            n = devcfg_set(src, (size_t)n, keys[i], vals[i], dst, DEVICE_TXT_MAX + 1);
+            if (n < 0) {
+                err = "Soubor device.txt by byl prilis velky. Upravte ho na karte.";
+                break;
+            }
+            char *t = src; src = dst; dst = t;
+        }
+        // 4) Zapis s obnovou po vypadku (viz fs_replace.h).
+        if (err == NULL && !fs_replace_commit(DEVICE_TXT, src, (size_t)n)) {
+            err = "Zapis na SD kartu selhal. Nastaveni se nezmenilo.";
+        }
+    }
+    free(a);
+    if (err != NULL) {
+        gate_release();
+    } else {
+        ESP_LOGI(TAG, "settings: ulozeno %d zmen, restart", changes);   // hodnoty se neloguji
+    }
+    return err;
+}
+
+static esp_err_t settings_post_handler(httpd_req_t *req)
+{
+    if (s_state == SVC_WIFI_PROVISIONING) {
+        return send_403(req, "not available in setup mode");
+    }
+    if (!auth_ok(req)) {
+        return send_401(req);
+    }
+    if (!same_origin(req)) {
+        return send_403(req, "cross-site request refused");
+    }
+    int total = req->content_len;
+    if (total > SETTINGS_BODY_MAX) {
+        // Neprecitane telo -> ESP_FAIL zavre spojeni (zadne dopijeni).
+        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "body too long");
+        return ESP_FAIL;
+    }
+    char body[SETTINGS_BODY_MAX + 1];
+    int received = 0;
+    while (received < total) {
+        int r = httpd_req_recv(req, body + received, total - received);
+        if (r <= 0) {
+            return ESP_FAIL;
+        }
+        received += r;
+    }
+    body[received] = '\0';
+
+    const char *err = settings_apply(body, (size_t)received);
+    if (err != NULL) {
+        page_t p;
+        page_begin(&p, req, "Nastaveni");
+        page_send(&p, "<div class=card>");
+        page_send(&p, err);   // konstanta z kodu
+        page_send(&p, "</div><p><a href=/settings>&larr; Zpet</a></p>");
+        return page_end(&p);
+    }
+    esp_err_t sent = send_message_page(req, "Ulozeno. Zarizeni se restartuje...");
+    schedule_restart();
+    return sent;
 }
 
 static esp_err_t save_post_handler(httpd_req_t *req)
@@ -768,8 +1072,13 @@ static esp_err_t save_post_handler(httpd_req_t *req)
                                       "(64 jen jako hexadecimalni klic). <a href=/>Zpet</a>");
     }
 
+    if (!gate_acquire()) {
+        return send_message_page(req, "Zarizeni prave nahrava nebo odesila. "
+                                      "<a href=/>Zkuste to za chvili</a>.");
+    }
     esp_err_t err = creds_save(ssid, pass);
     if (err != ESP_OK) {
+        gate_release();
         // Neresetuj - jinak by uzivatel skoncil v nekonecne provisioning smycce.
         ESP_LOGE(TAG, "creds_save failed: %s", esp_err_to_name(err));
         return send_message_page(req, "Chyba ulozeni (NVS). <a href=/>Zkuste znovu</a>.");
@@ -777,20 +1086,35 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     ESP_LOGI(TAG, "credentials saved for '%s', restarting", ssid);
     // Restart se planuje i kdyz odeslani stranky selze (credentials uz jsou ulozene).
     esp_err_t sent = send_message_page(req, "Ulozeno. Zarizeni se restartuje...");
-    xTaskCreate(restart_task, "restart", 2048, NULL, 5, NULL);
+    schedule_restart();
     return sent;
 }
 
 // Home page "Zmenit WiFi" -> smaz credentials a restartuj (nabootuje do portalu).
 static esp_err_t reconfig_post_handler(httpd_req_t *req)
 {
+    if (s_state == SVC_WIFI_PROVISIONING) {
+        return send_403(req, "not available in setup mode");
+    }
     if (!auth_ok(req)) {
         return send_401(req);
     }
-    svc_wifi_clear_credentials();
+    if (!same_origin(req)) {
+        return send_403(req, "cross-site request refused");
+    }
+    if (!gate_acquire()) {
+        return send_message_page(req, "Zarizeni prave nahrava nebo odesila. "
+                                      "<a href=/>Zkuste to za chvili</a>.");
+    }
+    if (svc_wifi_clear_credentials() != ESP_OK) {
+        gate_release();
+        return send_message_page(req, "Smazani WiFi selhalo (NVS). <a href=/>Zpet</a>");
+    }
     ESP_LOGI(TAG, "reconfig requested, clearing WiFi + restart");
-    esp_err_t sent = send_message_page(req, "WiFi vymazana. Zarizeni se restartuje do rezimu nastaveni...");
-    xTaskCreate(restart_task, "restart", 2048, NULL, 5, NULL);
+    esp_err_t sent = send_message_page(req,
+        "Ulozena WiFi smazana, zarizeni se restartuje do rezimu nastaveni. "
+        "Pokud je na karte wifi.txt, pouzije se pri startu znovu.");
+    schedule_restart();
     return sent;
 }
 
@@ -810,11 +1134,14 @@ static void start_httpd(void)
     httpd_uri_t reconfig = { .uri = "/reconfig",   .method = HTTP_POST, .handler = reconfig_post_handler };
     httpd_uri_t recs     = { .uri = "/recordings", .method = HTTP_GET,  .handler = recordings_get_handler };
     httpd_uri_t rec      = { .uri = "/rec",        .method = HTTP_GET,  .handler = download_get_handler };
-    httpd_register_uri_handler(s_httpd, &root);
-    httpd_register_uri_handler(s_httpd, &save);
-    httpd_register_uri_handler(s_httpd, &reconfig);
-    httpd_register_uri_handler(s_httpd, &recs);
-    httpd_register_uri_handler(s_httpd, &rec);
+    httpd_uri_t set_get  = { .uri = "/settings",   .method = HTTP_GET,  .handler = settings_get_handler };
+    httpd_uri_t set_post = { .uri = "/settings",   .method = HTTP_POST, .handler = settings_post_handler };
+    const httpd_uri_t *all[] = { &root, &save, &reconfig, &recs, &rec, &set_get, &set_post };
+    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {   // limit serveru je 8
+        if (httpd_register_uri_handler(s_httpd, all[i]) != ESP_OK) {
+            ESP_LOGE(TAG, "registrace %s selhala", all[i]->uri);
+        }
+    }
 }
 
 // Po uspesnem STA pripojeni: nacti web config z SD a spust web (pokud zapnuty).

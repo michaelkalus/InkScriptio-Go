@@ -100,8 +100,8 @@ static void test_valid(void)
     assert(!devcfg_valid_pass(NULL));
     char p[80];
     memset(p, 'a', sizeof(p));
-    p[63] = '\0'; assert(devcfg_valid_pass(p));
-    p[63] = 'a'; p[64] = '\0'; assert(!devcfg_valid_pass(p));
+    p[47] = '\0'; assert(devcfg_valid_pass(p));
+    p[47] = 'a'; p[48] = '\0'; assert(!devcfg_valid_pass(p));
 
     assert(devcfg_valid_orientation("left") && devcfg_valid_orientation("right"));
     assert(!devcfg_valid_orientation("LEFT") && !devcfg_valid_orientation("") &&
@@ -116,8 +116,28 @@ static void test_valid(void)
            !devcfg_valid_gain("3,5") && !devcfg_valid_gain(" 3") && !devcfg_valid_gain(NULL));
 }
 
+static void test_editable(void)
+{
+    assert(devcfg_editable("", 0) && devcfg_editable(NULL, 0));
+    assert(devcfg_editable("a=1\r\nb=2", 8));
+    assert(!devcfg_editable("\xEF\xBB\xBForientation=left\n", 20));
+    assert(!devcfg_editable("a=1\0b=2\n", 8));
+    char l[80];
+    memset(l, '#', sizeof(l));
+    l[60] = '\n';
+    assert(devcfg_editable(l, 61));        // 60 B + LF
+    l[60] = '#'; l[61] = '\n';
+    assert(!devcfg_editable(l, 62));       // 61 B
+    // dlouhy komentar, jehoz pokracovani by ctecka videla jako klic
+    const char *evil = "# xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxweb_portal=off\n";
+    assert(!devcfg_editable(evil, strlen(evil)));
+    // nejdelsi radek, ktery web sam zapise, je editovatelny
+    assert(strlen("web_pass=") + DEVCFG_PASS_MAX <= DEVCFG_LINE_MAX);
+}
+
 int main(void)
 {
+    test_editable();
     test_set_basic();
     test_set_crlf_dups();
     test_set_reject();

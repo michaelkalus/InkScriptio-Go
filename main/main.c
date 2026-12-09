@@ -32,6 +32,7 @@
 #include "svc_wifi.h"
 #include "svc_inkscriptio.h"
 #include "svc_jobs.h"
+#include "fs_replace.h"
 #include "svc_tasksync.h"
 #include "svc_time.h"
 #include "ui.h"
@@ -44,6 +45,7 @@ static bool s_audio_ok = false;
 static TaskHandle_t s_sleep_task = NULL;
 static SemaphoreHandle_t s_rec_lock = NULL;   // serializuje rozhodnuti start-nahravky vs commit-sleepu
 static bool s_sleep_committed = false;        // sleep_task se rozhodl uspat -> A-long uz nezacne nahravku
+static bool s_restart_pending = false;        // web portal si zarezervoval restart (pod s_rec_lock)
 static uint32_t s_rec_gen = 0;                // generace nahravky; ++ pri kazdem startu (guard proti clobberu, kolo 5)
 static app_mode_t s_mode = APP_MODE_MEETING;   // nacteno z NVS v app_main; cteno rec_task (Task 8)
 
@@ -83,7 +85,7 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
         if (s_rec_lock != NULL) {
             xSemaphoreTake(s_rec_lock, portMAX_DELAY);
             if (!s_recording) {
-                if (!s_sleep_committed) {   // usinani neprobiha -> smime zacit
+                if (!s_sleep_committed && !s_restart_pending) {   // neusina ani nerestartuje
                     s_recording = true;
                     s_rec_gen++;            // nova generace (guard proti clobberu ze stare rec_task)
                     start = true;
@@ -202,6 +204,44 @@ static void rec_clear_if_gen(uint32_t gen)
     xSemaphoreGive(s_rec_lock);
 }
 
+// Brana restartu pro web portal (zmena nastaveni konci restartem). Pod s_rec_lock
+// zarezervuje restart (A-long pak nezacne nahravku, B-long neuspi), potom pocka
+// na klid workeru vcetne uklidu po prave ukoncene nahravce. false = zaneprazdneno,
+// nic se nezmenilo.
+static bool restart_gate_acquire(void)
+{
+    if (s_rec_lock == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+    bool ok = !s_recording && !s_sleep_committed && !s_restart_pending;
+    if (ok) {
+        s_restart_pending = true;
+    }
+    xSemaphoreGive(s_rec_lock);
+    if (!ok) {
+        return false;
+    }
+    if (!svc_jobs_prepare_sleep(2000)) {
+        svc_jobs_resume();
+        xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+        s_restart_pending = false;
+        xSemaphoreGive(s_rec_lock);
+        return false;
+    }
+    return true;
+}
+
+static void restart_gate_release(void)
+{
+    svc_jobs_resume();
+    if (s_rec_lock != NULL) {
+        xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+        s_restart_pending = false;
+        xSemaphoreGive(s_rec_lock);
+    }
+}
+
 static void sleep_task(void *arg)
 {
     (void)arg;
@@ -213,7 +253,7 @@ static void sleep_task(void *arg)
 
         // Atomicky vuci A-long: usnout smime jen kdyz se prave nenahrava.
         xSemaphoreTake(s_rec_lock, portMAX_DELAY);
-        bool may_sleep = !s_recording;
+        bool may_sleep = !s_recording && !s_restart_pending;
         if (may_sleep) {
             s_sleep_committed = true;   // od ted A-long odmitne start nahravky
         }
@@ -345,6 +385,9 @@ void app_main(void)
 
     // SD karta (nekriticka) - mountujeme pred ui_init kvuli nacteni orientace
     hal_storage_sdcard_mount();
+    // Dokonci/vrat pripadnou rozdelanou vymenu device.txt (web nastaveni) driv,
+    // nez ho kdokoli precte (orientace, zisk mikrofonu, heslo portalu).
+    fs_replace_recover(HAL_STORAGE_MOUNT_POINT "/device.txt");
 
     // LVGL UI s orientaci dle /sdcard/device.txt (vychozi levak)
     if (ui_init(read_orientation_left()) != ESP_OK) {
@@ -395,6 +438,7 @@ void app_main(void)
     ESP_LOGI(TAG, "Phase 0 bring-up done");
 
     // WiFi: /sdcard/wifi.txt -> NVS -> vychozi SSID -> SoftAP portal
+    svc_wifi_set_restart_gate(restart_gate_acquire, restart_gate_release);
     if (svc_wifi_init() == ESP_OK) {
         svc_wifi_start();
         svc_time_init();   // SNTP - synchronizuje cas pro started_at v upload meta
