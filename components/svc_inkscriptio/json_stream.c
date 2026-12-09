@@ -30,6 +30,13 @@ void json_stream_init(json_stream_t *js, json_stream_cb_t cb, void *user)
     js->err = JSON_STREAM_OK;
 }
 
+void json_stream_init_text(json_stream_t *js, json_stream_cb_t cb, void *user,
+                           const char *text_key)
+{
+    json_stream_init(js, cb, user);
+    js->text_key = text_key;
+}
+
 static bool is_ws(char c)
 {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r';
@@ -181,13 +188,15 @@ static int end_string(json_stream_t *js)
     }
     if (js->in_key) {
         if (js->tgt == TGT_KEY) {   // top-level klic
-            if (key_is(js, "status")) {
+            // Rezim s vlastnim klicem textu (text_key != NULL): "status" je obycejny
+            // klic a text se bere z top-level klice text_key.
+            if (js->text_key == NULL && key_is(js, "status")) {
                 if (js->seen_status) {
                     return JSON_STREAM_ERR_DUP;
                 }
                 js->seen_status = true;
                 js->member = MEM_STATUS;
-            } else if (key_is(js, "transcript")) {
+            } else if (key_is(js, (js->text_key != NULL) ? js->text_key : "transcript")) {
                 if (js->seen_transcript) {
                     return JSON_STREAM_ERR_DUP;
                 }

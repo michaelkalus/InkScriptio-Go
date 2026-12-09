@@ -1,4 +1,5 @@
 #include "svc_inkscriptio.h"
+#include "provider_cfg.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,8 @@
 static const char *TAG = "svc_inkscriptio";
 
 #define MULTIPART_BOUNDARY  "----ainoterBOUNDARY7MA4YWxkTrZu0gW"
+// Boundary pro provider openai (jen [A-Za-z0-9-], validuje provider_multipart_head).
+#define MULTIPART_BOUNDARY_ID "ainoterBOUNDARY7MA4YWxkTrZu0gW"
 #define HTTP_TIMEOUT_MS     30000
 // Kus WAV ctene ze SD a posilane do TLS pri uploadu. Vetsi kus = mene fread
 // (vicesektorove cteni) a mene volani do TLS vrstvy; buffer v DMA-capable
@@ -47,9 +50,19 @@ static uint32_t s_server_fp = 0;
 // Invalidace .job/.err na zmenu je hook pro T3 - tady jen detekce + log + ulozeni.
 static void server_fp_update(const svc_inkscriptio_cfg_t *cfg)
 {
-    char kanon[352];
-    snprintf(kanon, sizeof(kanon), "%s|%s|%s|%s",
-              cfg->base_url, cfg->token, cfg->device_id, cfg->language);
+    // InkScriptio: retezec beze zmeny (zadna falesna invalidace po aktualizaci
+    // firmwaru). Jiny provider: prefix + model, takze zmena providera i modelu
+    // zneplatni stare .job/.err.
+    char kanon[448];
+    if (cfg->provider == SVC_PROVIDER_OPENAI) {
+        // vc. limitu velikosti: jeho zmena musi znovu otevrit polozky zaparkovane
+        // jako "prilis velky soubor"
+        snprintf(kanon, sizeof(kanon), "openai|%s|%s|%s|%s|%d",
+                 cfg->base_url, cfg->token, cfg->model, cfg->language, cfg->max_upload_mb);
+    } else {
+        snprintf(kanon, sizeof(kanon), "%s|%s|%s|%s",
+                 cfg->base_url, cfg->token, cfg->device_id, cfg->language);
+    }
     uint32_t fp = fsutil_fnv1a_str(kanon);
     s_server_fp = fp;
 
@@ -90,13 +103,45 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
     }
     memset(cfg, 0, sizeof(*cfg));
     cfg->notify_on_completion = true;   // vychozi ANO (server posle email)
+    cfg->transcribe_timeout_s = PROVIDER_TIMEOUT_DEFAULT;
+    strlcpy(cfg->model, "whisper-1", sizeof(cfg->model));
+    bool bad = false;   // neplatna hodnota noveho klice -> cely config odmitnut
     char line[256];
+    char model_raw[80] = "";
+    bool model_set = false;
     while (fgets(line, sizeof(line), f) != NULL) {
+        // Radek delsi nez buffer: zbytek se zahodi, aby se jeho pokracovani
+        // necetlo jako dalsi direktiva (napr. "allow_insecure_http=yes" schovane
+        // na konci dlouheho komentare). Dlouhy komentar se preskoci, dlouha
+        // direktiva = chyba configu.
+        if (strchr(line, '\n') == NULL && !feof(f)) {
+            int ch;
+            while ((ch = fgetc(f)) != EOF && ch != '\n') {
+            }
+            if (line[0] != '#') {
+                ESP_LOGE(TAG, "server.txt: prilis dlouhy radek");
+                bad = true;
+            }
+            continue;
+        }
         line[strcspn(line, "\r\n")] = '\0';
+        if (line[0] == '#') {
+            continue;   // komentar na vlastnim radku
+        }
         if (strncmp(line, "url=", 4) == 0) {
-            strlcpy(cfg->base_url, line + 4, sizeof(cfg->base_url));
+            // koncove lomitko pryc jeste pred kontrolou delky
+            size_t ul = strlen(line + 4);
+            if (ul > 0 && line[4 + ul - 1] == '/') {
+                line[4 + ul - 1] = '\0';
+            }
+            if (strlcpy(cfg->base_url, line + 4, sizeof(cfg->base_url)) >= sizeof(cfg->base_url)) {
+                bad = true;
+            }
         } else if (strncmp(line, "token=", 6) == 0) {
-            strlcpy(cfg->token, line + 6, sizeof(cfg->token));
+            // useknuty token by vedl jen k nesrozumitelnemu 401
+            if (strlcpy(cfg->token, line + 6, sizeof(cfg->token)) >= sizeof(cfg->token)) {
+                bad = true;
+            }
         } else if (strncmp(line, "device_id=", 10) == 0) {
             strlcpy(cfg->device_id, line + 10, sizeof(cfg->device_id));
         } else if (strncmp(line, "language=", 9) == 0) {
@@ -108,8 +153,41 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
         } else if (strncmp(line, "delete_after_transcription=", 27) == 0) {
             cfg->delete_after = cfg_bool(line + 27);
         } else if (strncmp(line, "provider=", 9) == 0) {
-            // Zatim jen InkScriptio; ostatni hodnoty jsou rezervovane (roadmap).
-            cfg->provider = SVC_PROVIDER_INKSCRIPTIO;
+            // Nezname jmeno = chyba (nesmi tise poslat nahravku jinam).
+            provider_kind_t k;
+            if (provider_kind_parse(line + 9, &k)) {
+                cfg->provider = (k == PROVIDER_KIND_OPENAI) ? SVC_PROVIDER_OPENAI
+                                                            : SVC_PROVIDER_INKSCRIPTIO;
+            } else {
+                ESP_LOGE(TAG, "server.txt: neznamy provider");
+                bad = true;
+            }
+        } else if (strncmp(line, "model=", 6) == 0) {
+            // validuje se az po nacteni providera (klic plati jen pro openai)
+            model_set = true;
+            if (strlcpy(model_raw, line + 6, sizeof(model_raw)) >= sizeof(model_raw)) {
+                model_raw[0] = '\0';   // prilis dlouhy = neplatny
+            }
+        } else if (strncmp(line, "transcribe_timeout_s=", 21) == 0) {
+            if (!provider_timeout_parse(line + 21, &cfg->transcribe_timeout_s)) {
+                ESP_LOGE(TAG, "server.txt: transcribe_timeout_s mimo 30-3600");
+                bad = true;
+            }
+        } else if (strncmp(line, "allow_insecure_http=", 20) == 0) {
+            if (!provider_yesno_parse(line + 20, &cfg->allow_http)) {
+                ESP_LOGE(TAG, "server.txt: allow_insecure_http musi byt yes/no");
+                bad = true;
+            }
+        } else if (strncmp(line, "max_upload_mb=", 14) == 0) {
+            size_t dl = strlen(line + 14);
+            int mb = (dl >= 1 && dl <= 4 && strspn(line + 14, "0123456789") == dl)
+                         ? atoi(line + 14) : -1;
+            if (mb < 0 || mb > 4000) {
+                ESP_LOGE(TAG, "server.txt: max_upload_mb mimo 0-4000");
+                bad = true;
+            } else {
+                cfg->max_upload_mb = mb;
+            }
         }
     }
     fclose(f);
@@ -122,13 +200,38 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
     if (cfg->language[0] == '\0') {
         strlcpy(cfg->language, "cs", sizeof(cfg->language));   // vychozi jazyk
     }
+    if (cfg->provider == SVC_PROVIDER_OPENAI && model_set) {
+        if (provider_model_valid(model_raw)) {
+            strlcpy(cfg->model, model_raw, sizeof(cfg->model));
+        } else {
+            ESP_LOGE(TAG, "server.txt: neplatny model");
+            bad = true;
+        }
+    }
+    if (bad) {
+        return ESP_ERR_INVALID_ARG;
+    }
     if (cfg->base_url[0] == '\0') {
         return ESP_ERR_NOT_FOUND;
     }
-    // HTTPS-only: token/audio nesmi jit po nezabezpecenem spoji.
-    if (strncmp(cfg->base_url, "https://", 8) != 0) {
+    // HTTPS-only: token/audio nesmi jit po nezabezpecenem spoji. Vyjimka jen
+    // pro provider openai s vyslovnym allow_insecure_http=yes (server v LAN/VPN).
+    bool http_ok = (cfg->provider == SVC_PROVIDER_OPENAI) && cfg->allow_http;
+    if (strncmp(cfg->base_url, "https://", 8) != 0 &&
+        !(http_ok && strncmp(cfg->base_url, "http://", 7) == 0)) {
         ESP_LOGE(TAG, "server url neni https:// - odmitnuto");
         return ESP_ERR_INVALID_ARG;
+    }
+    if (cfg->provider == SVC_PROVIDER_OPENAI) {
+        char ep[192];
+        if (!provider_url_valid(cfg->base_url, http_ok) ||
+            provider_endpoint(cfg->base_url, ep, sizeof(ep)) < 0) {
+            ESP_LOGE(TAG, "server url neni platne pro provider openai");
+            return ESP_ERR_INVALID_ARG;
+        }
+        if (strncmp(cfg->base_url, "http://", 7) == 0) {
+            ESP_LOGW(TAG, "POZOR: prepis jde po nesifrovanem http (allow_insecure_http=yes)");
+        }
     }
     return ESP_OK;
 }
@@ -145,8 +248,18 @@ esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg)
     // Pozn.: tags nechavame jak prijdou (typ nahravky nastavuje rezim, napr.
     // svc_jobs). Identitu zarizeni pridava server z nazvu API klice.
     s_cfg_set = true;
+    if (s_cfg.provider == SVC_PROVIDER_OPENAI) {
+        if (!provider_model_valid(s_cfg.model)) {
+            strlcpy(s_cfg.model, "whisper-1", sizeof(s_cfg.model));
+        }
+        if (s_cfg.transcribe_timeout_s < PROVIDER_TIMEOUT_MIN ||
+            s_cfg.transcribe_timeout_s > PROVIDER_TIMEOUT_MAX) {
+            s_cfg.transcribe_timeout_s = PROVIDER_TIMEOUT_DEFAULT;
+        }
+    }
     // token je tajemstvi -> logujeme jen jeho pritomnost, ne hodnotu
-    ESP_LOGI(TAG, "init: provider=%d url=%s lang=%s token=%s", s_cfg.provider,
+    ESP_LOGI(TAG, "init: provider=%s url=%s lang=%s token=%s",
+             s_cfg.provider == SVC_PROVIDER_OPENAI ? "openai" : "inkscriptio",
              s_cfg.base_url, s_cfg.language, s_cfg.token[0] ? "<set>" : "<none>");
     server_fp_update(&s_cfg);
     return ESP_OK;
@@ -633,5 +746,244 @@ out:
         fsutil_stream_abort(&io->fs);   // status != done / chyba -> tmp pryc
     }
     free(io);
+    return ret;
+}
+
+// ---------------- Synchronni prepis (provider openai) ----------------
+
+svc_provider_t svc_inkscriptio_provider(void)
+{
+    return s_cfg_set ? s_cfg.provider : SVC_PROVIDER_INKSCRIPTIO;
+}
+
+// Odpoved po hlavickach: strop doby cteni tela a syrove velikosti (JSON s \uXXXX
+// escapy muze byt nekolikrat vetsi nez dekodovany text).
+#define SYNC_BODY_TIMEOUT_MS   120000
+#define SYNC_BODY_RAW_MAX      (6u * POLL_TRANSCRIPT_MAX)
+
+esp_err_t svc_inkscriptio_transcribe_sync(const char *wav_path,
+                                          const char *transcript_out_path,
+                                          void (*body_sent_cb)(void),
+                                          svc_err_class_t *err_class)
+{
+    if (err_class != NULL) {
+        *err_class = SVC_ERRC_NONE;
+    }
+    // Od ted kazdy navrat pred odeslanim tela vola body_sent_cb (parovani s
+    // volajicim, ktery pred volanim zapnul WiFi high-throughput).
+#define SYNC_EARLY_RETURN(rc) do { if (body_sent_cb != NULL) { body_sent_cb(); } return (rc); } while (0)
+    if (!s_cfg_set || s_cfg.provider != SVC_PROVIDER_OPENAI || wav_path == NULL ||
+        transcript_out_path == NULL) {
+        SYNC_EARLY_RETURN(ESP_ERR_INVALID_STATE);
+    }
+    struct stat st;
+    if (stat(wav_path, &st) != 0) {
+        ESP_LOGE(TAG, "stat('%s') failed", wav_path);
+        SYNC_EARLY_RETURN(ESP_FAIL);
+    }
+    uint32_t fsize = (uint32_t)st.st_size;   // st_size je 32bit se znamenkem, FAT bez
+    // Znamy limit serveru: neposilat, co server jiste odmitne (trvala chyba).
+    if (s_cfg.max_upload_mb > 0 &&
+        fsize > (uint32_t)s_cfg.max_upload_mb * 1024u * 1024u) {
+        ESP_LOGE(TAG, "sync: soubor %u B je nad max_upload_mb=%d - neodeslano",
+                 (unsigned)fsize, s_cfg.max_upload_mb);
+        if (err_class != NULL) {
+            *err_class = SVC_ERRC_HTTP_4XX;
+        }
+        SYNC_EARLY_RETURN(ESP_ERR_INVALID_SIZE);
+    }
+
+    char url[192];
+    char pre[640];
+    int pre_len = provider_multipart_head(MULTIPART_BOUNDARY_ID, s_cfg.model, s_cfg.language,
+                                          pre, sizeof(pre));
+    if (provider_endpoint(s_cfg.base_url, url, sizeof(url)) < 0 || pre_len < 0) {
+        ESP_LOGE(TAG, "sync: neplatna konfigurace (url/model/jazyk)");
+        if (err_class != NULL) {
+            *err_class = SVC_ERRC_HTTP_4XX;   // trvala chyba configu
+        }
+        SYNC_EARLY_RETURN(ESP_ERR_INVALID_ARG);
+    }
+    static const char epi[] = "\r\n--" MULTIPART_BOUNDARY_ID "--\r\n";
+    const int epi_len = (int)sizeof(epi) - 1;
+    // content_len je int: WAV do 2 GB (nahravka ma strop delky radove stovky MB)
+    if (fsize > 0x7FFF0000u) {
+        if (err_class != NULL) {
+            *err_class = SVC_ERRC_HTTP_4XX;   // tenhle klient to neposle nikdy
+        }
+        SYNC_EARLY_RETURN(ESP_ERR_INVALID_SIZE);
+    }
+    int content_len = pre_len + (int)fsize + epi_len;
+
+    poll_io_t *io = calloc(1, sizeof(*io));
+    uint8_t *buf = heap_caps_malloc(UPLOAD_CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if (buf == NULL) {
+        buf = heap_caps_malloc(UPLOAD_CHUNK, MALLOC_CAP_DEFAULT);
+    }
+    FILE *f = fopen(wav_path, "rb");
+    if (io == NULL || buf == NULL || f == NULL) {
+        free(io);
+        free(buf);
+        esp_err_t early = (f == NULL) ? ESP_FAIL : ESP_ERR_NO_MEM;
+        if (f != NULL) {
+            fclose(f);
+        }
+        if (err_class != NULL) {
+            *err_class = SVC_ERRC_TRANSPORT;
+        }
+        SYNC_EARLY_RETURN(early);
+    }
+    io->path = transcript_out_path;
+    json_stream_init_text(&io->js, poll_on_transcript, io, "text");
+
+    esp_http_client_config_t hc = {
+        .url                   = url,
+        .method                = HTTP_METHOD_POST,
+        .timeout_ms            = HTTP_TIMEOUT_MS,
+        .crt_bundle_attach     = esp_crt_bundle_attach,
+        .disable_auto_redirect = true,   // audio ani token nesmi odejit jinam
+        .keep_alive_enable     = true,   // dlouhe ticho behem prepisu (NAT)
+    };
+    esp_http_client_handle_t c = esp_http_client_init(&hc);
+    esp_err_t ret = ESP_FAIL;
+    svc_err_class_t ec = SVC_ERRC_TRANSPORT;
+    bool sent = false;
+    int code = -1;
+    if (c == NULL) {
+        goto out;
+    }
+    if (s_cfg.token[0] != '\0') {
+        set_auth_header(c);
+    }
+    esp_http_client_set_header(c, "Content-Type",
+                               "multipart/form-data; boundary=" MULTIPART_BOUNDARY_ID);
+    esp_http_client_set_header(c, "Accept", "application/json");
+
+    esp_err_t err = esp_http_client_open(c, content_len);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "sync: http open failed: %s", esp_err_to_name(err));
+        ec = is_tls_err(err) ? SVC_ERRC_TLS : SVC_ERRC_TRANSPORT;
+        goto out;
+    }
+    // Telo: kazdy zapis se kontroluje (0 = timeout by tise useknul telo).
+    bool ok = esp_http_client_write(c, pre, pre_len) == pre_len;
+    uint32_t total = 0;
+    while (ok) {
+        size_t n = fread(buf, 1, UPLOAD_CHUNK, f);
+        if (n == 0) {
+            break;
+        }
+        ok = esp_http_client_write(c, (const char *)buf, (int)n) == (int)n;
+        total += (uint32_t)n;
+    }
+    ok = ok && !ferror(f) && total == fsize;   // soubor se nezkratil / chyba cteni
+    ok = ok && esp_http_client_write(c, epi, epi_len) == epi_len;
+    if (!ok) {
+        ESP_LOGW(TAG, "sync: odeslani tela selhalo (%u/%u B)", (unsigned)total, (unsigned)fsize);
+        goto out;
+    }
+    sent = true;
+    if (body_sent_cb != NULL) {
+        body_sent_cb();   // volajici vrati WiFi do usporneho rezimu
+    }
+
+    // Cekani na odpoved: server mlci, dokud neprepise. Jedno cteni hlavicek s
+    // timeoutem = cely rozpocet (pomaly "kapajici" server ho muze prekrocit
+    // nejvys o dalsi cteni; pro vlastni server v LAN prijatelne).
+    ESP_LOGI(TAG, "sync: %u B odeslano, cekam na prepis (max %d s)", (unsigned)fsize,
+             s_cfg.transcribe_timeout_s);
+    esp_http_client_set_timeout_ms(c, s_cfg.transcribe_timeout_s * 1000);
+    int64_t hdr = esp_http_client_fetch_headers(c);
+    if (hdr < 0) {
+        ESP_LOGW(TAG, "sync: odpoved neprisla (%s)",
+                 hdr == -ESP_ERR_HTTP_EAGAIN ? "timeout" : "chyba spojeni");
+        goto out;
+    }
+    code = esp_http_client_get_status_code(c);
+    ec = http_err_class(code);
+    if (code < 200 || code >= 300) {
+        // Telo chyby se neloguje (muze nest tajemstvi nebo text nahravky).
+        ESP_LOGE(TAG, "sync: http %d", code);
+        goto out;
+    }
+    ec = SVC_ERRC_TRANSPORT;
+    esp_http_client_set_timeout_ms(c, HTTP_TIMEOUT_MS);
+    int64_t body_deadline = esp_timer_get_time() + (int64_t)SYNC_BODY_TIMEOUT_MS * 1000;
+    uint32_t raw = 0;
+    json_stream_rc_t jrc = JSON_STREAM_OK;
+    bool read_ok = true;
+    for (;;) {
+        int n = esp_http_client_read(c, io->rbuf, sizeof(io->rbuf));
+        if (n == 0) {
+            break;
+        }
+        raw += (n > 0) ? (uint32_t)n : 0;
+        if (n < 0 || raw > SYNC_BODY_RAW_MAX || esp_timer_get_time() > body_deadline) {
+            read_ok = false;
+            break;
+        }
+        jrc = json_stream_feed(&io->js, io->rbuf, (size_t)n);
+        if (jrc != JSON_STREAM_OK) {
+            break;
+        }
+    }
+    if (esp_timer_get_time() > body_deadline) {
+        read_ok = false;   // i kdyz posledni cteni skoncilo "uspesne" po limitu
+    }
+    if (read_ok && jrc == JSON_STREAM_OK) {
+        jrc = json_stream_finish(&io->js);
+    }
+    // Na rozdil od pollu se vyzaduje i uplny HTTP ramec: nic jineho nez JSON
+    // (zadny status) nepotvrzuje, ze odpoved je cela.
+    if (!read_ok || jrc != JSON_STREAM_OK || !esp_http_client_is_complete_data_received(c)) {
+        ESP_LOGW(TAG, "sync: odpoved neuplna/neplatna (json=%d, %u B)", (int)jrc, (unsigned)raw);
+        goto out;
+    }
+    if (!json_stream_transcript_is_string(&io->js)) {
+        // 2xx bez textoveho pole "text" = chyba serveru/protokolu, ne prazdny prepis.
+        ESP_LOGE(TAG, "sync: odpoved nema retezec \"text\"");
+        ec = SVC_ERRC_HTTP_5XX;
+        goto out;
+    }
+    // Potvrzeni .txt (prazdny text -> zadny kus -> soubor se zalozi az tady).
+    if (!io->write_failed && !io->opened) {
+        if (fsutil_stream_open(&io->fs, io->path) == ESP_OK) {
+            io->opened = true;
+        } else {
+            io->write_failed = true;
+        }
+    }
+    if (!io->write_failed) {
+        io->opened = false;   // commit handle uzavre (OK i chyba)
+        if (fsutil_stream_commit(&io->fs) != ESP_OK) {
+            io->write_failed = true;
+        }
+    }
+    if (io->write_failed) {
+        ESP_LOGE(TAG, "cannot write transcript to %s", io->path);
+        ec = SVC_ERRC_WRITE;
+        goto out;
+    }
+    ESP_LOGI(TAG, "sync: transcript saved -> %s (%u B)", io->path, (unsigned)io->written);
+    ec = SVC_ERRC_NONE;
+    ret = ESP_OK;
+
+out:
+    if (!sent && body_sent_cb != NULL) {
+        body_sent_cb();   // parovani s volajicim i pri chybe pred odeslanim
+    }
+    if (c != NULL) {
+        esp_http_client_close(c);
+        esp_http_client_cleanup(c);
+    }
+    if (io->opened) {
+        fsutil_stream_abort(&io->fs);
+    }
+    fclose(f);
+    free(buf);
+    free(io);
+    if (err_class != NULL) {
+        *err_class = ec;
+    }
     return ret;
 }
