@@ -1,4 +1,5 @@
 #include "svc_wifi.h"
+#include "portal_html.h"
 
 #include <string.h>
 #include <strings.h>   // strcasecmp, strncasecmp
@@ -6,6 +7,7 @@
 #include <stdlib.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <time.h>
 #include "mbedtls/base64.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -211,8 +213,9 @@ static esp_err_t connect_sta(const char *ssid, const char *pass)
     xEventGroupClearBits(s_events, BIT_CONNECTED | BIT_FAILED);
 
     wifi_config_t wc = {0};
-    strncpy((char *)wc.sta.ssid, ssid, sizeof(wc.sta.ssid) - 1);
-    strncpy((char *)wc.sta.password, pass, sizeof(wc.sta.password) - 1);
+    // Driver bere SSID 32 B a heslo 64 B i bez ukoncovaci NUL (pole je vynulovane).
+    memcpy(wc.sta.ssid, ssid, strnlen(ssid, sizeof(wc.sta.ssid)));
+    memcpy(wc.sta.password, pass, strnlen(pass, sizeof(wc.sta.password)));
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     // POZOR: uzivatelske SSID/heslo -> zadny ESP_ERROR_CHECK (neplatne heslo
@@ -328,102 +331,224 @@ static esp_err_t send_401(httpd_req_t *req)
     return ESP_OK;
 }
 
+// ---------------- Web portal: sdilena sablona stranky ----------------
+
+// Stranka se posila po kusech (chunked). Kdyz kus selze (klient zavrel
+// spojeni), dalsi kusy se preskoci a handler vrati ESP_FAIL (httpd zavre socket).
+typedef struct {
+    httpd_req_t *req;
+    bool failed;
+} page_t;
+
+static void page_send(page_t *p, const char *s)
+{
+    if (p->failed || s == NULL || s[0] == '\0') {
+        return;   // prazdny kus by ukoncil chunked odpoved
+    }
+    if (httpd_resp_sendstr_chunk(p->req, s) != ESP_OK) {
+        p->failed = true;
+    }
+}
+
+// Text z nedoveryhodneho zdroje (SSID ze skenu) - HTML escape. 32 B SSID -> max 192 B.
+static void page_send_esc(page_t *p, const char *s)
+{
+    char esc[200];
+    portal_html_escape(s, esc, sizeof(esc));
+    page_send(p, esc);
+}
+
+// title je konstanta z kodu (ne vstup uzivatele).
+static void page_begin(page_t *p, httpd_req_t *req, const char *title)
+{
+    p->req = req;
+    p->failed = false;
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    page_send(p,
+        "<!DOCTYPE html><html lang=cs><head><meta charset=utf-8>"
+        "<meta name=viewport content='width=device-width,initial-scale=1'>"
+        "<meta name=color-scheme content='light dark'><title>");
+    page_send(p, title);
+    page_send(p, "</title><style>");
+    page_send(p, portal_html_css);
+    page_send(p, "</style></head><body><main><h1>");
+    page_send(p, title);
+    page_send(p, "</h1>");
+}
+
+static esp_err_t page_end(page_t *p)
+{
+    page_send(p, "</main></body></html>");
+    if (p->failed) {
+        return ESP_FAIL;
+    }
+    return httpd_resp_sendstr_chunk(p->req, NULL);
+}
+
+// Jednoducha stranka s hlaskou (vysledek /save, /reconfig). text je konstanta.
+static esp_err_t send_message_page(httpd_req_t *req, const char *text)
+{
+    page_t p;
+    page_begin(&p, req, "AI-NOTER");
+    page_send(&p, "<div class=card>");
+    page_send(&p, text);
+    page_send(&p, "</div>");
+    return page_end(&p);
+}
+
 // ---------------- Nahravky (seznam + stazeni) ----------------
+
+// Polozka seznamu. Jmena z firmwaru maji 12-13 znaku ("task_0007.wav").
+#define REC_NAME_MAX   23
+#define REC_LIST_MAX   512   // strop poctu polozek na strance (512 * 40 B = 20 KB)
+
+typedef struct {
+    time_t   mtime;      // 0 = bez platneho casu
+    uint64_t size;
+    char     name[REC_NAME_MAX + 1];
+} rec_item_t;
+
+// Nejnovejsi prvni: polozky s platnym casem podle casu, bez casu az za nimi;
+// pri shode podle jmena sestupne (vyssi index = novejsi). Uplne usporadani.
+static int rec_item_cmp(const void *pa, const void *pb)
+{
+    const rec_item_t *a = pa;
+    const rec_item_t *b = pb;
+    if (a->mtime != b->mtime) {
+        return (a->mtime > b->mtime) ? -1 : 1;
+    }
+    return strcasecmp(b->name, a->name);
+}
+
+// name "rec_0001.wav" + ext ".txt" -> existuje /sdcard/rec_0001.txt?
+// base_out (cap > REC_NAME_MAX) dostane jmeno s novou priponou.
+static bool sibling_exists(const char *name, const char *ext, char *base_out, size_t cap)
+{
+    strlcpy(base_out, name, cap);
+    size_t l = strlen(base_out);
+    if (l <= 4) {
+        return false;
+    }
+    strcpy(base_out + l - 4, ext);
+    char path[48];
+    snprintf(path, sizeof(path), "/sdcard/%s", base_out);
+    struct stat st;
+    return stat(path, &st) == 0;
+}
+
+static void send_rec_item(page_t *p, const rec_item_t *it)
+{
+    char size[16];
+    portal_fmt_size(it->size, size, sizeof(size));
+
+    // Datum = cas zapisu souboru v casove zone zarizeni; jen kdyz byl platny.
+    char date[40] = "";
+    if (it->mtime != 0) {
+        struct tm tm;
+        if (localtime_r(&it->mtime, &tm) != NULL) {
+            snprintf(date, sizeof(date), " &middot; %02d.%02d.%04d %02d:%02d",
+                     tm.tm_mday % 100, (tm.tm_mon + 1) % 100,
+                     (tm.tm_year + 1900) % 10000, tm.tm_hour % 100, tm.tm_min % 100);
+        }
+    }
+
+    char sib[REC_NAME_MAX + 1];
+    char line[256];
+    // Jmeno proslo portal_file_allowed -> jen [A-Za-z0-9_.-], bezpecne do href i textu.
+    snprintf(line, sizeof(line),
+             "<li><span class=n><a href=\"/rec?f=%s\">%s</a><br>"
+             "<span class=mut>%s &middot; %s%s</span></span>",
+             it->name, it->name,
+             portal_name_kind(it->name) == PORTAL_KIND_TASK ? "Ukol" : "Schuzka",
+             size, date);
+    page_send(p, line);
+    if (sibling_exists(it->name, ".txt", sib, sizeof(sib))) {
+        snprintf(line, sizeof(line),
+                 "<a class=\"b ok\" href=\"/rec?f=%s\">Prepis</a></li>", sib);
+        page_send(p, line);
+    } else if (sibling_exists(it->name, ".err", sib, sizeof(sib))) {
+        page_send(p, "<span class=\"b bad\">Prepis selhal</span></li>");
+    } else {
+        page_send(p, "<span class=\"b wait\">Ceka na prepis</span></li>");
+    }
+}
 
 static esp_err_t recordings_get_handler(httpd_req_t *req)
 {
     if (!auth_ok(req)) {
         return send_401(req);
     }
-    httpd_resp_set_type(req, "text/html");
-    httpd_resp_sendstr_chunk(req,
-        "<!DOCTYPE html><html><head><meta charset=utf-8>"
-        "<meta name=viewport content='width=device-width,initial-scale=1'>"
-        "<title>Nahravky</title></head><body><h2>Nahravky</h2><ul>");
+    page_t p;
+    page_begin(&p, req, "Nahravky");
+    page_send(&p, "<p><a href=/>&larr; Zpet</a></p>");
 
-    DIR *d = opendir("/sdcard");
+    // 1) Sber polozek (poradi adresare FAT neni poradi vzniku -> radi se v RAM).
+    //    20 KB jde pres malloc do PSRAM (nad prah SPIRAM_MALLOC_ALWAYSINTERNAL).
+    rec_item_t *items = malloc(REC_LIST_MAX * sizeof(rec_item_t));
+    int count = 0;
+    bool more = false;
+    DIR *d = (items != NULL) ? opendir("/sdcard") : NULL;
     if (d != NULL) {
         struct dirent *e;
-        while ((e = readdir(d)) != NULL) {
+        while (!p.failed && (e = readdir(d)) != NULL) {
             size_t L = strlen(e->d_name);
-            // FAT kratke nazvy jsou velkymi pismeny (REC_0001.WAV) -> case-insensitive
-            if (L > 4 && strcasecmp(e->d_name + L - 4, ".wav") == 0) {
-                char path[300];
-                snprintf(path, sizeof(path), "/sdcard/%s", e->d_name);
-                struct stat st;
-                long kb = (stat(path, &st) == 0) ? (long)(st.st_size / 1024) : 0;
-
-                // Odpovidajici .txt (prepis hotov)?
-                char txtname[300];
-                strlcpy(txtname, e->d_name, sizeof(txtname));
-                size_t tl = strlen(txtname);
-                if (tl > 4) {
-                    strcpy(txtname + tl - 4, ".txt");
-                }
-                char txtpath[320];
-                snprintf(txtpath, sizeof(txtpath), "/sdcard/%s", txtname);
-                struct stat tst;
-                bool done = (stat(txtpath, &tst) == 0);
-
-                // Odpovidajici .err (prepis selhal, dale se nezkousi)?
-                char errname[300];
-                strlcpy(errname, e->d_name, sizeof(errname));
-                size_t el = strlen(errname);
-                if (el > 4) {
-                    strcpy(errname + el - 4, ".err");
-                }
-                char errpath[320];
-                snprintf(errpath, sizeof(errpath), "/sdcard/%s", errname);
-                struct stat est;
-                bool failed = (!done && stat(errpath, &est) == 0);
-
-                char line[1024];
-                if (done) {
-                    snprintf(line, sizeof(line),
-                             "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
-                             "<a href=\"/rec?f=%s\">prepis</a></li>",
-                             e->d_name, e->d_name, kb, txtname);
-                } else if (failed) {
-                    snprintf(line, sizeof(line),
-                             "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
-                             "<i>prepis selhal</i></li>",
-                             e->d_name, e->d_name, kb);
-                } else {
-                    snprintf(line, sizeof(line),
-                             "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
-                             "<i>ceka na prepis</i></li>",
-                             e->d_name, e->d_name, kb);
-                }
-                httpd_resp_sendstr_chunk(req, line);
+            // FAT kratke nazvy jsou velkymi pismeny (REC_0001.WAV) -> case-insensitive.
+            // Jen jmena, ktera /rec opravdu vyda (a ktera jsou bezpecna do href).
+            if (L <= 4 || L > REC_NAME_MAX || strcasecmp(e->d_name + L - 4, ".wav") != 0 ||
+                !portal_file_allowed(e->d_name)) {
+                continue;
             }
+            if (count == REC_LIST_MAX) {
+                more = true;
+                break;
+            }
+            rec_item_t *it = &items[count];
+            memcpy(it->name, e->d_name, L + 1);
+            it->mtime = 0;
+            it->size = 0;
+            // stat hned po readdir (FATFS VFS umi vyuzit prave nactenou polozku)
+            char path[48];
+            snprintf(path, sizeof(path), "/sdcard/%s", it->name);
+            struct stat st;
+            if (stat(path, &st) == 0) {
+                if (!S_ISREG(st.st_mode)) {
+                    continue;
+                }
+                it->size = (uint64_t)st.st_size;
+                // Soubor zapsany bez platneho casu ma FAT 1980 -> bez data.
+                time_t mt = st.st_mtime;
+                struct tm tm;
+                if (localtime_r(&mt, &tm) != NULL && tm.tm_year + 1900 >= 2024) {
+                    it->mtime = mt;
+                }
+            }
+            count++;
         }
         closedir(d);
     }
-    httpd_resp_sendstr_chunk(req, "</ul><p><a href=/>Zpet</a></p></body></html>");
-    httpd_resp_sendstr_chunk(req, NULL);
-    return ESP_OK;
-}
 
-// Portal smi servirovat jen nahravky/prepisy: prefix rec_/task_ + pripona
-// .wav/.txt/.err (case-insensitive). Chrani config tajemstvi pred stazenim
-// (server.txt = InkScriptio token, wifi.txt = WiFi heslo, device.txt = heslo portalu).
-static bool portal_file_allowed(const char *fname)
-{
-    if (fname == NULL) {
-        return false;
+    // 2) Vypis, nejnovejsi nahore.
+    if (items == NULL) {
+        page_send(&p, "<p class=mut>Malo pameti, zkuste to znovu.</p>");
+    } else if (d == NULL) {
+        page_send(&p, "<p class=mut>SD karta neni dostupna.</p>");
+    } else if (count == 0) {
+        page_send(&p, "<p class=mut>Zadne nahravky.</p>");
+    } else {
+        qsort(items, (size_t)count, sizeof(rec_item_t), rec_item_cmp);
+        page_send(&p, "<ul class=l>");
+        for (int i = 0; i < count && !p.failed; i++) {
+            send_rec_item(&p, &items[i]);
+        }
+        page_send(&p, "</ul>");
+        char tail[96];
+        snprintf(tail, sizeof(tail), "<p class=mut>Celkem: %d%s</p>", count,
+                 more ? " (dalsi se na stranku nevesly)" : "");
+        page_send(&p, tail);
     }
-    bool prefix_ok = (strncasecmp(fname, "rec_", 4) == 0) ||
-                     (strncasecmp(fname, "task_", 5) == 0);
-    if (!prefix_ok) {
-        return false;
-    }
-    const char *ext = strrchr(fname, '.');
-    if (ext == NULL) {
-        return false;
-    }
-    return strcasecmp(ext, ".wav") == 0 ||
-           strcasecmp(ext, ".txt") == 0 ||
-           strcasecmp(ext, ".err") == 0;
+    free(items);
+    return page_end(&p);
 }
 
 static esp_err_t download_get_handler(httpd_req_t *req)
@@ -481,7 +606,7 @@ static esp_err_t download_get_handler(httpd_req_t *req)
 // vybere nebo dopise skryte SSID a zada jen heslo.
 static esp_err_t root_get_handler(httpd_req_t *req)
 {
-    httpd_resp_set_type(req, "text/html");
+    page_t p;
 
     // Pripojeno k WiFi (STA) -> home page (pod zamkem).
     if (s_state != SVC_WIFI_PROVISIONING) {
@@ -490,30 +615,25 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         }
         char ip[16] = "?";
         svc_wifi_get_ip(ip, sizeof(ip));
-        httpd_resp_sendstr_chunk(req,
-            "<!DOCTYPE html><html><head><meta charset=utf-8>"
-            "<meta name=viewport content='width=device-width,initial-scale=1'>"
-            "<title>AI-NOTER</title></head><body><h2>AI-NOTER</h2>"
-            "Pripojeno k WiFi.<br>IP: ");
-        httpd_resp_sendstr_chunk(req, ip);
-        httpd_resp_sendstr_chunk(req,
-            "<p><a href=/recordings>Nahravky a prepisy</a></p>"
-            "<form method=POST action=/reconfig>"
-            "<button>Zmenit WiFi</button></form>"
-            "</body></html>");
-        httpd_resp_sendstr_chunk(req, NULL);
-        return ESP_OK;
+        page_begin(&p, req, "AI-NOTER");
+        page_send(&p, "<div class=card>Pripojeno k WiFi<br><span class=mut>IP: ");
+        page_send(&p, ip);
+        page_send(&p,
+            "</span><br><a class=btn href=/recordings>Nahravky a prepisy</a></div>"
+            // Potvrzeni bez JS: tlacitko je az v rozbalenem <details>.
+            "<details class=card><summary>Zmenit WiFi</summary>"
+            "<p class=mut>Smaze ulozenou sit a restartuje zarizeni do rezimu "
+            "nastaveni.</p><form method=POST action=/reconfig>"
+            "<button class=sec>Smazat WiFi a restartovat</button></form></details>");
+        return page_end(&p);
     }
 
     // Provisioning (AP) -> scan okolnich siti + setup formular.
-    httpd_resp_sendstr_chunk(req,
-        "<!DOCTYPE html><html><head><meta charset=utf-8>"
-        "<meta name=viewport content='width=device-width,initial-scale=1'>"
-        "<title>AI-NOTER setup</title></head><body>"
-        "<h2>AI-NOTER WiFi</h2>"
-        "<form method=POST action=/save>"
-        "Sit (vyber nebo dopis):<br>"
-        "<input name=ssid list=nets autocomplete=off><br>"
+    page_begin(&p, req, "AI-NOTER WiFi");
+    page_send(&p,
+        "<form class=card method=POST action=/save>"
+        "<label for=ss>Sit (vyber nebo dopis)</label>"
+        "<input id=ss name=ssid list=nets autocomplete=off autocapitalize=none>"
         "<datalist id=nets>");
 
     // Blokujici scan; AP zustava (jsme v APSTA rezimu).
@@ -527,26 +647,29 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         wifi_ap_record_t recs[20];
         if (esp_wifi_scan_get_ap_records(&num, recs) == ESP_OK) {
             for (int i = 0; i < num; i++) {
-                // Preskoc prazdne a SSID s uvozovkou (rozbila by HTML atribut).
-                if (recs[i].ssid[0] == '\0' || strchr((char *)recs[i].ssid, '"')) {
+                if (recs[i].ssid[0] == '\0') {
                     continue;
                 }
-                httpd_resp_sendstr_chunk(req, "<option value=\"");
-                httpd_resp_sendstr_chunk(req, (const char *)recs[i].ssid);
-                httpd_resp_sendstr_chunk(req, "\">");
+                // ssid[33] nemusi byt ukoncene NUL pri 32 B SSID -> kopie s NUL.
+                char ssid[33];
+                memcpy(ssid, recs[i].ssid, 32);
+                ssid[32] = '\0';
+                page_send(&p, "<option value=\"");
+                page_send_esc(&p, ssid);
+                page_send(&p, "\">");
             }
         }
     }
 
-    httpd_resp_sendstr_chunk(req,
-        "</datalist><br>"
-        "Heslo:<br><input id=pw name=pass type=password><br>"
-        "<label><input type=checkbox "
+    page_send(&p,
+        "</datalist>"
+        "<label for=pw>Heslo</label>"
+        "<input id=pw name=pass type=password autocomplete=off autocapitalize=none>"
+        "<label class=c><input type=checkbox "
         "onclick=\"document.getElementById('pw').type=this.checked?'text':'password'\">"
-        " Zobrazit heslo</label><br><br>"
-        "<button>Ulozit</button></form></body></html>");
-    httpd_resp_sendstr_chunk(req, NULL);
-    return ESP_OK;
+        " Zobrazit heslo</label>"
+        "<button>Ulozit</button></form>");
+    return page_end(&p);
 }
 
 static void restart_task(void *arg)
@@ -558,7 +681,13 @@ static void restart_task(void *arg)
 
 static esp_err_t save_post_handler(httpd_req_t *req)
 {
-    // 640 B: SSID(32) + heslo(63) po URL-encode (%xx = 3 B/znak) se do 255 nevejde.
+    // Jen v rezimu nastaveni (AP). V STA rezimu by jinak kdokoli v LAN mohl
+    // bez hesla prepsat ulozenou sit a restartovat zarizeni.
+    if (s_state != SVC_WIFI_PROVISIONING) {
+        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "not in setup mode");
+        return ESP_FAIL;
+    }
+    // 640 B: SSID(32) + heslo(64) po URL-encode (%xx = 3 B/znak) se do 255 nevejde.
     char buf[640];
     int total = req->content_len;
     int cap = (total < (int)sizeof(buf) - 1) ? total : (int)sizeof(buf) - 1;
@@ -585,29 +714,32 @@ static esp_err_t save_post_handler(httpd_req_t *req)
         remaining -= r;
     }
 
-    char ssid[33] = {0};
-    char pass[65] = {0};
-    httpd_query_key_value(buf, "ssid", ssid, sizeof(ssid));
-    httpd_query_key_value(buf, "pass", pass, sizeof(pass));
+    // Buffery na URL-encoded hodnotu (az 3 B/znak); delka se hlida az po dekodovani.
+    // Useknuta nebo prilis dlouha hodnota = chyba (ne tiche ulozeni prazdneho hesla).
+    char ssid[32 * 3 + 1] = {0};
+    char pass[64 * 3 + 1] = {0};
+    esp_err_t e_ssid = httpd_query_key_value(buf, "ssid", ssid, sizeof(ssid));
+    esp_err_t e_pass = httpd_query_key_value(buf, "pass", pass, sizeof(pass));
     urldecode(ssid);
     urldecode(pass);
 
-    if (strlen(ssid) == 0) {
-        httpd_resp_send(req, "<html><body>SSID chybi.</body></html>", HTTPD_RESP_USE_STRLEN);
-        return ESP_OK;
+    if (e_ssid != ESP_OK || strlen(ssid) == 0) {
+        return send_message_page(req, "SSID chybi nebo je prilis dlouhe. <a href=/>Zpet</a>");
+    }
+    if ((e_pass != ESP_OK && e_pass != ESP_ERR_NOT_FOUND) ||
+        strlen(ssid) > 32 || strlen(pass) > 64) {
+        return send_message_page(req, "SSID nebo heslo je prilis dlouhe. <a href=/>Zpet</a>");
     }
 
     esp_err_t err = creds_save(ssid, pass);
     if (err != ESP_OK) {
         // Neresetuj - jinak by uzivatel skoncil v nekonecne provisioning smycce.
         ESP_LOGE(TAG, "creds_save failed: %s", esp_err_to_name(err));
-        httpd_resp_send(req, "<html><body>Chyba ulozeni (NVS). Zkuste znovu.</body></html>",
-                        HTTPD_RESP_USE_STRLEN);
-        return ESP_OK;
+        return send_message_page(req, "Chyba ulozeni (NVS). <a href=/>Zkuste znovu</a>.");
     }
     ESP_LOGI(TAG, "credentials saved for '%s', restarting", ssid);
-    httpd_resp_send(req, "<html><body>Ulozeno. Zarizeni se restartuje...</body></html>",
-                    HTTPD_RESP_USE_STRLEN);
+    // Restart se planuje i kdyz odeslani stranky selze (credentials uz jsou ulozene).
+    send_message_page(req, "Ulozeno. Zarizeni se restartuje...");
     xTaskCreate(restart_task, "restart", 2048, NULL, 5, NULL);
     return ESP_OK;
 }
@@ -620,8 +752,7 @@ static esp_err_t reconfig_post_handler(httpd_req_t *req)
     }
     svc_wifi_clear_credentials();
     ESP_LOGI(TAG, "reconfig requested, clearing WiFi + restart");
-    httpd_resp_send(req, "<html><body>WiFi vymazana. Zarizeni se restartuje do setup rezimu...</body></html>",
-                    HTTPD_RESP_USE_STRLEN);
+    send_message_page(req, "WiFi vymazana. Zarizeni se restartuje do rezimu nastaveni...");
     xTaskCreate(restart_task, "restart", 2048, NULL, 5, NULL);
     return ESP_OK;
 }

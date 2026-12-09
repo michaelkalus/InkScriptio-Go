@@ -1,0 +1,33 @@
+// portal_html - cista logika web portalu (bez ESP-IDF, host testovatelna):
+// HTML escape, format velikosti, whitelist jmen souboru, sdileny stylesheet.
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef enum {
+    PORTAL_KIND_OTHER = 0,
+    PORTAL_KIND_REC,    // rec_*  = schuzka
+    PORTAL_KIND_TASK,   // task_* = ukol
+} portal_kind_t;
+
+// Escapuje & < > " ' do dst (cap vcetne NUL). Vzdy ukonci NUL (kdyz cap > 0),
+// nikdy nezapise jen cast entity - co se nevejde cele, to se usekne.
+// Vraci pocet zapsanych bajtu bez NUL.
+size_t portal_html_escape(const char *src, char *dst, size_t cap);
+
+// "812 B", "45 kB", "3.4 MB". Vzdy ukonci NUL (kdyz cap > 0).
+void portal_fmt_size(uint64_t bytes, char *dst, size_t cap);
+
+// rec_ / task_ (case-insensitive), jinak OTHER.
+portal_kind_t portal_name_kind(const char *fname);
+
+// Portal smi servirovat jen nahravky/prepisy: prefix rec_/task_ + pripona
+// .wav/.txt/.err (case-insensitive) a jen znaky [A-Za-z0-9_.-] (jmeno jde do
+// href bez URL-encode). Chrani config tajemstvi pred stazenim (server.txt,
+// wifi.txt, device.txt, tasks.txt) i markery syncu.
+bool portal_file_allowed(const char *fname);
+
+// Sdileny stylesheet (obsah <style>), svetly i tmavy rezim, bez externich zdroju.
+extern const char portal_html_css[];
