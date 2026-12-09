@@ -21,7 +21,8 @@ extern "C" {
 
 typedef enum {
     SVC_PROVIDER_INKSCRIPTIO = 0,
-    // Roadmap: SVC_PROVIDER_OPENAI (sync response), SVC_PROVIDER_CUSTOM
+    SVC_PROVIDER_OPENAI,   // OpenAI-kompatibilni POST /v1/audio/transcriptions (sync)
+    // Roadmap: SVC_PROVIDER_CUSTOM
 } svc_provider_t;
 
 typedef struct {
@@ -33,6 +34,11 @@ typedef struct {
     char tags[96];        // CSV tagy do meta (vychozi = device_id); filtrovani na serveru
     bool notify_on_completion;   // server posle email po dokonceni (vychozi true)
     bool delete_after;           // server smaze audio po prepisu (vychozi false)
+    // --- jen provider openai ---
+    char model[64];              // vychozi "whisper-1"
+    int  transcribe_timeout_s;   // cekani na odpoved po odeslani tela (30-3600, vychozi 600)
+    bool allow_http;             // allow_insecure_http=yes: povoli http:// (LAN/VPN)
+    int  max_upload_mb;          // 0 = bez limitu; vetsi soubor se neposle (trvala chyba)
 } svc_inkscriptio_cfg_t;
 
 typedef enum {
@@ -72,6 +78,23 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
 esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *status,
                                const char *transcript_out_path,
                                svc_err_class_t *err_class);
+
+// Aktivni provider (INKSCRIPTIO, dokud neni init).
+svc_provider_t svc_inkscriptio_provider(void);
+
+// Synchronni prepis pres OpenAI-kompatibilni endpoint (jen provider OPENAI):
+// posle WAV jako multipart (model, language, response_format=json, file) a
+// odpoved {"text": "..."} ulozi atomicky do transcript_out_path. .txt vznikne
+// jen z uplne, platne 2xx odpovedi s retezcem "text" (i prazdnym).
+// body_sent_cb (smi byt NULL) se zavola prave jednou: po odeslani tela, nebo
+// pri chybe pred nim - volajici v nem vraci WiFi do usporneho rezimu.
+// Blokuje az transcribe_timeout_s. err_class: 4XX = trvale odmitnuti (vc.
+// souboru nad max_upload_mb), 5XX = chyba serveru / odpoved bez "text",
+// TRANSPORT/TLS = sit nebo neuplna odpoved, WRITE = lokalni zapis.
+esp_err_t svc_inkscriptio_transcribe_sync(const char *wav_path,
+                                          const char *transcript_out_path,
+                                          void (*body_sent_cb)(void),
+                                          svc_err_class_t *err_class);
 
 #ifdef __cplusplus
 }

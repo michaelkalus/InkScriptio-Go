@@ -56,6 +56,7 @@ typedef int (*json_stream_cb_t)(void *user, const char *buf, size_t n);
 typedef struct {
     json_stream_cb_t cb;
     void *user;
+    const char *text_key;             // NULL = InkScriptio ("status" + "transcript")
     int state;
     int err;                          // json_stream_rc_t, lepivy
     int depth;
@@ -84,6 +85,14 @@ typedef struct {
 
 // cb smi byt NULL (transcript se pak jen preskoci/zvaliduje).
 void json_stream_init(json_stream_t *js, json_stream_cb_t cb, void *user);
+
+// Varianta pro odpoved tvaru {"<text_key>": "..."} (OpenAI-kompatibilni API):
+// text se bere z TOP-LEVEL klice text_key (max JSON_STREAM_KEY_CAP-1 znaku,
+// ukazatel musi zustat platny), "status" nema zvlastni vyznam. Vnorene klice
+// stejneho jmena (napr. segments[].text) se ignoruji. Vysledek se cte pres
+// json_stream_has_transcript / json_stream_transcript_is_string.
+void json_stream_init_text(json_stream_t *js, json_stream_cb_t cb, void *user,
+                           const char *text_key);
 
 // Zpracuje dalsi kus dat. Po prvni chybe vraci tutez chybu (lepiva).
 json_stream_rc_t json_stream_feed(json_stream_t *js, const char *buf, size_t n);

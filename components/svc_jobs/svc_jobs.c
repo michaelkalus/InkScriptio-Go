@@ -276,6 +276,13 @@ static void sidecar_path(const char *name, const char *ext, char *out, size_t le
     }
 }
 
+// Sync provider: telo je odeslane (nebo se neodesle) -> WiFi zpet do usporneho
+// rezimu; samotne cekani na prepis uz propustnost nepotrebuje.
+static void sync_body_sent(void)
+{
+    svc_wifi_set_high_throughput(false);
+}
+
 // Mapovani http_err/svc_err_class_t (T0c) na perzistovanou err_class_t (T3).
 static err_class_t map_svc_err(svc_err_class_t e)
 {
@@ -724,15 +731,52 @@ static void step_one(const char *name)
             ESP_LOGW(TAG, "%s: job z jineho serveru (origin_fp mismatch) -> re-upload", name);
             unlink(jobp);
             id[0] = '\0';
+            attempts = 0;   // novy cil = cerstvy rozpocet pokusu
         } else if (!jhas) {
             ESP_LOGW(TAG, "%s: legacy .job bez origin_fp -> re-upload (dedup na serveru)", name);
             unlink(jobp);
             id[0] = '\0';
+            attempts = 0;
         }
     }
 
     int64_t t = now_us();
     svc_err_class_t ec = SVC_ERRC_NONE;
+
+    if (svc_inkscriptio_provider() == SVC_PROVIDER_OPENAI) {
+        // ---- Synchronni provider: jeden pozadavek = upload + prepis ----
+        // Zadne job_id a zadny poll. .job nese jen pocet pokusu. (.job s cizim
+        // job_id z InkScriptio vyse zahodil origin_fp mismatch.)
+        if (id[0] != '\0') {
+            unlink(jobp);   // id se stejnym fp u sync providera nedava smysl
+            attempts = 0;
+        }
+        ui_set_activity("PREPIS");
+        svc_wifi_set_high_throughput(true);
+        esp_err_t r = svc_inkscriptio_transcribe_sync(wav, txtp, sync_body_sent, &ec);
+        struct stat stt;
+        int64_t done = now_us();   // odklad se pocita od konce (cekani je dlouhe)
+        if (r == ESP_OK && stat(txtp, &stt) == 0) {
+            unlink(jobp);
+            drop_due(name);
+            ESP_LOGI(TAG, "prepis hotov -> %s", txtp);
+            ui_set_activity("HOTOVO");
+            vTaskDelay(pdMS_TO_TICKS(1500));
+            ui_set_activity("");
+            return;
+        }
+        attempts++;
+        write_job(jobp, "", attempts);   // best-effort
+        // 4xx = server pozadavek odmitl (spatny token/model, prilis velky soubor):
+        // opakovani nepomuze -> rovnou zaparkovat do zmeny configu.
+        if (ec == SVC_ERRC_HTTP_4XX || job_should_give_up(attempts, JOB_ATTEMPT_CAP)) {
+            write_err_and_cleanup(name, jobp, errp, map_svc_err(ec), attempts, done);
+        } else {
+            schedule_after(name, done, job_backoff_ms(attempts, BACKOFF_BASE_MS, BACKOFF_CAP_MS));
+        }
+        ui_set_activity("");
+        return;
+    }
 
     if (id[0] == '\0') {
         // ---- NEW / upload retry ----
