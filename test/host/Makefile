@@ -17,8 +17,9 @@ CFG_INC = -I../../components/svc_tasksync/include -I../../components/svc_fsutil/
 
 PORTAL_SRC = ../../components/svc_wifi/portal_html.c test_portal_html.c
 PORTAL_INC = -I../../components/svc_wifi/include
+DEVCFG_SRC = ../../components/svc_wifi/devcfg.c test_devcfg.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_portal_html
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_portal_html test_devcfg
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -28,6 +29,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_job_view
 	./test_json_stream
 	./test_portal_html
+	./test_devcfg
 
 test_job_index: $(JOBIDX_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(JOBIDX_SRC)
@@ -56,5 +58,8 @@ test_tasksync_cfg: $(CFG_SRC)
 test_portal_html: $(PORTAL_SRC)
 	$(CC) $(CFLAGS) $(PORTAL_INC) -o $@ $(PORTAL_SRC)
 
+test_devcfg: $(DEVCFG_SRC)
+	$(CC) $(CFLAGS) $(PORTAL_INC) -o $@ $(DEVCFG_SRC)
+
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_portal_html
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_portal_html test_devcfg
