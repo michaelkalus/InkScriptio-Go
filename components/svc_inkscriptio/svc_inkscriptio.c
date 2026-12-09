@@ -55,8 +55,10 @@ static void server_fp_update(const svc_inkscriptio_cfg_t *cfg)
     // zneplatni stare .job/.err.
     char kanon[448];
     if (cfg->provider == SVC_PROVIDER_OPENAI) {
-        snprintf(kanon, sizeof(kanon), "openai|%s|%s|%s|%s",
-                 cfg->base_url, cfg->token, cfg->model, cfg->language);
+        // vc. limitu velikosti: jeho zmena musi znovu otevrit polozky zaparkovane
+        // jako "prilis velky soubor"
+        snprintf(kanon, sizeof(kanon), "openai|%s|%s|%s|%s|%d",
+                 cfg->base_url, cfg->token, cfg->model, cfg->language, cfg->max_upload_mb);
     } else {
         snprintf(kanon, sizeof(kanon), "%s|%s|%s|%s",
                  cfg->base_url, cfg->token, cfg->device_id, cfg->language);
@@ -105,13 +107,41 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
     strlcpy(cfg->model, "whisper-1", sizeof(cfg->model));
     bool bad = false;   // neplatna hodnota noveho klice -> cely config odmitnut
     char line[256];
+    char model_raw[80] = "";
+    bool model_set = false;
     while (fgets(line, sizeof(line), f) != NULL) {
+        // Radek delsi nez buffer: zbytek se zahodi, aby se jeho pokracovani
+        // necetlo jako dalsi direktiva (napr. "allow_insecure_http=yes" schovane
+        // na konci dlouheho komentare). Dlouhy komentar se preskoci, dlouha
+        // direktiva = chyba configu.
+        if (strchr(line, '\n') == NULL && !feof(f)) {
+            int ch;
+            while ((ch = fgetc(f)) != EOF && ch != '\n') {
+            }
+            if (line[0] != '#') {
+                ESP_LOGE(TAG, "server.txt: prilis dlouhy radek");
+                bad = true;
+            }
+            continue;
+        }
         line[strcspn(line, "\r\n")] = '\0';
+        if (line[0] == '#') {
+            continue;   // komentar na vlastnim radku
+        }
         if (strncmp(line, "url=", 4) == 0) {
-            bad = bad || strlcpy(cfg->base_url, line + 4, sizeof(cfg->base_url)) >= sizeof(cfg->base_url);
+            // koncove lomitko pryc jeste pred kontrolou delky
+            size_t ul = strlen(line + 4);
+            if (ul > 0 && line[4 + ul - 1] == '/') {
+                line[4 + ul - 1] = '\0';
+            }
+            if (strlcpy(cfg->base_url, line + 4, sizeof(cfg->base_url)) >= sizeof(cfg->base_url)) {
+                bad = true;
+            }
         } else if (strncmp(line, "token=", 6) == 0) {
             // useknuty token by vedl jen k nesrozumitelnemu 401
-            bad = bad || strlcpy(cfg->token, line + 6, sizeof(cfg->token)) >= sizeof(cfg->token);
+            if (strlcpy(cfg->token, line + 6, sizeof(cfg->token)) >= sizeof(cfg->token)) {
+                bad = true;
+            }
         } else if (strncmp(line, "device_id=", 10) == 0) {
             strlcpy(cfg->device_id, line + 10, sizeof(cfg->device_id));
         } else if (strncmp(line, "language=", 9) == 0) {
@@ -133,11 +163,10 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
                 bad = true;
             }
         } else if (strncmp(line, "model=", 6) == 0) {
-            if (provider_model_valid(line + 6)) {
-                strlcpy(cfg->model, line + 6, sizeof(cfg->model));
-            } else {
-                ESP_LOGE(TAG, "server.txt: neplatny model");
-                bad = true;
+            // validuje se az po nacteni providera (klic plati jen pro openai)
+            model_set = true;
+            if (strlcpy(model_raw, line + 6, sizeof(model_raw)) >= sizeof(model_raw)) {
+                model_raw[0] = '\0';   // prilis dlouhy = neplatny
             }
         } else if (strncmp(line, "transcribe_timeout_s=", 21) == 0) {
             if (!provider_timeout_parse(line + 21, &cfg->transcribe_timeout_s)) {
@@ -150,9 +179,10 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
                 bad = true;
             }
         } else if (strncmp(line, "max_upload_mb=", 14) == 0) {
-            int mb = atoi(line + 14);
-            if (mb < 0 || mb > 4000 || strspn(line + 14, "0123456789") != strlen(line + 14) ||
-                line[14] == '\0') {
+            size_t dl = strlen(line + 14);
+            int mb = (dl >= 1 && dl <= 4 && strspn(line + 14, "0123456789") == dl)
+                         ? atoi(line + 14) : -1;
+            if (mb < 0 || mb > 4000) {
                 ESP_LOGE(TAG, "server.txt: max_upload_mb mimo 0-4000");
                 bad = true;
             } else {
@@ -170,11 +200,19 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
     if (cfg->language[0] == '\0') {
         strlcpy(cfg->language, "cs", sizeof(cfg->language));   // vychozi jazyk
     }
-    if (cfg->base_url[0] == '\0') {
-        return ESP_ERR_NOT_FOUND;
+    if (cfg->provider == SVC_PROVIDER_OPENAI && model_set) {
+        if (provider_model_valid(model_raw)) {
+            strlcpy(cfg->model, model_raw, sizeof(cfg->model));
+        } else {
+            ESP_LOGE(TAG, "server.txt: neplatny model");
+            bad = true;
+        }
     }
     if (bad) {
         return ESP_ERR_INVALID_ARG;
+    }
+    if (cfg->base_url[0] == '\0') {
+        return ESP_ERR_NOT_FOUND;
     }
     // HTTPS-only: token/audio nesmi jit po nezabezpecenem spoji. Vyjimka jen
     // pro provider openai s vyslovnym allow_insecure_http=yes (server v LAN/VPN).
@@ -731,14 +769,17 @@ esp_err_t svc_inkscriptio_transcribe_sync(const char *wav_path,
     if (err_class != NULL) {
         *err_class = SVC_ERRC_NONE;
     }
+    // Od ted kazdy navrat pred odeslanim tela vola body_sent_cb (parovani s
+    // volajicim, ktery pred volanim zapnul WiFi high-throughput).
+#define SYNC_EARLY_RETURN(rc) do { if (body_sent_cb != NULL) { body_sent_cb(); } return (rc); } while (0)
     if (!s_cfg_set || s_cfg.provider != SVC_PROVIDER_OPENAI || wav_path == NULL ||
         transcript_out_path == NULL) {
-        return ESP_ERR_INVALID_STATE;
+        SYNC_EARLY_RETURN(ESP_ERR_INVALID_STATE);
     }
     struct stat st;
     if (stat(wav_path, &st) != 0) {
         ESP_LOGE(TAG, "stat('%s') failed", wav_path);
-        return ESP_FAIL;
+        SYNC_EARLY_RETURN(ESP_FAIL);
     }
     uint32_t fsize = (uint32_t)st.st_size;   // st_size je 32bit se znamenkem, FAT bez
     // Znamy limit serveru: neposilat, co server jiste odmitne (trvala chyba).
@@ -749,7 +790,7 @@ esp_err_t svc_inkscriptio_transcribe_sync(const char *wav_path,
         if (err_class != NULL) {
             *err_class = SVC_ERRC_HTTP_4XX;
         }
-        return ESP_ERR_INVALID_SIZE;
+        SYNC_EARLY_RETURN(ESP_ERR_INVALID_SIZE);
     }
 
     char url[192];
@@ -761,13 +802,16 @@ esp_err_t svc_inkscriptio_transcribe_sync(const char *wav_path,
         if (err_class != NULL) {
             *err_class = SVC_ERRC_HTTP_4XX;   // trvala chyba configu
         }
-        return ESP_ERR_INVALID_ARG;
+        SYNC_EARLY_RETURN(ESP_ERR_INVALID_ARG);
     }
     static const char epi[] = "\r\n--" MULTIPART_BOUNDARY_ID "--\r\n";
     const int epi_len = (int)sizeof(epi) - 1;
     // content_len je int: WAV do 2 GB (nahravka ma strop delky radove stovky MB)
     if (fsize > 0x7FFF0000u) {
-        return ESP_ERR_INVALID_SIZE;
+        if (err_class != NULL) {
+            *err_class = SVC_ERRC_HTTP_4XX;   // tenhle klient to neposle nikdy
+        }
+        SYNC_EARLY_RETURN(ESP_ERR_INVALID_SIZE);
     }
     int content_len = pre_len + (int)fsize + epi_len;
 
@@ -780,10 +824,14 @@ esp_err_t svc_inkscriptio_transcribe_sync(const char *wav_path,
     if (io == NULL || buf == NULL || f == NULL) {
         free(io);
         free(buf);
+        esp_err_t early = (f == NULL) ? ESP_FAIL : ESP_ERR_NO_MEM;
         if (f != NULL) {
             fclose(f);
         }
-        return (f == NULL) ? ESP_FAIL : ESP_ERR_NO_MEM;
+        if (err_class != NULL) {
+            *err_class = SVC_ERRC_TRANSPORT;
+        }
+        SYNC_EARLY_RETURN(early);
     }
     io->path = transcript_out_path;
     json_stream_init_text(&io->js, poll_on_transcript, io, "text");
@@ -878,6 +926,9 @@ esp_err_t svc_inkscriptio_transcribe_sync(const char *wav_path,
         if (jrc != JSON_STREAM_OK) {
             break;
         }
+    }
+    if (esp_timer_get_time() > body_deadline) {
+        read_ok = false;   // i kdyz posledni cteni skoncilo "uspesne" po limitu
     }
     if (read_ok && jrc == JSON_STREAM_OK) {
         jrc = json_stream_finish(&io->js);
