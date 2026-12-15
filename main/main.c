@@ -21,6 +21,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "nvs.h"
 
 #include "app_mode.h"
@@ -58,6 +59,9 @@ static app_mode_t s_mode = APP_MODE_MEETING;   // nacteno z NVS v app_main; cten
 #define REC_MAX_S  (2 * 60 * 60)   // bezpecnostni strop delky nahravky (2 h)
 #define PATH_MAX_LEN  300          // svc_jobs.c konvence (neni ve verejnem headeru)
 
+// Jak dlouho po probuzeni tlacitkem se ignoruji kratke stisky A (od startu cipu).
+#define WAKE_CLICK_GUARD_US  (3500 * 1000LL)
+
 static const char *btn_name(hal_btn_t b)
 {
     switch (b) {
@@ -82,6 +86,15 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
 {
     (void)ctx;
     ESP_LOGI(TAG, "button %s: %s", btn_name(btn), evt_name(evt));
+
+    // Probuzeni tlacitkem A: jeho pusteni po startu by se jinak vzalo jako
+    // klik a otevrelo MENU. Kratke stisky A se proto chvili po probuzeni
+    // ignoruji (dlouhy stisk = nahravani funguje hned).
+    if (btn == HAL_BTN_A && evt != HAL_BTN_EVT_LONG && hal_power_woke_by_button() &&
+        esp_timer_get_time() < WAKE_CLICK_GUARD_US) {
+        ESP_LOGI(TAG, "stisk A po probuzeni ignorovan");
+        return;
+    }
 
     // Dlouhy stisk A = start/stop nahravani (toggle). Rozhodnuti "start vs.
     // usinani" je pod s_rec_lock (Codex kolo 2/3): sleep_task cte s_recording
