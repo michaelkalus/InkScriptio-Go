@@ -29,5 +29,12 @@ portal_kind_t portal_name_kind(const char *fname);
 // wifi.txt, device.txt, tasks.txt) i markery syncu.
 bool portal_file_allowed(const char *fname);
 
+// Captive portal: odpoved DNS na dotaz q. Na dotaz typu A (trida IN) odpovi
+// adresou ip, na ostatni typy (AAAA, HTTPS...) prazdnou odpovedi bez chyby.
+// Vraci delku odpovedi v out, -1 kdyz dotaz neni platny bezny dotaz s jednou
+// otazkou nebo se odpoved nevejde (pak se neodpovida).
+int portal_dns_reply(const uint8_t *q, size_t qlen, const uint8_t ip[4],
+                     uint8_t *out, size_t cap);
+
 // Sdileny stylesheet (obsah <style>), svetly i tmavy rezim, bez externich zdroju.
 extern const char portal_html_css[];
