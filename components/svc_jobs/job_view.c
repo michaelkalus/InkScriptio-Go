@@ -6,6 +6,9 @@ job_ui_state_t job_ui_state(bool has_txt, bool has_err,
     if (has_txt) {
         return JOB_UI_DONE;
     }
+    if (has_err && pr == ERR_PARSE_STRUCTURED && disp == ERR_DISPOSITION_ON_WEB) {
+        return JOB_UI_ON_WEB;
+    }
     if (has_err && pr == ERR_PARSE_STRUCTURED &&
         (disp == ERR_DISPOSITION_PARKED || disp == ERR_DISPOSITION_COOLING)) {
         return JOB_UI_ERROR;

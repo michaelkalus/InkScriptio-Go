@@ -20,9 +20,11 @@ typedef enum {
     ERR_CLASS_5XX,
     ERR_CLASS_WRITE,
     ERR_CLASS_SERVER,
+    ERR_CLASS_DUPLICATE,   // neni chyba: nahravka uz na serveru je, prepis je na webu
 } err_class_t;
 
-// Nazev classy pro serializaci ("transport"|"tls"|"4xx"|"5xx"|"write"|"server").
+// Nazev classy pro serializaci ("transport"|"tls"|"4xx"|"5xx"|"write"|"server"|
+// "duplicate").
 const char *err_class_str(err_class_t c);
 
 // Rozpozna nazev classy zpet na err_class_t. Vraci true jen pro ROZPOZNANY
@@ -63,9 +65,12 @@ typedef enum {
     ERR_DISPOSITION_PARKED = 0,   // necha .err jak je (napr. 4xx - vyzaduje zasah)
     ERR_DISPOSITION_COOLING,      // jeste neuplynul cooldown - necha .err
     ERR_DISPOSITION_RETRY,        // .err se ma zahodit a job se ma znovu zkusit
+    ERR_DISPOSITION_ON_WEB,       // vyrizeno: prepis je jen na webu, uz neposilat
 } err_disposition_t;
 
 // Rozhodne disposition dle poradi pravidel:
+//  (0) cls == ERR_CLASS_DUPLICATE -> ON_WEB (trvale jako .txt, i po zmene
+//      konfigurace - jinak by se WAV posilal znovu, pripadne vznikl 2. prepis)
 //  (1) has_origin && origin_fp != current_fp -> RETRY (zmena konfigurace serveru)
 //  (2) cls == ERR_CLASS_4XX -> PARKED
 //  (3) !ts_valid || !now_valid || now < ts -> RETRY (neduveryhodny cas,

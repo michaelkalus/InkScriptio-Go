@@ -330,6 +330,22 @@ static esp_err_t send_401(httpd_req_t *req)
 
 // ---------------- Nahravky (seznam + stazeni) ----------------
 
+// .err s class=duplicate neni chyba: nahravku uz server ma a prepis je na webu.
+// Cte se jen zacatek souboru (class je vzdy prvni radek, viz err_state_serialize
+// v svc_jobs; primo volat nejde - svc_jobs zavisi na svc_wifi).
+static bool err_is_duplicate(const char *errpath)
+{
+    static const char want[] = "class=duplicate\n";
+    char head[sizeof(want)] = {0};
+    FILE *f = fopen(errpath, "r");
+    if (f == NULL) {
+        return false;
+    }
+    size_t n = fread(head, 1, sizeof(want) - 1, f);
+    fclose(f);
+    return n == sizeof(want) - 1 && strcmp(head, want) == 0;
+}
+
 static esp_err_t recordings_get_handler(httpd_req_t *req)
 {
     if (!auth_ok(req)) {
@@ -376,6 +392,7 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
                 snprintf(errpath, sizeof(errpath), "/sdcard/%s", errname);
                 struct stat est;
                 bool failed = (!done && stat(errpath, &est) == 0);
+                bool on_web = failed && err_is_duplicate(errpath);
 
                 char line[1024];
                 if (done) {
@@ -383,6 +400,11 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
                              "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
                              "<a href=\"/rec?f=%s\">prepis</a></li>",
                              e->d_name, e->d_name, kb, txtname);
+                } else if (on_web) {
+                    snprintf(line, sizeof(line),
+                             "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
+                             "<i>prepis je na webu</i></li>",
+                             e->d_name, e->d_name, kb);
                 } else if (failed) {
                     snprintf(line, sizeof(line),
                              "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "

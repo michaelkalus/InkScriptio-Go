@@ -167,8 +167,28 @@ static void test_pick_due(void)
     assert(job_pick_due(e0, 1, 0) == 0);
 }
 
+// .job soubory zapsane starsim firmwarem (beze zmeny formatu).
+static void test_old_job_files(void)
+{
+    char id[128];
+    int at;
+    uint32_t fp;
+    bool has;
+    assert(job_state_parse("job=0b6f1c9e-1111-2222-3333-444455556666\nattempts=3\norigin_fp=453761427\n",
+                           id, sizeof(id), 20, &at, &fp, &has));
+    assert(strcmp(id, "0b6f1c9e-1111-2222-3333-444455556666") == 0);
+    assert(at == 3 && has && fp == 453761427u);
+    // jeste starsi bez origin_fp
+    assert(job_state_parse("job=abc\nattempts=19\n", id, sizeof(id), 20, &at, &fp, &has));
+    assert(strcmp(id, "abc") == 0 && at == 19 && !has);
+    // neuspesny upload: prazdne id, jen pocet pokusu
+    assert(job_state_parse("job=\nattempts=5\norigin_fp=1\n", id, sizeof(id), 20, &at, &fp, &has));
+    assert(id[0] == '\0' && at == 5 && has);
+}
+
 int main(void)
 {
+    test_old_job_files();
     test_parse();
     test_serialize();
     test_backoff();
