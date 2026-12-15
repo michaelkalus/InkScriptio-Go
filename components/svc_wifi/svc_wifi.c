@@ -639,13 +639,15 @@ static void send_wifi_form(page_t *p)
 {
     page_send(p,
         "<form class=card method=POST action=/save>"
-        "<label for=ss>Sit (vyber ze seznamu nebo napis)</label>"
-        "<input id=ss name=ssid autocomplete=off autocapitalize=none "
-        "autocorrect=off spellcheck=false>");
+        "<h2>1. Vyber sit</h2>"
+        "<p id=ld class=mut>Hledam okolni site, chvilku strpeni...</p>");
     // Sit se vybira klepnutim na tlacitko (datalist iOS Safari nenabidl).
     // SSID je v data atributu (HTML-escapovane), do JS se nevklada.
     int shown = 0;
 
+    // Sken v beznem rezimu odladi radio z kanalu AP - uz odeslany zacatek
+    // stranky (s hlaskou "Hledam...") by jinak dorazil az po skenu.
+    vTaskDelay(pdMS_TO_TICKS(300));
     // Blokujici scan; AP zustava (jsme v APSTA rezimu).
     wifi_scan_config_t scan_cfg = {0};
     if (esp_wifi_scan_start(&scan_cfg, true) == ESP_OK) {
@@ -673,9 +675,7 @@ static void send_wifi_form(page_t *p)
                 }
                 page_send(p, "<button type=button class=net data-s=\"");
                 page_send_esc(p, ssid);
-                page_send(p, "\" onclick=\"var s=document.getElementById('ss');"
-                              "s.value=this.dataset.s;"
-                              "document.getElementById('pw').focus()\">");
+                page_send(p, "\" onclick=\"pk(this)\">");
                 page_send_esc(p, ssid);
                 page_send(p, "</button>");
                 shown++;
@@ -683,17 +683,31 @@ static void send_wifi_form(page_t *p)
         }
     }
 
+    page_send(p, "<style>#ld{display:none}</style>");   // hledani skoncilo
     if (shown == 0) {
-        page_send(p, "<p class=mut>Zadna sit nenalezena - napis nazev rucne nebo "
-                      "nacti stranku znovu.</p>");
+        page_send(p, "<p class=mut>Zadna sit nenalezena - nacti stranku znovu nebo "
+                      "napis nazev site rucne nize.</p>");
+    } else {
+        page_send(p, "<p class=mut>Sit v seznamu neni? Napis jeji nazev rucne nize.</p>");
     }
     page_send(p,
+        // pk: oznaci vybranou sit, vyplni nazev a skoci na heslo. Rucni psani
+        // nazvu oznaceni zrusi (un).
+        "<script>function un(){document.querySelectorAll('.net.on').forEach("
+        "function(b){b.classList.remove('on')})}"
+        "function pk(b){un();b.classList.add('on');"
+        "document.getElementById('ss').value=b.dataset.s;"
+        "document.getElementById('pw').focus()}</script>"
+        "<h2>2. Prihlaseni</h2>"
+        "<label for=ss>Nazev site</label>"
+        "<input id=ss name=ssid autocomplete=off autocapitalize=none "
+        "autocorrect=off spellcheck=false oninput=un()>"
         "<label for=pw>Heslo</label>"
         "<input id=pw name=pass type=password autocomplete=off autocapitalize=none>"
         "<label class=c><input type=checkbox "
         "onclick=\"document.getElementById('pw').type=this.checked?'text':'password'\">"
         " Zobrazit heslo</label>"
-        "<button>Ulozit</button></form>");
+        "<button>Ulozit a pripojit</button></form>");
 }
 
 // Root: naskenuje okolni WiFi a nabidne SSID jako seznam (datalist) - uzivatel
