@@ -73,7 +73,7 @@ esp_err_t ui_init(bool left_handed)
     lv_obj_set_style_bg_color(s_main, lv_color_hex(0x080A16), LV_PART_MAIN);
 
     s_title = lv_label_create(s_main);
-    lv_label_set_text(s_title, "AI-NOTER");
+    lv_label_set_text(s_title, "InkScriptio Go");
     lv_obj_set_style_text_color(s_title, lv_color_white(), 0);
     lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, 24);
 
