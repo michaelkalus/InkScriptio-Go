@@ -86,7 +86,9 @@ bool net_hold_probe(net_hold_t *h, svc_err_class_t ec, int64_t now_us)
         case SVC_ERRC_TRANSPORT:
         case SVC_ERRC_TLS:
         case SVC_ERRC_HTTP_5XX:
-            h->disabled_until_us = now_us + s_to_us(HOLD_BASE_S);
+            // nic se nezjistilo: znovu za minutu. Jen nahravani - dotazy na stav
+            // maji vlastni limit a samy poznaji, ze API bezi.
+            h->upload_until_us = now_us + s_to_us(HOLD_BASE_S);
             return false;
         default:
             // 2xx = bezi; jine 4xx (napr. zruseny klic) = chybu nahlasi a

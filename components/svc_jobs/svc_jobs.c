@@ -595,7 +595,8 @@ static void schedule_after(const char *name, int64_t base_now, int ms)
 // ---------------- Scan pending (nejstarsich MAX_PENDING) ----------------
 
 // Naplni names[] az MAX_PENDING lexikograficky nejmensimi (=nejstarsimi) basenamy
-// *.wav bez .txt/.err, mimo s_active. total = celkovy pocet pending. Vraci n.
+// *.wav bez .txt/.err, mimo s_active. total = celkovy pocet pending. Vraci n,
+// -1 kdyz SD nejde cist.
 static int scan_pending(char names[][JOB_NAME_MAX], int *total)
 {
     int n = 0;
@@ -608,7 +609,7 @@ static int scan_pending(char names[][JOB_NAME_MAX], int *total)
         if (total != NULL) {
             *total = 0;
         }
-        return 0;
+        return -1;
     }
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
@@ -716,6 +717,17 @@ static void poll_failure(const char *name, const char *jobp, const char *errp,
 
 // ---------------- Jedna akce (upload NEBO jeden poll) ----------------
 
+// Uklid stareho .err (polozka presla v has_result() do RETRY). Az kdyz je znamy
+// vysledek pokusu - pri docasne prekazce (hold) se na SD nic nemeni. Selhani
+// unlinku je nefatalni, vyhodnoti se znovu pri dalsim scanu.
+static void clear_stale_err(const char *name, const char *errp)
+{
+    struct stat st;
+    if (stat(errp, &st) == 0 && unlink(errp) != 0) {
+        ESP_LOGW(TAG, "%s: stale .err unlink failed (errno=%d) - nechavam", name, errno);
+    }
+}
+
 // Vraci true, kdyz sahla na sit (worker pak drzi rozestup mezi dotazy).
 static bool step_one(const char *name)
 {
@@ -764,22 +776,10 @@ static bool step_one(const char *name)
         }
     }
 
-    // Uklid stale .err (mutace zamerne AZ TADY, ne v has_result/scanu): kdyz
-    // polozka presla z has_result() do RETRY, stary .err uz nema platit -
-    // novy pokus ho nahradi bud cerstvym .err, nebo .txt. Selhani unlinku je
-    // non-fatalni (idempotentni - znovu se vyhodnoti pri dalsim scanu).
-    struct stat est;
-    if (stat(errp, &est) == 0) {
-        if (unlink(errp) != 0) {
-            ESP_LOGW(TAG, "%s: stale .err unlink failed (errno=%d) - nechavam", name, errno);
-        }
-    }
-
     if (stale_job) {
         ESP_LOGW(TAG, "%s: .job %s -> re-upload", name,
                  jhas ? "z jineho serveru/API (origin_fp)" : "bez origin_fp (legacy)");
-        unlink(jobp);
-        id[0] = '\0';
+        id[0] = '\0';   // soubor prepise az vysledek uploadu (pri cekani zustane)
     }
 
     int64_t t = now_us();
@@ -798,8 +798,10 @@ static bool step_one(const char *name)
         svc_wifi_set_high_throughput(true);
         esp_err_t r = svc_inkscriptio_upload(wav, NULL, type_tag, newid, sizeof(newid), &ec);
         svc_wifi_set_high_throughput(false);
+        t = now_us();   // backoff az od konce uploadu (muze trvat minuty)
         if (r == ESP_OK) {
             net_hold_ok(&s_hold, true);
+            clear_stale_err(name, errp);
             // upload OK -> RESET attempts (poll faze ma cerstvy CAP)
             if (write_job(jobp, newid, 0) == ESP_OK) {
                 schedule_after(name, t, POLL_BASE_MS);   // pollni brzy
@@ -822,7 +824,7 @@ static bool step_one(const char *name)
             case JOB_ACT_DUPLICATE:
                 net_hold_ok(&s_hold, true);
                 ESP_LOGW(TAG, "%s: server nahravku uz ma pod jinym klicem - prepis je na webu", name);
-                write_err_and_cleanup(name, jobp, errp, ERR_CLASS_DUPLICATE, attempts + 1, now_us());
+                write_err_and_cleanup(name, jobp, errp, ERR_CLASS_DUPLICATE, attempts + 1, t);
                 break;
             case JOB_ACT_GIVE_UP:
                 attempts++;
@@ -830,6 +832,7 @@ static bool step_one(const char *name)
                 write_err_and_cleanup(name, jobp, errp, map_svc_err(ec), attempts, t);
                 break;
             default:
+                clear_stale_err(name, errp);
                 attempts++;
                 write_job(jobp, "", attempts);   // best-effort
                 schedule_after(name, t, job_backoff_ms(attempts, BACKOFF_BASE_MS, BACKOFF_CAP_MS));
@@ -847,11 +850,13 @@ static bool step_one(const char *name)
             net_hold_fail(&s_hold, ec, false, now_us());
             hold_item(name, false);
         } else {
+            clear_stale_err(name, errp);
             poll_failure(name, jobp, errp, id, attempts, t, map_svc_err(ec));
         }
         return true;
     }
     net_hold_ok(&s_hold, false);
+    clear_stale_err(name, errp);
     if (st == SVC_TRANSCRIBE_DONE) {
         struct stat stt;
         if (stat(txtp, &stt) == 0) {   // .txt realne existuje (i 0 bajtu = validni)
@@ -927,6 +932,11 @@ static void worker_task(void *arg)
 
         int total = 0;
         int n = scan_pending(s_names, &total);
+        if (n < 0) {
+            // SD docasne necitelna: nechat due-table (drzi i nezapsane duplicate)
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS));
+            continue;
+        }
         ui_set_pending(total);
         if (total > MAX_PENDING) {
             if (!warned_overflow) {

@@ -10,14 +10,15 @@ static const char *skip_ws(const char *p)
 }
 
 // p ukazuje za uvodni uvozovku. Vraci ukazatel na koncovou uvozovku, nebo NULL
-// kdyz string v bufferu nekonci.
+// kdyz string v bufferu nekonci nebo obsahuje syrovy ridici znak (neplatny JSON;
+// novy radek v job_id by rozbil radkovy format .job).
 static const char *string_end(const char *p)
 {
     while (*p != '"') {
         if (*p == '\\') {
             p++;
         }
-        if (*p == '\0') {
+        if ((unsigned char)*p < 0x20) {   // vc. NUL
             return NULL;
         }
         p++;

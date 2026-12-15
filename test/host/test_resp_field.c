@@ -39,6 +39,7 @@ int main(void)
     assert(!resp_top_string("{\"job_id\": 12}", "job_id", o, sizeof(o)));
     assert(!resp_top_string("{\"job_id\": null}", "job_id", o, sizeof(o)));
     assert(!resp_top_string("{\"job_id\": \"a\\nb\"}", "job_id", o, sizeof(o)));
+    assert(!resp_top_string("{\"job_id\": \"a\nb\"}", "job_id", o, sizeof(o)));   // syrovy ridici znak
     char s4[4];
     assert(!resp_top_string("{\"job_id\": \"abcd\"}", "job_id", s4, sizeof(s4)) && s4[0] == '\0');
     assert(resp_top_string("{\"job_id\": \"abc\"}", "job_id", s4, sizeof(s4)));

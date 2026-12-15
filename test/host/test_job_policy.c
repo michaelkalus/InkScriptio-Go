@@ -78,15 +78,17 @@ static void test_disabled(void)
     for (unsigned i = 0; i < sizeof(unk) / sizeof(unk[0]); i++) {
         assert(!net_hold_probe(&h, unk[i], S(1000)));
         assert(h.disabled && net_hold_until(&h, true, S(1000)) == S(1060));
+        assert(net_hold_until(&h, false, S(1000)) == 0);    // dotazy na stav neblokuje
     }
     // zapnuto -> nahravat
     assert(net_hold_probe(&h, SVC_ERRC_NONE, S(2000)));
     assert(!h.disabled && net_hold_until(&h, true, S(2000)) == 0);
-    net_hold_fail(&h, SVC_ERRC_API_DISABLED, true, 0);
-    assert(net_hold_until(&h, true, 0) == S(60));           // rada zacina znovu
+    net_hold_fail(&h, SVC_ERRC_API_DISABLED, true, S(2000));
+    assert(net_hold_until(&h, true, S(2000)) == S(2060));   // rada zacina znovu
 
     // zruseny klic: API bezi, chybu vyresi bezny upload s pocitanim pokusu
-    assert(net_hold_probe(&h, SVC_ERRC_HTTP_4XX, S(60)) && !h.disabled);
+    assert(net_hold_probe(&h, SVC_ERRC_HTTP_4XX, S(2060)) && !h.disabled);
+    h = (net_hold_t){0};
 
     // dotaz na stav prosel -> API je zapnute i pro nahravani
     net_hold_fail(&h, SVC_ERRC_API_DISABLED, false, 0);

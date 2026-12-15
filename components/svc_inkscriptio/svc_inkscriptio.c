@@ -395,6 +395,11 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
         return ESP_ERR_NO_MEM;
     }
     esp_http_client_handle_t c = esp_http_client_init(&hc);
+    if (c == NULL) {
+        fclose(f);
+        free(buf);
+        return ESP_ERR_NO_MEM;
+    }
     set_auth_header(c);
     esp_http_client_set_header(c, "Content-Type",
                                "multipart/form-data; boundary=" MULTIPART_BOUNDARY);
