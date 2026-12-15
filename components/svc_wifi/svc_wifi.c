@@ -632,36 +632,11 @@ static esp_err_t download_get_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
-// Root: naskenuje okolni WiFi a nabidne SSID jako seznam (datalist) - uzivatel
-// vybere nebo dopise skryte SSID a zada jen heslo.
-static esp_err_t root_get_handler(httpd_req_t *req)
+// Formular vyberu WiFi: naskenuje okolni site a nabidne je jako tlacitka.
+// Pouziva ho rezim nastaveni (AP) i stranka /wifi v beznem rezimu.
+static void send_wifi_form(page_t *p)
 {
-    page_t p;
-
-    // Pripojeno k WiFi (STA) -> home page (pod zamkem).
-    if (s_state != SVC_WIFI_PROVISIONING) {
-        if (!auth_ok(req)) {
-            return send_401(req);
-        }
-        char ip[16] = "?";
-        svc_wifi_get_ip(ip, sizeof(ip));
-        page_begin(&p, req, "AI-NOTER");
-        page_send(&p, "<div class=card>Pripojeno k WiFi<br><span class=mut>IP: ");
-        page_send(&p, ip);
-        page_send(&p,
-            "</span><br><a class=btn href=/recordings>Nahravky a prepisy</a> "
-            "<a class=btn href=/settings>Nastaveni</a></div>"
-            // Potvrzeni bez JS: tlacitko je az v rozbalenem <details>.
-            "<details class=card><summary>Zmenit WiFi</summary>"
-            "<p class=mut>Smaze ulozenou sit a restartuje zarizeni do rezimu "
-            "nastaveni.</p><form method=POST action=/reconfig>"
-            "<button class=sec>Smazat WiFi a restartovat</button></form></details>");
-        return page_end(&p);
-    }
-
-    // Provisioning (AP) -> scan okolnich siti + setup formular.
-    page_begin(&p, req, "AI-NOTER WiFi");
-    page_send(&p,
+    page_send(p,
         "<form class=card method=POST action=/save>"
         "<label for=ss>Sit (vyber ze seznamu nebo napis)</label>"
         "<input id=ss name=ssid autocomplete=off autocapitalize=none "
@@ -695,29 +670,57 @@ static esp_err_t root_get_handler(httpd_req_t *req)
                 if (dup) {
                     continue;
                 }
-                page_send(&p, "<button type=button class=net data-s=\"");
-                page_send_esc(&p, ssid);
-                page_send(&p, "\" onclick=\"var s=document.getElementById('ss');"
+                page_send(p, "<button type=button class=net data-s=\"");
+                page_send_esc(p, ssid);
+                page_send(p, "\" onclick=\"var s=document.getElementById('ss');"
                               "s.value=this.dataset.s;"
                               "document.getElementById('pw').focus()\">");
-                page_send_esc(&p, ssid);
-                page_send(&p, "</button>");
+                page_send_esc(p, ssid);
+                page_send(p, "</button>");
                 shown++;
             }
         }
     }
 
     if (shown == 0) {
-        page_send(&p, "<p class=mut>Zadna sit nenalezena - napis nazev rucne nebo "
+        page_send(p, "<p class=mut>Zadna sit nenalezena - napis nazev rucne nebo "
                       "nacti stranku znovu.</p>");
     }
-    page_send(&p,
+    page_send(p,
         "<label for=pw>Heslo</label>"
         "<input id=pw name=pass type=password autocomplete=off autocapitalize=none>"
         "<label class=c><input type=checkbox "
         "onclick=\"document.getElementById('pw').type=this.checked?'text':'password'\">"
         " Zobrazit heslo</label>"
         "<button>Ulozit</button></form>");
+}
+
+// Root: naskenuje okolni WiFi a nabidne SSID jako seznam (datalist) - uzivatel
+// vybere nebo dopise skryte SSID a zada jen heslo.
+static esp_err_t root_get_handler(httpd_req_t *req)
+{
+    page_t p;
+
+    // Pripojeno k WiFi (STA) -> home page (pod zamkem).
+    if (s_state != SVC_WIFI_PROVISIONING) {
+        if (!auth_ok(req)) {
+            return send_401(req);
+        }
+        char ip[16] = "?";
+        svc_wifi_get_ip(ip, sizeof(ip));
+        page_begin(&p, req, "AI-NOTER");
+        page_send(&p, "<div class=card>Pripojeno k WiFi<br><span class=mut>IP: ");
+        page_send(&p, ip);
+        page_send(&p,
+            "</span><br><a class=btn href=/recordings>Nahravky a prepisy</a> "
+            "<a class=btn href=/settings>Nastaveni</a> "
+            "<a class=btn href=/wifi>Zmenit WiFi</a></div>");
+        return page_end(&p);
+    }
+
+    // Provisioning (AP) -> scan okolnich siti + setup formular.
+    page_begin(&p, req, "AI-NOTER WiFi");
+    send_wifi_form(&p);
     return page_end(&p);
 }
 
@@ -1063,11 +1066,16 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
 
 static esp_err_t save_post_handler(httpd_req_t *req)
 {
-    // Jen v rezimu nastaveni (AP). V STA rezimu by jinak kdokoli v LAN mohl
-    // bez hesla prepsat ulozenou sit a restartovat zarizeni.
+    // V rezimu nastaveni (AP) bez hesla. V beznem rezimu jen prihlaseny uzivatel
+    // ze stranky portalu - jinak by kdokoli v LAN mohl prepsat ulozenou sit a
+    // restartovat zarizeni.
     if (s_state != SVC_WIFI_PROVISIONING) {
-        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, "not in setup mode");
-        return ESP_FAIL;
+        if (!auth_ok(req)) {
+            return send_401(req);
+        }
+        if (!same_origin(req)) {
+            return send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
+        }
     }
     // 640 B: SSID(32) + heslo(64) po URL-encode (%xx = 3 B/znak) se do 255 nevejde.
     char buf[640];
@@ -1173,6 +1181,35 @@ static esp_err_t reconfig_post_handler(httpd_req_t *req)
     return sent;
 }
 
+// Zmena WiFi v beznem rezimu: vyber site ze seznamu + heslo -> /save -> restart.
+static esp_err_t wifi_get_handler(httpd_req_t *req)
+{
+    page_t p;
+    if (s_state == SVC_WIFI_PROVISIONING) {
+        return root_get_handler(req);   // v rezimu nastaveni je formular na "/"
+    }
+    if (!auth_ok(req)) {
+        return send_401(req);
+    }
+    page_begin(&p, req, "Zmena WiFi");
+    page_send(&p, "<p><a href=/>&larr; Zpet</a></p>"
+                  "<p class=mut>Po ulozeni se zarizeni restartuje a pripoji k vybrane "
+                  "siti. Kdyz se pripojeni nepovede (spatne heslo, sit mimo dosah), "
+                  "spusti rezim nastaveni - sit " SVC_WIFI_AP_SSID ".</p>");
+    if (access(SVC_WIFI_CONFIG_FILE, F_OK) == 0) {
+        page_send(&p, "<p class=mut><b>Pozor:</b> na karte je wifi.txt - sit z nej ma "
+                      "pri startu prednost pred siti ulozenou zde.</p>");
+    }
+    send_wifi_form(&p);
+    // Potvrzeni bez JS: tlacitko je az v rozbalenem <details>.
+    page_send(&p,
+        "<details class=card><summary>Jen smazat ulozenou sit</summary>"
+        "<p class=mut>Smaze ulozenou sit a restartuje zarizeni do rezimu "
+        "nastaveni.</p><form method=POST action=/reconfig>"
+        "<button class=sec>Smazat WiFi a restartovat</button></form></details>");
+    return page_end(&p);
+}
+
 // ---------------- Captive portal (jen rezim nastaveni) ----------------
 
 // Neznama adresa v rezimu nastaveni = test pripojeni telefonu/pocitace
@@ -1235,6 +1272,7 @@ static void start_httpd(void)
         return;
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.max_uri_handlers = 12;
     cfg.stack_size = 8192;   // root handler ma na stacku ~1,6 kB scan bufferu
     if (httpd_start(&s_httpd, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "httpd_start failed");
@@ -1247,8 +1285,9 @@ static void start_httpd(void)
     httpd_uri_t rec      = { .uri = "/rec",        .method = HTTP_GET,  .handler = download_get_handler };
     httpd_uri_t set_get  = { .uri = "/settings",   .method = HTTP_GET,  .handler = settings_get_handler };
     httpd_uri_t set_post = { .uri = "/settings",   .method = HTTP_POST, .handler = settings_post_handler };
-    const httpd_uri_t *all[] = { &root, &save, &reconfig, &recs, &rec, &set_get, &set_post };
-    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {   // limit serveru je 8
+    httpd_uri_t wifi     = { .uri = "/wifi",       .method = HTTP_GET,  .handler = wifi_get_handler };
+    const httpd_uri_t *all[] = { &root, &save, &reconfig, &recs, &rec, &set_get, &set_post, &wifi };
+    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {   // limit: cfg.max_uri_handlers
         if (httpd_register_uri_handler(s_httpd, all[i]) != ESP_OK) {
             ESP_LOGE(TAG, "registrace %s selhala", all[i]->uri);
         }
