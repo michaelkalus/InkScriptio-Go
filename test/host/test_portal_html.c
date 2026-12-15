@@ -114,8 +114,48 @@ static void test_css(void)
     assert(strstr(portal_html_css, "prefers-color-scheme:dark") != NULL);
 }
 
+static void test_dns(void)
+{
+    // dotaz A na captive.apple.com, RD=1
+    static const uint8_t q[] = {
+        0x12, 0x34, 0x01, 0x00, 0, 1, 0, 0, 0, 0, 0, 0,
+        7, 'c','a','p','t','i','v','e', 5, 'a','p','p','l','e', 3, 'c','o','m', 0,
+        0, 1, 0, 1 };
+    static const uint8_t ip[4] = { 192, 168, 4, 1 };
+    uint8_t out[128];
+    int n = portal_dns_reply(q, sizeof(q), ip, out, sizeof(out));
+    assert(n == (int)sizeof(q) + 16);
+    assert(out[0] == 0x12 && out[1] == 0x34 && out[2] == 0x85 && out[3] == 0x80);
+    assert(out[5] == 1 && out[7] == 1);
+    assert(memcmp(out + 12, q + 12, sizeof(q) - 12) == 0);
+    assert(out[sizeof(q)] == 0xC0 && out[sizeof(q) + 1] == 0x0C);
+    assert(memcmp(out + n - 4, ip, 4) == 0 && out[n - 5] == 4);
+    // AAAA -> prazdna odpoved
+    uint8_t q6[sizeof(q)];
+    memcpy(q6, q, sizeof(q));
+    q6[sizeof(q) - 3] = 28;
+    n = portal_dns_reply(q6, sizeof(q6), ip, out, sizeof(out));
+    assert(n == (int)sizeof(q6) && out[7] == 0 && (out[2] & 0x80));
+    // maly buffer, useknuty dotaz, odpoved misto dotazu, 2 otazky, komprese
+    assert(portal_dns_reply(q, sizeof(q), ip, out, sizeof(q) + 15) == -1);
+    for (size_t l = 0; l < sizeof(q); l++) {
+        assert(portal_dns_reply(q, l, ip, out, sizeof(out)) == -1);
+    }
+    memcpy(q6, q, sizeof(q)); q6[2] = 0x81;
+    assert(portal_dns_reply(q6, sizeof(q6), ip, out, sizeof(out)) == -1);
+    memcpy(q6, q, sizeof(q)); q6[5] = 2;
+    assert(portal_dns_reply(q6, sizeof(q6), ip, out, sizeof(out)) == -1);
+    memcpy(q6, q, sizeof(q)); q6[12] = 0xC0;
+    assert(portal_dns_reply(q6, sizeof(q6), ip, out, sizeof(out)) == -1);
+    // label presahujici konec
+    memcpy(q6, q, sizeof(q)); q6[12] = 63;
+    assert(portal_dns_reply(q6, sizeof(q6), ip, out, sizeof(out)) == -1);
+    assert(portal_dns_reply(NULL, 40, ip, out, sizeof(out)) == -1);
+}
+
 int main(void)
 {
+    test_dns();
     test_escape();
     test_escape_bounds();
     test_size();
