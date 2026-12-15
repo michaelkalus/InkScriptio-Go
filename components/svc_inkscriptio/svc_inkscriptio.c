@@ -465,6 +465,11 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     int64_t t_send = esp_timer_get_time();
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "http open failed: %s", esp_err_to_name(err));
+        // Diagnostika: selhani handshake byva nedostatek souvisle interni RAM.
+        ESP_LOGW(TAG, "heap: int free %u, nejvetsi blok %u, spiram free %u",
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
         set_transport_err_class(err_class, err);
         fclose(f);
         free(buf);
