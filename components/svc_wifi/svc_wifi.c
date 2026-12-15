@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include <time.h>
 #include "mbedtls/base64.h"
 #include "freertos/FreeRTOS.h"
@@ -344,7 +345,7 @@ static bool auth_ok(httpd_req_t *req)
 static esp_err_t send_401(httpd_req_t *req)
 {
     httpd_resp_set_status(req, "401 Unauthorized");
-    httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"AI-NOTER\"");
+    httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"InkScriptio Go\"");
     httpd_resp_sendstr(req, "Auth required");
     return ESP_OK;
 }
@@ -408,7 +409,7 @@ static esp_err_t page_end(page_t *p)
 static esp_err_t send_message_page(httpd_req_t *req, const char *text)
 {
     page_t p;
-    page_begin(&p, req, "AI-NOTER");
+    page_begin(&p, req, "InkScriptio Go");
     page_send(&p, "<div class=card>");
     page_send(&p, text);
     page_send(&p, "</div>");
@@ -708,7 +709,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         }
         char ip[16] = "?";
         svc_wifi_get_ip(ip, sizeof(ip));
-        page_begin(&p, req, "AI-NOTER");
+        page_begin(&p, req, "InkScriptio Go");
         page_send(&p, "<div class=card>Pripojeno k WiFi<br><span class=mut>IP: ");
         page_send(&p, ip);
         page_send(&p,
@@ -719,7 +720,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
     }
 
     // Provisioning (AP) -> scan okolnich siti + setup formular.
-    page_begin(&p, req, "AI-NOTER WiFi");
+    page_begin(&p, req, "InkScriptio Go - WiFi");
     send_wifi_form(&p);
     return page_end(&p);
 }

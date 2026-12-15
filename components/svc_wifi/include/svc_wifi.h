@@ -1,7 +1,7 @@
 // svc_wifi - WiFi manager (STA + provisioning pres SoftAP web portal)
 //
 // Pri startu se pokusi pripojit z credentials ulozenych v NVS. Pokud nejsou
-// nebo se pripojeni nepodari, rozjede AP "AI-NOTER-SETUP" + web formular na
+// nebo se pripojeni nepodari, rozjede AP "InkScriptio-Go-Setup" + web formular na
 // http://192.168.4.1 pro zadani SSID/hesla (ulozi do NVS, restartuje).
 #pragma once
 
@@ -20,7 +20,7 @@
 
 // SoftAP provisioning portal - nazev a heslo (WPA2, min 8 znaku).
 // Zobrazuje se na displeji v setup rezimu, at je uzivatel vidi.
-#define SVC_WIFI_AP_SSID       "AI-NOTER-SETUP"
+#define SVC_WIFI_AP_SSID       "InkScriptio-Go-Setup"
 #define SVC_WIFI_AP_PASS       "noter1234"
 
 #ifdef __cplusplus
