@@ -38,6 +38,11 @@ static bool cali_init(adc_unit_t unit, adc_channel_t ch, adc_atten_t atten)
     return true;
 }
 
+bool hal_power_woke_by_button(void)
+{
+    return esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1;
+}
+
 esp_err_t hal_power_init(void)
 {
     // charging status vstup (pull-up, aktivni v nule)
