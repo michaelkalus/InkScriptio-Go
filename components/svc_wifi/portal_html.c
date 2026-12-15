@@ -133,4 +133,53 @@ const char portal_html_css[] =
     "background:var(--acc);color:var(--card);text-decoration:none;"
     "cursor:pointer}"
     "button.sec{background:none;color:var(--bad);"
-    "border:1px solid var(--line)}";
+    "border:1px solid var(--line)}"
+    "button.net{display:block;width:100%;margin:.35rem 0 0;text-align:left;"
+    "background:var(--bg);color:var(--fg);border:1px solid var(--line);"
+    "font-weight:400;overflow-wrap:anywhere}";
+
+int portal_dns_reply(const uint8_t *q, size_t qlen, const uint8_t ip[4],
+                     uint8_t *out, size_t cap)
+{
+    // Hlavicka 12 B: jen bezny dotaz (QR=0, opcode 0) s prave jednou otazkou.
+    if (q == NULL || out == NULL || ip == NULL || qlen < 12 + 5) {
+        return -1;
+    }
+    if ((q[2] & 0xF8) != 0 || q[4] != 0 || q[5] != 1) {
+        return -1;
+    }
+    // Jmeno: posloupnost labelu (delka 1-63 + data) ukoncena 0. Komprese
+    // (0xC0) se v dotazu nevyskytuje -> odmitnout.
+    size_t i = 12;
+    while (i < qlen && q[i] != 0) {
+        if (q[i] > 63) {
+            return -1;
+        }
+        i += (size_t)q[i] + 1;
+    }
+    if (i + 5 > qlen) {          // 0 + QTYPE(2) + QCLASS(2)
+        return -1;
+    }
+    size_t qend = i + 5;
+    bool is_a = q[i + 1] == 0 && q[i + 2] == 1 && q[i + 3] == 0 && q[i + 4] == 1;
+    size_t need = qend + (is_a ? 16 : 0);
+    if (need > cap) {
+        return -1;
+    }
+    memcpy(out, q, qend);
+    out[2] = (uint8_t)(0x84 | (q[2] & 0x01));   // QR, AA, zachovat RD
+    out[3] = 0x80;                              // RA, RCODE 0
+    out[6] = 0; out[7] = (uint8_t)(is_a ? 1 : 0);   // ANCOUNT
+    out[8] = out[9] = out[10] = out[11] = 0;        // NSCOUNT, ARCOUNT
+    if (is_a) {
+        static const uint8_t ans[12] = {
+            0xC0, 0x0C,             // ukazatel na jmeno v otazce
+            0x00, 0x01, 0x00, 0x01, // A, IN
+            0x00, 0x00, 0x00, 0x0A, // TTL 10 s (po opusteni AP se nesmi drzet)
+            0x00, 0x04,
+        };
+        memcpy(out + qend, ans, sizeof(ans));
+        memcpy(out + qend + sizeof(ans), ip, 4);
+    }
+    return (int)need;
+}

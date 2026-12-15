@@ -22,6 +22,7 @@
 #include "esp_system.h"
 #include "nvs.h"
 #include "esp_log.h"
+#include "lwip/sockets.h"
 
 static const char *TAG = "svc_wifi";
 
@@ -662,9 +663,12 @@ static esp_err_t root_get_handler(httpd_req_t *req)
     page_begin(&p, req, "AI-NOTER WiFi");
     page_send(&p,
         "<form class=card method=POST action=/save>"
-        "<label for=ss>Sit (vyber nebo dopis)</label>"
-        "<input id=ss name=ssid list=nets autocomplete=off autocapitalize=none>"
-        "<datalist id=nets>");
+        "<label for=ss>Sit (vyber ze seznamu nebo napis)</label>"
+        "<input id=ss name=ssid autocomplete=off autocapitalize=none "
+        "autocorrect=off spellcheck=false>");
+    // Sit se vybira klepnutim na tlacitko (datalist iOS Safari nenabidl).
+    // SSID je v data atributu (HTML-escapovane), do JS se nevklada.
+    int shown = 0;
 
     // Blokujici scan; AP zustava (jsme v APSTA rezimu).
     wifi_scan_config_t scan_cfg = {0};
@@ -684,15 +688,30 @@ static esp_err_t root_get_handler(httpd_req_t *req)
                 char ssid[33];
                 memcpy(ssid, recs[i].ssid, 32);
                 ssid[32] = '\0';
-                page_send(&p, "<option value=\"");
+                bool dup = false;   // stejne SSID z vice AP jen jednou
+                for (int j = 0; j < i && !dup; j++) {
+                    dup = memcmp(recs[j].ssid, recs[i].ssid, 32) == 0;
+                }
+                if (dup) {
+                    continue;
+                }
+                page_send(&p, "<button type=button class=net data-s=\"");
                 page_send_esc(&p, ssid);
-                page_send(&p, "\">");
+                page_send(&p, "\" onclick=\"var s=document.getElementById('ss');"
+                              "s.value=this.dataset.s;"
+                              "document.getElementById('pw').focus()\">");
+                page_send_esc(&p, ssid);
+                page_send(&p, "</button>");
+                shown++;
             }
         }
     }
 
+    if (shown == 0) {
+        page_send(&p, "<p class=mut>Zadna sit nenalezena - napis nazev rucne nebo "
+                      "nacti stranku znovu.</p>");
+    }
     page_send(&p,
-        "</datalist>"
         "<label for=pw>Heslo</label>"
         "<input id=pw name=pass type=password autocomplete=off autocapitalize=none>"
         "<label class=c><input type=checkbox "
@@ -1154,6 +1173,62 @@ static esp_err_t reconfig_post_handler(httpd_req_t *req)
     return sent;
 }
 
+// ---------------- Captive portal (jen rezim nastaveni) ----------------
+
+// Neznama adresa v rezimu nastaveni = test pripojeni telefonu/pocitace
+// (captive.apple.com/hotspot-detect.html, /generate_204...). Presmerovani na
+// portal jim rekne "tady je prihlasovaci stranka" a system ji sam otevre.
+static esp_err_t captive_404_handler(httpd_req_t *req, httpd_err_code_t err)
+{
+    (void)err;
+    if (s_state != SVC_WIFI_PROVISIONING) {
+        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "not found");
+    }
+    httpd_resp_set_status(req, "302 Found");
+    httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return httpd_resp_send(req, "Otevri http://192.168.4.1/", HTTPD_RESP_USE_STRLEN);
+}
+
+// DNS na AP: na kazdy dotaz A odpovi adresou zarizeni (klienti dostanou AP
+// jako DNS server z DHCP). Bezi jen v rezimu nastaveni; ten konci restartem,
+// takze task nema ukonceni.
+static void captive_dns_task(void *arg)
+{
+    (void)arg;
+    static const uint8_t ip[4] = { 192, 168, 4, 1 };
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    struct sockaddr_in addr = {
+        .sin_family = AF_INET,
+        .sin_port = htons(53),
+        .sin_addr.s_addr = htonl(INADDR_ANY),
+    };
+    if (sock < 0 || bind(sock, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
+        ESP_LOGE(TAG, "captive dns: socket/bind selhal");
+        if (sock >= 0) {
+            close(sock);
+        }
+        vTaskDelete(NULL);
+        return;
+    }
+    ESP_LOGI(TAG, "captive dns bezi");
+    static uint8_t q[256];
+    static uint8_t r[272];
+    for (;;) {
+        struct sockaddr_in from;
+        socklen_t flen = sizeof(from);
+        int n = recvfrom(sock, q, sizeof(q), 0, (struct sockaddr *)&from, &flen);
+        if (n <= 0) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            continue;
+        }
+        int rn = portal_dns_reply(q, (size_t)n, ip, r, sizeof(r));
+        if (rn > 0) {
+            sendto(sock, r, (size_t)rn, 0, (struct sockaddr *)&from, flen);
+        }
+    }
+}
+
 static void start_httpd(void)
 {
     if (s_httpd != NULL) {   // idempotentni - bezi v STA i portal rezimu
@@ -1222,6 +1297,13 @@ esp_err_t svc_wifi_start_portal(void)
     s_started = true;
 
     start_httpd();
+    if (s_httpd != NULL) {
+        httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, captive_404_handler);
+    }
+    static bool s_dns_started = false;
+    if (!s_dns_started) {
+        s_dns_started = xTaskCreate(captive_dns_task, "captive_dns", 3072, NULL, 4, NULL) == pdPASS;
+    }
     ESP_LOGI(TAG, "provisioning portal: connect to '%s' (heslo %s), open http://192.168.4.1",
              SVC_WIFI_AP_SSID, SVC_WIFI_AP_PASS);
     return ESP_OK;
