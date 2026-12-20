@@ -728,8 +728,8 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         page_send(&p, ip);
         page_send(&p,
             "</span><br><a class=btn href=/recordings>Nahravky a prepisy</a> "
-            "<a class=btn href=/settings>Nastaveni</a> "
-            "<a class=btn href=/wifi>Zmenit WiFi</a></div>");
+            "<a class="btn q" href=/settings>Nastaveni</a> "
+            "<a class="btn q" href=/wifi>Zmenit WiFi</a></div>");
         return page_end(&p);
     }
 

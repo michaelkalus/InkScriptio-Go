@@ -1,8 +1,7 @@
 // ui_browse - browse obrazovky (MENU / LIST / DETAIL) na vlastnim screenu s_scr
 // (T5b). Vola je jen mode_tasks task. Objekty se vytvori jednou pri prvnim
-// pouziti (LVGL heap 32 KB) a pak se jen prepisuji. Text prepisu pouziva vlastni
-// font s Latin Extended-A (vestaveny Montserrat nema diakritiku), symboly
-// LV_SYMBOL_* pres fallback na vestaveny font.
+// pouziti (LVGL heap 32 KB) a pak se jen prepisuji. Vzhled (barvy, fonty IBM Plex
+// s Latin Extended-A, rozmery) je z ui_theme.h = design system InkScriptio Go.
 #include "ui.h"
 
 #include <stdio.h>
@@ -10,31 +9,25 @@
 #include "esp_lvgl_port.h"
 #include "esp_log.h"
 #include "lvgl.h"
+#include "ui_theme.h"
 
 static const char *TAG = "ui_browse";
 
-LV_FONT_DECLARE(ui_font_text_14);
-
 #define LOCK_MS  100
-#define SCR_W    240
-#define SCR_H    240
-#define TITLE_H  26
-#define ROW_H    30
-#define PAD      6
+#define SCR_W    GO_SCR_W
+#define SCR_H    GO_SCR_H
+#define TITLE_H  GO_TITLE_H
+#define ROW_H    GO_ROW_H
+#define PAD      GO_ROW_PAD
 
-#define COL_BG      0x080A16
-#define COL_TEXT    0xFFFFFF
-#define COL_DIM     0x9EC8FF
-#define COL_SEL_BG  0x1E2A4A
-#define COL_DONE    0x3CC864
-#define COL_PENDING 0xE6DC3C
-#define COL_ERROR   0xFF4040
+_Static_assert(TITLE_H + UI_LIST_ROWS * ROW_H <= SCR_H, "seznam se nevejde na displej");
 
-static lv_font_t s_font;   // mutable kopie const ui_font_text_14 (kvuli .fallback)
 static lv_obj_t *s_scr;
+static lv_obj_t *s_title_bar;
 static lv_obj_t *s_title;
 static lv_obj_t *s_list;
 static lv_obj_t *s_row[UI_LIST_ROWS];
+static lv_obj_t *s_row_edge[UI_LIST_ROWS];   // pruh vlevo = "tady jsi"
 static lv_obj_t *s_row_icon[UI_LIST_ROWS];
 static lv_obj_t *s_row_name[UI_LIST_ROWS];
 static lv_obj_t *s_row_date[UI_LIST_ROWS];
@@ -51,10 +44,10 @@ static lv_obj_t *plain_box(lv_obj_t *parent)
     return o;
 }
 
-static lv_obj_t *text_label(lv_obj_t *parent, uint32_t color)
+static lv_obj_t *text_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
 {
     lv_obj_t *l = lv_label_create(parent);
-    lv_obj_set_style_text_font(l, &s_font, 0);
+    lv_obj_set_style_text_font(l, font, 0);
     lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
     lv_label_set_text(l, "");
     return l;
@@ -66,17 +59,20 @@ static void ensure_screen(void)
     if (s_scr != NULL) {
         return;
     }
-    s_font = ui_font_text_14;
-    s_font.fallback = &lv_font_montserrat_14;   // LV_SYMBOL_* glyfy
-
     s_scr = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(s_scr, lv_color_hex(COL_BG), 0);
+    lv_obj_set_style_bg_color(s_scr, lv_color_hex(GO_BG), 0);
     lv_obj_clear_flag(s_scr, LV_OBJ_FLAG_SCROLLABLE);
 
-    s_title = text_label(s_scr, COL_DIM);
+    s_title_bar = plain_box(s_scr);
+    lv_obj_set_pos(s_title_bar, 0, 0);
+    lv_obj_set_size(s_title_bar, SCR_W, TITLE_H);
+    lv_obj_set_style_bg_color(s_title_bar, lv_color_hex(GO_RAISED), 0);
+    lv_obj_set_style_bg_opa(s_title_bar, LV_OPA_COVER, 0);
+
+    s_title = text_label(s_title_bar, go_font_title, GO_TEXT);
     lv_label_set_long_mode(s_title, LV_LABEL_LONG_DOT);
     lv_obj_set_width(s_title, SCR_W - 2 * PAD);
-    lv_obj_set_pos(s_title, PAD, 5);
+    lv_obj_align(s_title, LV_ALIGN_LEFT_MID, PAD, 0);
 
     s_list = plain_box(s_scr);
     lv_obj_set_pos(s_list, 0, TITLE_H);
@@ -85,16 +81,22 @@ static void ensure_screen(void)
         s_row[i] = plain_box(s_list);
         lv_obj_set_pos(s_row[i], 0, i * ROW_H);
         lv_obj_set_size(s_row[i], SCR_W, ROW_H);
-        lv_obj_set_style_bg_color(s_row[i], lv_color_hex(COL_SEL_BG), 0);
+        lv_obj_set_style_bg_color(s_row[i], lv_color_hex(GO_SELECT), 0);
         lv_obj_set_style_bg_opa(s_row[i], LV_OPA_TRANSP, 0);
-        s_row_icon[i] = text_label(s_row[i], COL_TEXT);
+        s_row_edge[i] = plain_box(s_row[i]);
+        lv_obj_set_pos(s_row_edge[i], 0, 0);
+        lv_obj_set_size(s_row_edge[i], GO_SELECT_EDGE_W, ROW_H);
+        lv_obj_set_style_bg_color(s_row_edge[i], lv_color_hex(GO_SELECT_EDGE), 0);
+        lv_obj_set_style_bg_opa(s_row_edge[i], LV_OPA_COVER, 0);
+        lv_obj_add_flag(s_row_edge[i], LV_OBJ_FLAG_HIDDEN);
+        s_row_icon[i] = text_label(s_row[i], go_font_text, GO_TEXT);
         lv_obj_align(s_row_icon[i], LV_ALIGN_LEFT_MID, PAD, 0);
-        s_row_name[i] = text_label(s_row[i], COL_TEXT);
-        lv_obj_align(s_row_name[i], LV_ALIGN_LEFT_MID, 30, 0);
-        s_row_date[i] = text_label(s_row[i], COL_DIM);
+        s_row_name[i] = text_label(s_row[i], go_font_text, GO_TEXT);
+        lv_obj_align(s_row_name[i], LV_ALIGN_LEFT_MID, PAD + GO_ICON_W + GO_ICON_GAP, 0);
+        s_row_date[i] = text_label(s_row[i], go_font_mono, GO_MUTED);
         lv_obj_align(s_row_date[i], LV_ALIGN_RIGHT_MID, -PAD, 0);
     }
-    s_empty = text_label(s_list, COL_DIM);
+    s_empty = text_label(s_list, go_font_text, GO_MUTED);
     lv_obj_align(s_empty, LV_ALIGN_CENTER, 0, 0);
 
     s_det = lv_obj_create(s_scr);   // theme styl ponechan kvuli scrollbaru
@@ -107,10 +109,11 @@ static void ensure_screen(void)
     lv_obj_set_flex_flow(s_det, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_scroll_dir(s_det, LV_DIR_VER);
     lv_obj_set_scrollbar_mode(s_det, LV_SCROLLBAR_MODE_AUTO);
-    s_det_text = text_label(s_det, COL_TEXT);
+    lv_obj_set_style_bg_color(s_det, lv_color_hex(GO_SELECT_EDGE), LV_PART_SCROLLBAR);
+    s_det_text = text_label(s_det, go_font_text, GO_TEXT);
     lv_label_set_long_mode(s_det_text, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(s_det_text, lv_pct(100));
-    s_det_end = text_label(s_det, COL_DIM);
+    s_det_end = text_label(s_det, go_font_text, GO_MUTED);
     lv_obj_add_flag(s_det_end, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_det, LV_OBJ_FLAG_HIDDEN);
 
@@ -151,9 +154,9 @@ static const char *state_sym(ui_item_state_t s)
 static uint32_t state_col(ui_item_state_t s)
 {
     switch (s) {
-    case UI_ITEM_DONE:  return COL_DONE;
-    case UI_ITEM_ERROR: return COL_ERROR;
-    default:            return COL_PENDING;
+    case UI_ITEM_DONE:  return GO_OK;
+    case UI_ITEM_ERROR: return GO_REC;
+    default:            return GO_WAIT;
     }
 }
 
@@ -166,6 +169,13 @@ static void set_row(int i, const char *icon, uint32_t icon_col, const char *name
     lv_label_set_text(s_row_name[i], name);
     lv_label_set_text(s_row_date[i], date);
     lv_obj_set_style_bg_opa(s_row[i], selected ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+    if (selected) {
+        lv_obj_clear_flag(s_row_edge[i], LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(s_row_edge[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    // Na vybranem radku (GO_SELECT) ma GO_MUTED malo kontrastu -> GO_TEXT_2.
+    lv_obj_set_style_text_color(s_row_date[i], lv_color_hex(selected ? GO_TEXT_2 : GO_MUTED), 0);
 }
 
 bool ui_show_menu(const char *const *items, int count, int selected)
@@ -182,7 +192,7 @@ bool ui_show_menu(const char *const *items, int count, int selected)
             lv_obj_add_flag(s_row[i], LV_OBJ_FLAG_HIDDEN);
             continue;
         }
-        set_row(i, i == selected ? LV_SYMBOL_RIGHT : "", COL_TEXT, items[i], "", i == selected);
+        set_row(i, i == selected ? LV_SYMBOL_RIGHT : "", GO_TEXT, items[i], "", i == selected);
     }
     show_screen();
     lvgl_port_unlock();
@@ -254,7 +264,7 @@ bool ui_browse_detail_show_page(const char *title, ui_item_state_t state, bool w
     }
     ensure_screen();
     set_detail_title(title, state, worker_busy);
-    set_detail_text(page, COL_TEXT);
+    set_detail_text(page, GO_TEXT);
     show_screen();
     lv_mem_monitor_t mon;
     lv_mem_monitor(&mon);
@@ -271,7 +281,7 @@ bool ui_browse_detail_show_msg(const char *title, ui_item_state_t state, const c
     }
     ensure_screen();
     set_detail_title(title, state, false);
-    set_detail_text(msg, COL_DIM);
+    set_detail_text(msg, GO_MUTED);
     show_screen();
     lvgl_port_unlock();
     return true;
@@ -304,7 +314,7 @@ ui_scroll_res_t ui_browse_detail_scroll_down(void)
         lv_obj_update_layout(s_det);
         lv_coord_t bottom = lv_obj_get_scroll_bottom(s_det);
         if (bottom > 0) {
-            lv_coord_t step = lv_obj_get_content_height(s_det) - lv_font_get_line_height(&s_font);
+            lv_coord_t step = lv_obj_get_content_height(s_det) - lv_font_get_line_height(go_font_text);
             if (step < 1) {
                 step = 1;
             }

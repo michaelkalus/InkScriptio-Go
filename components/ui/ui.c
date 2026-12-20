@@ -1,6 +1,7 @@
 #include "ui.h"
 
 #include <stdio.h>
+#include <string.h>
 #include "esp_lvgl_port.h"
 #include "lvgl.h"
 #include "esp_log.h"
@@ -8,6 +9,7 @@
 #include "esp_check.h"
 
 #include "hal_display.h"
+#include "ui_theme.h"
 
 static const char *TAG = "ui";
 
@@ -24,6 +26,49 @@ static lv_obj_t *s_queue = NULL;     // pocet cekajicich na prepis (fronta)
 static lv_obj_t *s_mode = NULL;      // titulek rezimu (MEETING/UKOLY)
 static lv_obj_t *s_net = NULL;
 static lv_obj_t *s_bat = NULL;
+static lv_obj_t *s_rec_dot = NULL;   // blikajici tecka u REC
+static lv_obj_t *s_timer = NULL;     // velky cas nahravani
+
+// Svisle pozice (od horniho okraje) - viz design system, InkScriptio Go.
+#define Y_TITLE     84
+#define Y_REC       64
+#define Y_TIMER     96
+#define Y_ACTIVITY  144
+#define REC_DOT_D   10
+#define REC_DOT_GAP 6
+#define QUEUE_W     48    // misto pro frontu vpravo dole
+#define BAT_LOW_PCT 15
+
+static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, uint32_t color)
+{
+    lv_obj_t *l = lv_label_create(parent);
+    lv_obj_set_style_text_font(l, font, 0);
+    lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
+    lv_label_set_text(l, "");
+    return l;
+}
+
+// Barva stavoveho textu podle vyznamu (texty posila svc_jobs / main).
+static uint32_t activity_color(const char *text)
+{
+    if (strcmp(text, "HOTOVO") == 0) {
+        return GO_OK;
+    }
+    if (strcmp(text, "CHYBA") == 0 || strcmp(text, "MODE ERR") == 0 ||
+        strcmp(text, "PLNO") == 0 || strcmp(text, "NET?") == 0) {
+        return GO_REC;
+    }
+    return GO_WAIT;   // UPLOAD, PREPIS, BUSY
+}
+
+static const char *battery_symbol(int pct)
+{
+    if (pct >= 90) return LV_SYMBOL_BATTERY_FULL;
+    if (pct >= 65) return LV_SYMBOL_BATTERY_3;
+    if (pct >= 40) return LV_SYMBOL_BATTERY_2;
+    if (pct >= BAT_LOW_PCT) return LV_SYMBOL_BATTERY_1;
+    return LV_SYMBOL_BATTERY_EMPTY;
+}
 
 // Po uplynuti splashe prepni na status obrazovku (bezi v LVGL tasku).
 static void splash_done_cb(lv_timer_t *t)
@@ -74,52 +119,65 @@ esp_err_t ui_init(bool left_handed)
 
     lvgl_port_lock(0);
 
+    ui_theme_init();
+
     // --- Status obrazovka (zobrazi se po splashi) ---
+    // Poradi dulezitosti (design system, InkScriptio Go): stav nahravani >
+    // cas > fronta a sit > baterie. Pri nahravani ma obrazovku REC + cas.
     s_main = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(s_main, lv_color_hex(0x080A16), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_main, lv_color_hex(GO_BG), LV_PART_MAIN);
+    lv_obj_clear_flag(s_main, LV_OBJ_FLAG_SCROLLABLE);
 
-    s_title = lv_label_create(s_main);
+    // Horni radek: rezim vlevo, baterie vpravo.
+    s_mode = make_label(s_main, go_font_text, GO_TEXT_2);
+    lv_obj_align(s_mode, LV_ALIGN_TOP_LEFT, GO_INSET, GO_INSET);
+
+    s_bat = make_label(s_main, go_font_mono, GO_MUTED);
+    lv_obj_align(s_bat, LV_ALIGN_TOP_RIGHT, -GO_INSET, GO_INSET);
+
+    // Klid: nazev produktu.
+    s_title = make_label(s_main, go_font_title, GO_TEXT_2);
     lv_label_set_text(s_title, "InkScriptio Go");
-    lv_obj_set_style_text_color(s_title, lv_color_white(), 0);
-    lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, 24);
+    lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, Y_TITLE);
 
-    s_rec = lv_label_create(s_main);
-    lv_label_set_text(s_rec, "");
-    lv_obj_set_style_text_color(s_rec, lv_color_hex(0xFF4040), 0);
-    lv_obj_align(s_rec, LV_ALIGN_CENTER, 0, -6);
+    // Nahravani: tecka + REC, pod tim velky cas. Skryte, dokud se nenahrava.
+    s_rec = make_label(s_main, go_font_title, GO_REC);
+    lv_label_set_text(s_rec, "REC");
+    lv_obj_align(s_rec, LV_ALIGN_TOP_MID, (REC_DOT_D + REC_DOT_GAP) / 2, Y_REC);
+    lv_obj_add_flag(s_rec, LV_OBJ_FLAG_HIDDEN);
 
-    // Stav prepisu - samostatny radek pod titulkem (nezavisly na REC).
-    s_trans = lv_label_create(s_main);
-    lv_label_set_text(s_trans, "");
-    lv_obj_set_style_text_color(s_trans, lv_color_hex(0xE6DC3C), 0);
-    lv_obj_align(s_trans, LV_ALIGN_TOP_MID, 0, 50);
+    s_rec_dot = lv_obj_create(s_main);
+    lv_obj_remove_style_all(s_rec_dot);
+    lv_obj_set_size(s_rec_dot, REC_DOT_D, REC_DOT_D);
+    lv_obj_set_style_radius(s_rec_dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(s_rec_dot, lv_color_hex(GO_REC), 0);
+    lv_obj_set_style_bg_opa(s_rec_dot, LV_OPA_COVER, 0);
+    lv_obj_update_layout(s_rec);
+    lv_obj_align_to(s_rec_dot, s_rec, LV_ALIGN_OUT_LEFT_MID, -REC_DOT_GAP, 0);
+    lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
 
-    // Fronta cekajicich na prepis (vpravo nahore).
-    s_queue = lv_label_create(s_main);
-    lv_label_set_text(s_queue, "");
-    lv_obj_set_style_text_color(s_queue, lv_color_hex(0xE6DC3C), 0);
-    lv_obj_align(s_queue, LV_ALIGN_TOP_RIGHT, -6, 4);
+    s_timer = make_label(s_main, go_font_timer, GO_TEXT);
+    lv_obj_align(s_timer, LV_ALIGN_TOP_MID, 0, Y_TIMER);
+    lv_obj_add_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
 
-    // Titulek rezimu (MEETING/UKOLY) - protilehly rohu fronty, nastavuje se
-    // pri bootu a po prepnuti (ui_set_mode_label).
-    s_mode = lv_label_create(s_main);
-    lv_label_set_text(s_mode, "");
-    lv_obj_set_style_text_color(s_mode, lv_color_hex(0x9EC8FF), 0);
-    lv_obj_align(s_mode, LV_ALIGN_TOP_LEFT, 6, 4);
+    // Stav prepisu (UPLOAD/PREPIS/HOTOVO/...), barva podle vyznamu.
+    s_trans = make_label(s_main, go_font_text, GO_WAIT);
+    lv_obj_align(s_trans, LV_ALIGN_TOP_MID, 0, Y_ACTIVITY);
 
-    s_net = lv_label_create(s_main);
-    lv_label_set_text(s_net, "WIFI ...");
-    lv_obj_set_style_text_color(s_net, lv_color_hex(0x9EC8FF), 0);
-    lv_obj_align(s_net, LV_ALIGN_BOTTOM_LEFT, 8, -34);
+    // Spodni radek: sit vlevo (v setup rezimu vic radku, roste nahoru),
+    // fronta vpravo.
+    s_net = make_label(s_main, go_font_mono, GO_MUTED);
+    lv_label_set_text(s_net, LV_SYMBOL_WIFI " ...");
+    lv_obj_set_width(s_net, GO_SCR_W - 2 * GO_INSET - QUEUE_W);
+    lv_label_set_long_mode(s_net, LV_LABEL_LONG_WRAP);
+    lv_obj_align(s_net, LV_ALIGN_BOTTOM_LEFT, GO_INSET, -GO_INSET);
 
-    s_bat = lv_label_create(s_main);
-    lv_label_set_text(s_bat, "BAT --");
-    lv_obj_set_style_text_color(s_bat, lv_color_hex(0xC8C8D2), 0);
-    lv_obj_align(s_bat, LV_ALIGN_BOTTOM_LEFT, 8, -12);
+    s_queue = make_label(s_main, go_font_mono, GO_WAIT);
+    lv_obj_align(s_queue, LV_ALIGN_BOTTOM_RIGHT, -GO_INSET, -GO_INSET);
 
     // --- Splash: InkScriptio logo na bilem pozadi ---
     s_splash = lv_obj_create(NULL);
-    lv_obj_set_style_bg_color(s_splash, lv_color_white(), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(s_splash, lv_color_hex(GO_SPLASH_BG), LV_PART_MAIN);
     lv_obj_t *logo = lv_img_create(s_splash);
     lv_img_set_src(logo, &ui_logo);
     lv_obj_center(logo);
@@ -146,21 +204,26 @@ void ui_set_status(bool connected, bool portal, const char *ip,
     char buf[128];
     if (portal) {
         // Setup rezim: vse potrebne k pripojeni na portal
-        snprintf(buf, sizeof(buf), "WIFI SETUP\nAP: %s\nPW: %s\nIP: %s",
+        snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " SETUP\nAP: %s\nPW: %s\nIP: %s",
                  ap_ssid ? ap_ssid : "?",
                  ap_pass ? ap_pass : "?",
                  (ip != NULL && ip[0] != '\0') ? ip : "192.168.4.1");
         lv_label_set_text(s_net, buf);
+        lv_obj_set_style_text_color(s_net, lv_color_hex(GO_TEXT_2), 0);   // jediny obsah obrazovky
         lv_label_set_text(s_bat, "");
     } else {
         if (connected && ip != NULL) {
-            snprintf(buf, sizeof(buf), "NET %s", ip);
+            snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " %s", ip);
         } else {
-            snprintf(buf, sizeof(buf), "WIFI ...");
+            snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " ...");
         }
         lv_label_set_text(s_net, buf);
-        snprintf(buf, sizeof(buf), "BAT %d%% %s", battery_pct, charging ? LV_SYMBOL_CHARGE : "");
+        lv_obj_set_style_text_color(s_net, lv_color_hex(GO_MUTED), 0);
+        snprintf(buf, sizeof(buf), "%s%d%% %s", charging ? LV_SYMBOL_CHARGE " " : "",
+                 battery_pct, battery_symbol(battery_pct));
         lv_label_set_text(s_bat, buf);
+        bool low = battery_pct < BAT_LOW_PCT && !charging;
+        lv_obj_set_style_text_color(s_bat, lv_color_hex(low ? GO_WAIT : GO_MUTED), 0);
     }
     lvgl_port_unlock();
 }
@@ -173,7 +236,9 @@ void ui_set_activity(const char *text)
     if (!lvgl_port_lock(50)) {   // timeout - radeji preskoc update nez zaseknout task
         return;
     }
-    lv_label_set_text(s_trans, text != NULL ? text : "");
+    const char *t = text != NULL ? text : "";
+    lv_label_set_text(s_trans, t);
+    lv_obj_set_style_text_color(s_trans, lv_color_hex(activity_color(t)), 0);
     lvgl_port_unlock();
 }
 
@@ -217,13 +282,25 @@ void ui_show_recording(bool recording, uint32_t seconds)
         return;
     }
     if (recording) {
-        char buf[40];
+        char buf[16];
         unsigned mm = (unsigned)(seconds / 60) % 1000;   // strop pro predvidatelnou delku
         unsigned ss = (unsigned)(seconds % 60);
-        snprintf(buf, sizeof(buf), LV_SYMBOL_AUDIO " REC %u:%02u", mm, ss);
-        lv_label_set_text(s_rec, buf);
+        snprintf(buf, sizeof(buf), "%u:%02u", mm, ss);
+        lv_label_set_text(s_timer, buf);
+        lv_obj_add_flag(s_title, LV_OBJ_FLAG_HIDDEN);   // cas nema konkurenci
+        lv_obj_clear_flag(s_rec, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
+        // Tecka blika 1 Hz (volani chodi po sekundach), jinak se nic neanimuje.
+        if (seconds % 2 == 0) {
+            lv_obj_clear_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
+        }
     } else {
-        lv_label_set_text(s_rec, "");
+        lv_obj_add_flag(s_rec, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(s_title, LV_OBJ_FLAG_HIDDEN);
     }
     lvgl_port_unlock();
 }
