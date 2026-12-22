@@ -5,6 +5,7 @@
 #include "diskio_sdmmc.h"
 #include "sdmmc_cmd.h"
 #include "driver/sdmmc_host.h"
+#include "esp_memory_utils.h"
 #include "nvs_flash.h"
 #include "esp_log.h"
 
@@ -23,6 +24,23 @@ esp_err_t hal_storage_nvs_init(void)
         ESP_LOGE(TAG, "nvs_flash_init failed: %s", esp_err_to_name(err));
     }
     return err;
+}
+
+// Radic karty cte a zapisuje primo z bufferu volajiciho, ale ESP-IDF overuje jen
+// zarovnani. Pametu RTC (malloc ji pri nedostatku jine vnitrni pameti pouzije)
+// radic nevidi a na kartu by tise zapsal nuly. "false" = ovladac pouzije vlastni
+// mezibuffer: pomalejsi, ale spravne.
+static bool dma_buffer_ok(int slot, const void *buf, size_t size)
+{
+    return (esp_ptr_dma_capable(buf) || esp_ptr_external_ram(buf)) &&
+           sdmmc_host_check_buffer_alignment(slot, buf, size);
+}
+
+static sdmmc_host_t host_config(void)
+{
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    host.check_buffer_alignment = dma_buffer_ok;
+    return host;
 }
 
 static sdmmc_slot_config_t slot_config(void)
@@ -53,7 +71,7 @@ esp_err_t hal_storage_sdcard_mount(void)
         .allocation_unit_size   = 16 * 1024,
     };
 
-    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    sdmmc_host_t host = host_config();
 
     sdmmc_slot_config_t slot = slot_config();
 
@@ -100,7 +118,7 @@ static void driver_log_level(esp_log_level_t level)
 // Oslovi kartu v slotu od nuly (do docasne struktury, s_card se nemeni).
 static bool probe_slot(void)
 {
-    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    sdmmc_host_t host = host_config();
     // Po neuspesnem mountu je radic vypnuty, jinak ho drzi pripojena karta.
     bool own_host = (s_card == NULL);
     if (own_host) {

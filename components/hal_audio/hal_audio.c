@@ -31,6 +31,22 @@ static const audio_codec_if_t *s_out_codec = NULL;
 static const audio_codec_if_t *s_in_codec = NULL;
 static const audio_codec_gpio_if_t *s_gpio_if = NULL;
 
+static volatile uint32_t s_overflows = 0;
+
+static bool on_rx_overflow(i2s_chan_handle_t ch, i2s_event_data_t *ev, void *ctx)
+{
+    (void)ch;
+    (void)ev;
+    (void)ctx;
+    s_overflows = s_overflows + 1;
+    return false;
+}
+
+uint32_t hal_audio_overflows(void)
+{
+    return s_overflows;
+}
+
 static esp_err_t i2s_setup(void)
 {
     i2s_chan_config_t chan_cfg = {
@@ -101,6 +117,8 @@ static esp_err_t i2s_setup(void)
 
     ESP_RETURN_ON_ERROR(i2s_channel_init_std_mode(s_tx, &std_cfg), TAG, "init tx std");
     ESP_RETURN_ON_ERROR(i2s_channel_init_tdm_mode(s_rx, &tdm_cfg), TAG, "init rx tdm");
+    const i2s_event_callbacks_t cbs = { .on_recv_q_ovf = on_rx_overflow };
+    ESP_RETURN_ON_ERROR(i2s_channel_register_event_callback(s_rx, &cbs, NULL), TAG, "rx callback");
     return ESP_OK;
 }
 
