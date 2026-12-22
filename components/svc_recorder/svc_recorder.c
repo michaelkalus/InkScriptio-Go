@@ -232,6 +232,10 @@ esp_err_t svc_recorder_stop(void)
     if (s_overflow > 0) {
         ESP_LOGW(TAG, "cteni zvuku nestihalo, vypadku: %u", (unsigned)s_overflow);
     }
+    ESP_LOGI(TAG, "vnitrni pamet: volno %u B, nejvetsi blok %u B, minimum od startu %u B",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA));
     if (s_dropped > 0) {
         ESP_LOGW(TAG, "pomala karta: chybi %u ms zvuku",
                  (unsigned)(s_dropped / (HAL_AUDIO_BYTES_PER_SEC / 1000)));

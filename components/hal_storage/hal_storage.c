@@ -5,12 +5,15 @@
 #include "diskio_sdmmc.h"
 #include "sdmmc_cmd.h"
 #include "driver/sdmmc_host.h"
+#include "esp_heap_caps.h"
 #include "esp_memory_utils.h"
 #include "nvs_flash.h"
 #include "esp_log.h"
 
 static const char *TAG = "hal_storage";
 static sdmmc_card_t *s_card = NULL;
+
+#define BOUNCE_SECTORS 8    // 4 kB
 
 esp_err_t hal_storage_nvs_init(void)
 {
@@ -81,6 +84,16 @@ esp_err_t hal_storage_sdcard_mount(void)
         ESP_LOGE(TAG, "SD mount failed: %s (karta vlozena? pull-upy?)", esp_err_to_name(err));
         s_card = NULL;
         return err;
+    }
+    // Mezibuffer ovladace (viz dma_buffer_ok) natrvalo: jinak si ho ovladac bere
+    // z haldy pri kazdem cteni a pri nedostatku pameti cteni i zapis selze.
+    // Vsechny prenosy jdou pres zamek FatFs, takze ho nikdy nepouziji dva naraz.
+    void *bounce = heap_caps_malloc(BOUNCE_SECTORS * 512, MALLOC_CAP_DMA);
+    if (bounce != NULL) {
+        s_card->host.unaligned_multi_block_rw_max_chunk_size = BOUNCE_SECTORS;
+        s_card->host.dma_aligned_buffer = bounce;
+    } else {
+        ESP_LOGE(TAG, "malo pameti pro mezibuffer karty");
     }
     ESP_LOGI(TAG, "SD mounted at %s", HAL_STORAGE_MOUNT_POINT);
     sdmmc_card_print_info(stdout, s_card);
