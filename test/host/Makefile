@@ -34,8 +34,9 @@ SCREEN_SRC = ../../components/svc_screen/rec_screen.c test_rec_screen.c
 BATLOG_SRC = ../../components/svc_batlog/batlog_core.c test_batlog_core.c
 RESCUE_SRC = ../../components/svc_recorder/wav_rescue.c test_wav_rescue.c
 GUARD_SRC = ../../components/svc_batlog/batt_guard.c test_batt_guard.c
+CARD_SRC = ../../components/hal_storage/card_watch.c test_card_watch.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -58,6 +59,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_batlog_core
 	./test_wav_rescue
 	./test_batt_guard
+	./test_card_watch
 
 test_job_index: $(JOBIDX_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(JOBIDX_SRC)
@@ -125,5 +127,8 @@ test_wav_rescue: $(RESCUE_SRC)
 test_batt_guard: $(GUARD_SRC)
 	$(CC) $(CFLAGS) -I../../components/svc_batlog/include -o $@ $(GUARD_SRC)
 
+test_card_watch: $(CARD_SRC)
+	$(CC) $(CFLAGS) -I../../components/hal_storage/include -o $@ $(CARD_SRC)
+
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch

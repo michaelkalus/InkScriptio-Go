@@ -244,17 +244,18 @@ void ui_set_activity(const char *text)
     lvgl_port_unlock();
 }
 
-void ui_set_notice(const char *text)
+bool ui_set_notice(const char *text)
 {
     if (s_title == NULL) {
-        return;
+        return true;    // UI nebezi, neni co zkouset znovu
     }
     if (!lvgl_port_lock(500)) {
-        return;
+        return false;
     }
     lv_label_set_text(s_title, text != NULL ? text : PRODUCT_NAME);
     lv_obj_set_style_text_color(s_title, lv_color_hex(text != NULL ? GO_REC : GO_TEXT_2), 0);
     lvgl_port_unlock();
+    return true;
 }
 
 void ui_set_pending(int n)

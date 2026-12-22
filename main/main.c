@@ -22,6 +22,7 @@
 #include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_system.h"
 #include "nvs.h"
 
 #include "app_mode.h"
@@ -59,6 +60,9 @@ static bool s_rec_busy = false;               // od A-long startu do konce uklid
 static bool s_restart_pending = false;        // web portal si zarezervoval restart (pod s_rec_lock)
 static uint32_t s_rec_gen = 0;                // generace nahravky; ++ pri kazdem startu (guard proti clobberu, kolo 5)
 static app_mode_t s_mode = APP_MODE_MEETING;   // nacteno z NVS v app_main; cteno rec_task (Task 8)
+
+static volatile bool s_card_bad = false;      // SD karta chybi / nejde cist -> nenahravat
+static volatile bool s_low_batt = false;      // posledni nahravku ukoncila slaba baterie
 
 #define REC_MAX_S  (2 * 60 * 60)   // bezpecnostni strop delky nahravky (2 h)
 #define PATH_MAX_LEN  300          // svc_jobs.c konvence (neni ve verejnem headeru)
@@ -115,6 +119,11 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
     // pod stejnym zamkem, takze zadne async okno mezi B-long a A-long.
     if (btn == HAL_BTN_A && evt == HAL_BTN_EVT_LONG && s_rec_task != NULL && s_audio_ok) {
         bool start = false, refused = false;
+        if (s_card_bad && !s_recording) {
+            ESP_LOGW(TAG, "nahravku nelze zacit - chybi SD karta");
+            mode_tasks_post_go_home();      // tam sviti upozorneni
+            return;
+        }
         if (s_rec_lock != NULL) {
             xSemaphoreTake(s_rec_lock, portMAX_DELAY);
             if (!s_recording) {
@@ -395,16 +404,18 @@ static void rec_task(void *arg)
             rec_clear_if_gen(my_gen);
             svc_jobs_set_active(NULL);
             ui_show_recording(false, 0);
+            ui_set_activity("CHYBA");
             rec_iteration_done();
             continue;
         }
-        ui_set_notice(NULL);         // pripadne "SLABA BATERIE" z minula
+        s_low_batt = false;
         ui_show_recording(true, 0);
         svc_screen_rec_start();
         svc_batlog_start(path);
         uint32_t last = 0xFFFFFFFFu;
         while (rec_is_recording()) {
             if (svc_recorder_write() != ESP_OK) {
+                ui_set_activity("CHYBA");
                 break;   // chyba SD/audio -> ukonci nahravku
             }
             svc_screen_tick();
@@ -435,7 +446,9 @@ static void status_task(void *arg)
 {
     (void)arg;
     batt_guard_t guard = { 0 };
-    bool low_notice = false;
+    card_watch_t card;
+    card_watch_init(&card, hal_storage_sdcard_mounted());
+    const char *shown = NULL;       // upozorneni, ktere je prave na displeji
     while (true) {
         int pct = hal_power_battery_percent();
         float v = hal_power_battery_voltage();
@@ -450,11 +463,37 @@ static void status_task(void *arg)
             ESP_LOGW(TAG, "slaba baterie (%.2f V) - nahravka se ukoncuje", v);
             rec_clear_if_gen(gen);
             mode_tasks_post_go_home();
-            ui_set_notice("SLABA BATERIE");
-            low_notice = true;
-        } else if (low_notice && chg) {
-            ui_set_notice(NULL);
-            low_notice = false;
+            s_low_batt = true;
+        } else if (chg) {
+            s_low_batt = false;
+        }
+
+        // SD karta. Pri nahravani se neptame: kdyz karta zmizi, selze zapis a
+        // nahravka skonci sama; plany poplach ji nesmi prerusit.
+        if (!recording) {
+            card_state_t before = card.state;
+            bool returned = card_watch_step(&card, hal_storage_sdcard_sample(card.state != CARD_OK));
+            s_card_bad = (card.state != CARD_OK);
+            if (card.state != before) {
+                ESP_LOGW(TAG, "SD karta: %s", card.state == CARD_OK ? "OK" :
+                         card.state == CARD_MISSING ? "chybi" : "nejde cist");
+                if (s_card_bad) {
+                    mode_tasks_post_go_home();
+                }
+            }
+            if (returned && restart_gate_acquire()) {
+                ESP_LOGW(TAG, "SD karta je zpet - restart");
+                ui_set_notice("NACITAM KARTU");
+                vTaskDelay(pdMS_TO_TICKS(500));
+                esp_restart();
+            }
+        }
+
+        const char *notice = card.state == CARD_MISSING ? "CHYBI KARTA" :
+                             card.state == CARD_UNREADABLE ? "KARTA NEJDE CIST" :
+                             s_low_batt ? "SLABA BATERIE" : NULL;
+        if (notice != shown && ui_set_notice(notice)) {
+            shown = notice;
         }
 
         char ip[16] = "-";

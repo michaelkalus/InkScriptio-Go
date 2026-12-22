@@ -30,7 +30,8 @@ void ui_set_activity(const char *text);
 
 // Vyrazne upozorneni na domovske obrazovce misto nazvu produktu (na rozdil od
 // ui_set_activity ho neprepise stav prepisu). NULL = zpet nazev produktu.
-void ui_set_notice(const char *text);
+// false = displej byl zaneprazdneny, zkusit znovu.
+bool ui_set_notice(const char *text);
 
 // Pocet nahravek cekajicich na prepis (fronta). 0 skryje.
 void ui_set_pending(int n);
