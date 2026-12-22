@@ -48,3 +48,4 @@ CLAUDE.md
 /test/host/test_mic_level
 /test/host/test_store_name
 /test/host/test_store_inf
+/test/host/test_devpass

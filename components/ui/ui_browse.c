@@ -35,6 +35,16 @@ static lv_obj_t *s_empty;
 static lv_obj_t *s_det;
 static lv_obj_t *s_det_text;
 static lv_obj_t *s_det_end;
+static lv_obj_t *s_qr_box;   // bily podklad QR kodu (klidova zona), vznika az pri prvnim pouziti
+static lv_obj_t *s_qr;
+
+// QR: platno 170 px vystredene na bilem ctverci 210 px (vejde se pod titulek,
+// 212 px). Kod ma 25-33 modulu po 5-6 px -> kolem nej zbyva >= 4 moduly bile
+// (klidova zona, kterou ctecky potrebuji).
+#define QR_PX           170
+#define QR_BOX          210
+#define QR_HEAP_CREATE  8192   // platno 3748 B + objekty + docasne buffery, s rezervou
+#define QR_HEAP_UPDATE  2048   // kodovani 2x <= 138 B + radek kresleni <= 510 B, s rezervou
 
 static lv_obj_t *plain_box(lv_obj_t *parent)
 {
@@ -130,16 +140,25 @@ static void show_screen(void)
     }
 }
 
+static void hide_qr(void)
+{
+    if (s_qr_box != NULL) {
+        lv_obj_add_flag(s_qr_box, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 static void show_list_part(void)
 {
     lv_obj_clear_flag(s_list, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_det, LV_OBJ_FLAG_HIDDEN);
+    hide_qr();
 }
 
 static void show_detail_part(void)
 {
     lv_obj_add_flag(s_list, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(s_det, LV_OBJ_FLAG_HIDDEN);
+    hide_qr();
 }
 
 static const char *state_sym(ui_item_state_t s)
@@ -289,6 +308,69 @@ bool ui_browse_detail_show_msg(const char *title, ui_item_state_t state, const c
     show_screen();
     lvgl_port_unlock();
     return true;
+}
+
+bool ui_show_info(const char *title, const char *text)
+{
+    if (!lvgl_port_lock(LOCK_MS)) {
+        return false;
+    }
+    ensure_screen();
+    lv_label_set_text(s_title, title != NULL ? title : "");
+    set_detail_text(text, GO_TEXT);
+    show_screen();
+    lvgl_port_unlock();
+    return true;
+}
+
+ui_qr_res_t ui_show_qr(const char *title, const char *data)
+{
+#if LV_USE_QRCODE
+    if (data == NULL || data[0] == '\0') {
+        return UI_QR_UNAVAILABLE;
+    }
+    if (!lvgl_port_lock(LOCK_MS)) {
+        return UI_QR_LOCK_FAIL;
+    }
+    ensure_screen();
+    // LVGL pri nedostatku pameti nevraci chybu, ale zastavi se v assertu (se
+    // zamkem v ruce). Proto se souvisly volny blok overuje predem: platno kodu
+    // (~3,8 kB, vznika jednou) a docasne buffery kodovani + kresleni.
+    lv_mem_monitor_t mon;
+    lv_mem_monitor(&mon);
+    if (mon.free_biggest_size < (s_qr == NULL ? QR_HEAP_CREATE : QR_HEAP_UPDATE)) {
+        ESP_LOGW(TAG, "QR: malo pameti LVGL (nejvetsi blok %u B)", (unsigned)mon.free_biggest_size);
+        lvgl_port_unlock();
+        return UI_QR_UNAVAILABLE;
+    }
+    if (s_qr_box == NULL) {
+        s_qr_box = plain_box(s_scr);
+        lv_obj_set_size(s_qr_box, QR_BOX, QR_BOX);
+        lv_obj_align(s_qr_box, LV_ALIGN_TOP_MID, 0, TITLE_H + (SCR_H - TITLE_H - QR_BOX) / 2);
+        lv_obj_set_style_bg_color(s_qr_box, lv_color_hex(GO_SPLASH_BG), 0);   // papir
+        lv_obj_set_style_bg_opa(s_qr_box, LV_OPA_COVER, 0);
+        lv_obj_add_flag(s_qr_box, LV_OBJ_FLAG_HIDDEN);
+        s_qr = lv_qrcode_create(s_qr_box, QR_PX, lv_color_black(), lv_color_white());
+        lv_obj_center(s_qr);
+    }
+    // update platno nejdriv smaze -> pri neuspechu se bily ctverec schova
+    bool ok = lv_qrcode_update(s_qr, data, strlen(data)) == LV_RES_OK;
+    if (ok) {
+        lv_label_set_text(s_title, title != NULL ? title : "");
+        lv_obj_add_flag(s_list, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_det, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(s_qr_box, LV_OBJ_FLAG_HIDDEN);
+        show_screen();
+    } else {
+        lv_obj_add_flag(s_qr_box, LV_OBJ_FLAG_HIDDEN);
+    }
+    lvgl_port_unlock();
+    return ok ? UI_QR_OK : UI_QR_UNAVAILABLE;
+#else
+    (void)title;
+    (void)data;
+    return UI_QR_UNAVAILABLE;   // sestaveni bez CONFIG_LV_USE_QRCODE: jen text
+#endif
 }
 
 bool ui_browse_detail_show_end(void)

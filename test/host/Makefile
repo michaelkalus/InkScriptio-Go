@@ -29,6 +29,7 @@ PORTAL_SRC = ../../components/svc_wifi/portal_html.c test_portal_html.c
 PORTAL_INC = -I../../components/svc_wifi/include
 FSREPL_SRC = ../../components/svc_fsutil/fs_replace.c test_fs_replace.c
 FORMENC_SRC = ../../components/svc_wifi/formenc.c test_formenc.c
+DEVPASS_SRC = ../../components/svc_wifi/devpass.c test_devpass.c
 DEVCFG_SRC = ../../components/svc_wifi/devcfg.c test_devcfg.c
 SCREEN_SRC = ../../components/svc_screen/rec_screen.c test_rec_screen.c
 BATLOG_SRC = ../../components/svc_batlog/batlog_core.c test_batlog_core.c
@@ -40,7 +41,7 @@ STORE_INC = -I../../components/svc_store/include
 STNAME_SRC = ../../components/svc_store/store_name.c test_store_name.c
 STINF_SRC = ../../components/svc_store/store_inf.c test_store_inf.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -59,6 +60,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_provider_cfg
 	./test_resp_field
 	./test_job_policy
+	./test_devpass
 	./test_rec_screen
 	./test_batlog_core
 	./test_wav_rescue
@@ -147,5 +149,8 @@ test_store_name: $(STNAME_SRC)
 test_store_inf: $(STINF_SRC)
 	$(CC) $(CFLAGS) $(STORE_INC) -o $@ $(STINF_SRC)
 
+test_devpass: $(DEVPASS_SRC)
+	$(CC) $(CFLAGS) $(PORTAL_INC) -o $@ $(DEVPASS_SRC)
+
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass

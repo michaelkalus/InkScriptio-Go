@@ -39,3 +39,6 @@ CONFIG_LWIP_TCP_RECVMBOX_SIZE=25
 # Jen z interni RAM obcas selhal handshake uploadu (mbedtls_ssl_setup -0x7F00),
 # kdyz interni haldu drzi 16 KB DMA buffer uploadu, LVGL a WiFi.
 CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC=y
+
+# QR kod na obrazovce MENU > Portal (pripojeni k siti nastaveni / adresa portalu)
+CONFIG_LV_USE_QRCODE=y

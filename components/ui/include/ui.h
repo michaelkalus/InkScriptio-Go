@@ -82,6 +82,14 @@ bool ui_browse_detail_show_page(const char *title, ui_item_state_t state, bool w
 bool ui_browse_detail_show_msg(const char *title, ui_item_state_t state, const char *msg);
 // "[konec]" pod textem + scroll na konec.
 bool ui_browse_detail_show_end(void);
+// Informacni obrazovka (napr. Portal): titulek bez stavove ikony, text v plne
+// barve od vrchu. Vraci false pri timeoutu zamku (nic se nezmenilo).
+bool ui_show_info(const char *title, const char *text);
+// QR kod pres celou plochu pod titulkem (tmave moduly na bilem podkladu).
+// UNAVAILABLE = kod nejde zobrazit (malo pameti LVGL, data se nevejdou, QR neni
+// v sestaveni) - displej zustal beze zmeny a volajici ma ukazat text.
+typedef enum { UI_QR_OK = 0, UI_QR_LOCK_FAIL, UI_QR_UNAVAILABLE } ui_qr_res_t;
+ui_qr_res_t ui_show_qr(const char *title, const char *data);
 // B-click v detailu: posun o obrazovku; AT_BOTTOM = konec aktualni stranky.
 ui_scroll_res_t ui_browse_detail_scroll_down(void);
 

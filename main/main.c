@@ -582,7 +582,9 @@ static void status_task(void *arg)
                      pct, v, chg, svc_wifi_state(), ip);
         }
 
-        ui_set_status(connected, portal, ip, SVC_WIFI_AP_SSID, SVC_WIFI_AP_PASS, pct, chg);
+        svc_wifi_portal_info_t pi;
+        svc_wifi_portal_info(&pi);   // v rezimu nastaveni nese heslo site (heslo zarizeni)
+        ui_set_status(connected, portal, ip, SVC_WIFI_AP_SSID, pi.pass, pct, chg);
         vTaskDelay(pdMS_TO_TICKS(2000));
     }
 }
@@ -591,6 +593,9 @@ void app_main(void)
 {
     // Ulozici vrstva (NVS pro konfiguraci)
     hal_storage_nvs_init();
+    // Heslo zarizeni (sit nastaveni + portal): hned po NVS a PRED ADC/I2S/WiFi -
+    // pri prvnim spusteni si na chvili zapina vnitrni zdroj entropie.
+    svc_wifi_device_pass_init();
 
     // Rezim (MEETING/UKOLY) - perzistentni v NVS, vychozi MEETING (chybejici
     // klic i hodnota 0). Prepnuti dvojklikem B - viz on_button().

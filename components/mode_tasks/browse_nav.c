@@ -48,6 +48,11 @@ nav_action_t browse_nav_step(const nav_state_t *cur, nav_input_t in, int list_ro
                 to_list_top(cand);
                 return NAV_ACT_LOAD_LIST;
             }
+            if (cur->menu_sel == NAV_MENU_PORTAL) {
+                cand->screen = NAV_INFO;
+                cand->info_page = 0;
+                return NAV_ACT_SHOW_INFO;
+            }
             cand->screen = NAV_HOME;
             return NAV_ACT_SHOW_HOME;
         }
@@ -65,6 +70,16 @@ nav_action_t browse_nav_step(const nav_state_t *cur, nav_input_t in, int list_ro
         if (in == NAV_IN_A_CLICK) {
             cand->screen = NAV_DETAIL;
             return NAV_ACT_OPEN_DETAIL;
+        }
+        return NAV_ACT_NONE;
+    case NAV_INFO:
+        if (in == NAV_IN_A_CLICK) {
+            cand->screen = NAV_MENU;   // menu_sel zustava na polozce, ze ktere se prislo
+            return NAV_ACT_SHOW_MENU;
+        }
+        if (in == NAV_IN_B_CLICK) {
+            cand->info_page = (cur->info_page + 1) % NAV_INFO_PAGES;   // text -> QR -> (QR) -> text
+            return NAV_ACT_SHOW_INFO;
         }
         return NAV_ACT_NONE;
     case NAV_DETAIL:

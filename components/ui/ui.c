@@ -268,6 +268,9 @@ void ui_set_status(bool connected, bool portal, const char *ip,
                  ap_ssid ? ap_ssid : "?",
                  ap_pass ? ap_pass : "?",
                  (ip != NULL && ip[0] != '\0') ? ip : "192.168.4.1");
+        // Setup: plna sirka (fronta vpravo je prazdna), at se nazev site nezalomi
+        // a 4 radky nezasahnou do stavove hlasky nad nimi.
+        lv_obj_set_width(s_net, GO_SCR_W - 2 * GO_INSET);
         lv_label_set_text(s_net, buf);
         lv_obj_set_style_text_color(s_net, lv_color_hex(GO_TEXT_2), 0);   // jediny obsah obrazovky
         lv_label_set_text(s_bat, "");
@@ -277,6 +280,7 @@ void ui_set_status(bool connected, bool portal, const char *ip,
         } else {
             snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " ...");
         }
+        lv_obj_set_width(s_net, GO_SCR_W - 2 * GO_INSET - QUEUE_W);
         lv_label_set_text(s_net, buf);
         lv_obj_set_style_text_color(s_net, lv_color_hex(GO_MUTED), 0);
         snprintf(buf, sizeof(buf), "%s%d%% %s", charging ? LV_SYMBOL_CHARGE " " : "",

@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-typedef enum { NAV_HOME = 0, NAV_MENU, NAV_LIST, NAV_DETAIL } nav_screen_t;
+typedef enum { NAV_HOME = 0, NAV_MENU, NAV_LIST, NAV_DETAIL, NAV_INFO } nav_screen_t;
 
 typedef enum {
     NAV_IN_A_CLICK = 0,
@@ -26,6 +26,7 @@ typedef enum {
     NAV_ACT_SHOW_LIST,    // prekreslit seznam z nactenych polozek (posun kurzoru)
     NAV_ACT_OPEN_DETAIL,  // otevrit detail polozky list_sel
     NAV_ACT_DETAIL_DOWN,  // scroll / dalsi stranka / [konec]
+    NAV_ACT_SHOW_INFO,    // informacni obrazovka polozky menu_sel (Portal)
 } nav_action_t;
 
 typedef struct {
@@ -34,11 +35,17 @@ typedef struct {
     int list_sel;
     int list_first;
     int list_total;
+    int info_page;   // NAV_INFO: 0 = text, 1.. = QR kody (kolik jich je, vi az vykonavatel)
 } nav_state_t;
 
-#define NAV_MENU_ITEMS      2
+// Nejvyssi pocet stranek INFO (text + 2 QR kody v rezimu nastaveni). Kdyz ma
+// obrazovka min stranek, vykonavatel pri renderu vrati kandidata na stranku 0.
+#define NAV_INFO_PAGES 3
+
+#define NAV_MENU_ITEMS      3
 #define NAV_MENU_RECORDINGS 0   // "Nahravky"
-#define NAV_MENU_BACK       1   // "Zpet"
+#define NAV_MENU_PORTAL     1   // "Portal" (adresa a heslo portalu)
+#define NAV_MENU_BACK       2   // "Zpet"
 
 nav_action_t browse_nav_step(const nav_state_t *cur, nav_input_t in, int list_rows,
                              nav_state_t *cand);

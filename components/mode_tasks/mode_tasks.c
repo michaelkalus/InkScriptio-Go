@@ -17,6 +17,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "svc_jobs.h"
+#include "svc_wifi.h"
 #include "ui.h"
 #include "browse_util.h"
 #include "browse_nav.h"
@@ -82,7 +83,9 @@ static svc_jobs_item_t s_items[BROWSE_LIST_CAP];   // BSS, ne stack (kolo 3)
 static int             s_item_count;
 static ui_row_t        s_rows[UI_LIST_ROWS];
 static char            s_page[PAGE_BYTES];
-static const char *const MENU_ITEMS[NAV_MENU_ITEMS] = { "Nahravky", "Zpet" };
+static const char *const MENU_ITEMS[NAV_MENU_ITEMS] = { "Nahravky", "Portal", "Zpet" };
+#define INFO_REFRESH_MS 2000          // obrazovka Portal sleduje zmenu site
+static char s_info_shown[200];        // naposledy vykresleny text obrazovky Portal
 
 // ---------------- lifecycle helpery ----------------
 
@@ -328,6 +331,107 @@ static ex_res_t act_detail_down(void)
     return r;
 }
 
+// Obsah obrazovky Portal ze stavu sluzby: text (adresa + prihlaseni, nebo proc
+// portal neni dostupny) a QR kody na dalsich strankach (qr_n = kolik jich je).
+// Vlastni heslo se na displeji neukazuje.
+#define INFO_QR_MAX (NAV_INFO_PAGES - 1)
+typedef struct {
+    char text[200];
+    int  qr_n;
+    char qr[INFO_QR_MAX][96];
+    const char *qr_title[INFO_QR_MAX];
+} info_view_t;
+
+static void info_build(info_view_t *v)
+{
+    svc_wifi_portal_info_t pi;
+    svc_wifi_portal_info(&pi);
+    v->qr_n = 0;
+    switch (pi.mode) {
+    case SVC_WIFI_PORTAL_SETUP:
+        snprintf(v->text, sizeof(v->text),
+                 "Rezim nastaveni WiFi\n\nSit: %s\nHeslo: %s\n\nPak otevri\nhttp://%s\n\n+/KEY: QR kody",
+                 SVC_WIFI_AP_SSID, pi.pass, pi.ip);
+        // 1) pripojeni k siti: standardni zapis pro fotoaparat telefonu. Nazev
+        //    site ani heslo zarizeni neobsahuji znaky k escapovani ( \ ; , : " ).
+        // 2) adresa stranky nastaveni - telefon ji po pripojeni pres QR sam
+        //    neotevre (captive portal se z fotoaparatu nespusti).
+        if (pi.pass[0] != '\0') {
+            snprintf(v->qr[0], sizeof(v->qr[0]), "WIFI:T:WPA;S:%s;P:%s;;", SVC_WIFI_AP_SSID, pi.pass);
+            v->qr_title[0] = "1. Pripojit k siti";
+            snprintf(v->qr[1], sizeof(v->qr[1]), "http://%s/", pi.ip);
+            v->qr_title[1] = "2. Otevrit nastaveni";
+            v->qr_n = 2;
+        }
+        break;
+    case SVC_WIFI_PORTAL_RUNNING:
+        if (pi.custom) {
+            snprintf(v->text, sizeof(v->text),
+                     "http://%s\n\nJmeno: admin\nHeslo: vlastni\n(nastavene v portalu\nnebo v device.txt)\n\n+/KEY: QR kod", pi.ip);
+        } else {
+            snprintf(v->text, sizeof(v->text),
+                     "http://%s\n\nJmeno: admin\nHeslo: %s\n\n+/KEY: QR kod", pi.ip, pi.pass);
+        }
+        // Jen adresa: heslo v odkazu by zustalo v historii prohlizece.
+        snprintf(v->qr[0], sizeof(v->qr[0]), "http://%s/", pi.ip);
+        v->qr_title[0] = "Otevrit portal";
+        v->qr_n = 1;
+        break;
+    case SVC_WIFI_PORTAL_OFF:
+        snprintf(v->text, sizeof(v->text), "Portal je vypnuty\n(device.txt: web_portal=off)");
+        break;
+    case SVC_WIFI_PORTAL_LOCKED:
+        snprintf(v->text, sizeof(v->text), "Portal je zamceny:\nnastaveni na karte\nse nepodarilo nacist.");
+        break;
+    default:
+        snprintf(v->text, sizeof(v->text), "Bez site.\nPortal bude dostupny\npo pripojeni k WiFi.");
+        break;
+    }
+}
+
+// Stranka, ktera se opravdu ukaze: za poslednim QR kodem je zase text (0).
+static int info_page_fix(const info_view_t *v, int page)
+{
+    return (page >= 1 && page <= v->qr_n) ? page : 0;
+}
+
+// Co ma byt na displeji (pro zjisteni zmeny pri obnove): data QR nebo text.
+static void info_key(const info_view_t *v, int page, char *key, size_t cap)
+{
+    if (page >= 1) {
+        snprintf(key, cap, "QR%d:%s", page, v->qr[page - 1]);
+    } else {
+        strlcpy(key, v->text, cap);
+    }
+}
+
+// Jeden pokus o vykresleni stranky (page uz po info_page_fix). Kdyz kod nejde
+// zobrazit (pamet LVGL), ukaze text. false = jen timeout zamku.
+static bool info_render(const info_view_t *v, int page)
+{
+    if (page >= 1) {
+        ui_qr_res_t r = ui_show_qr(v->qr_title[page - 1], v->qr[page - 1]);
+        if (r == UI_QR_OK) {
+            return true;
+        }
+        if (r == UI_QR_LOCK_FAIL) {
+            return false;
+        }
+    }
+    return ui_show_info("Portal", v->text);
+}
+
+static ex_res_t act_show_info(nav_state_t *c)
+{
+    static info_view_t v;   // jen browse task; mimo stack
+    info_build(&v);
+    int page = info_page_fix(&v, c->info_page);
+    RENDER_TRY(info_render(&v, page));
+    c->info_page = page;    // kandidat se commitne s opravdu zobrazenou strankou
+    info_key(&v, page, s_info_shown, sizeof(s_info_shown));
+    return EX_OK;
+}
+
 static ex_res_t execute(nav_state_t *c, nav_action_t act)
 {
     switch (act) {
@@ -348,6 +452,8 @@ static ex_res_t execute(nav_state_t *c, nav_action_t act)
         return act_open_detail(c);
     case NAV_ACT_DETAIL_DOWN:
         return act_detail_down();
+    case NAV_ACT_SHOW_INFO:
+        return act_show_info(c);
     }
     return EX_OK;
 }
@@ -406,7 +512,9 @@ static void task_main(void *arg)
         carry = 0;
         if (bits == 0 && !no_wait) {
             xTaskNotifyWait(0, UINT32_MAX, &bits,
-                            s_pending.valid ? pdMS_TO_TICKS(PENDING_RETRY_MS) : portMAX_DELAY);
+                            s_pending.valid ? pdMS_TO_TICKS(PENDING_RETRY_MS)
+                            : (s_nav.screen == NAV_INFO ? pdMS_TO_TICKS(INFO_REFRESH_MS)
+                                                        : portMAX_DELAY));
         }
         no_wait = false;
 
@@ -447,6 +555,20 @@ static void task_main(void *arg)
             nav_input_t in;
             if (map_btn(&m, &in)) {
                 run(&s_nav, in);
+            }
+        }
+        // 6) obrazovka Portal: prekresli, kdyz se mezitim zmenil stav site
+        //    (pripojeni, IP, rezim nastaveni). Neuspech = zkusi se pri dalsim tiku.
+        if (s_nav.screen == NAV_INFO && !s_pending.valid && !should_stop()) {
+            static info_view_t v;
+            char key[sizeof(s_info_shown)];
+            info_build(&v);
+            // stav se mohl zmenit tak, ze zobrazena stranka s QR uz neexistuje
+            int page = info_page_fix(&v, s_nav.info_page);
+            info_key(&v, page, key, sizeof(key));
+            if (strcmp(key, s_info_shown) != 0 && info_render(&v, page)) {
+                s_nav.info_page = page;
+                strlcpy(s_info_shown, key, sizeof(s_info_shown));
             }
         }
     }
