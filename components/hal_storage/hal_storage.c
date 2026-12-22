@@ -2,6 +2,7 @@
 
 #include <stdlib.h>
 #include "esp_vfs_fat.h"
+#include "diskio_sdmmc.h"
 #include "sdmmc_cmd.h"
 #include "driver/sdmmc_host.h"
 #include "nvs_flash.h"
@@ -48,7 +49,7 @@ esp_err_t hal_storage_sdcard_mount(void)
     }
     esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {
         .format_if_mount_failed = false,
-        .max_files              = 5,
+        .max_files              = 8,
         .allocation_unit_size   = 16 * 1024,
     };
 
@@ -71,6 +72,18 @@ esp_err_t hal_storage_sdcard_mount(void)
 bool hal_storage_sdcard_mounted(void)
 {
     return s_card != NULL;
+}
+
+bool hal_storage_fat_drive(char out[3])
+{
+    BYTE pdrv = (s_card != NULL) ? ff_diskio_get_pdrv_card(s_card) : 0xFF;
+    if (pdrv > 9) {
+        return false;
+    }
+    out[0] = (char)('0' + pdrv);
+    out[1] = ':';
+    out[2] = '\0';
+    return true;
 }
 
 // Chybejici karta je pri opakovanem dotazovani ocekavany stav - neplnit log.

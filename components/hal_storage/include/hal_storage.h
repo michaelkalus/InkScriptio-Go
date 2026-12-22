@@ -31,6 +31,9 @@ esp_err_t hal_storage_sdcard_mount(void);
 // True pokud je SD namontovana.
 bool hal_storage_sdcard_mounted(void);
 
+// Oznaceni disku karty pro prime volani FatFs ("0:"). false = nenamontovana.
+bool hal_storage_fat_drive(char out[3]);
+
 // Zepta se karty, jestli je v poradku (viz card_watch.h). S probe=true zkusi i
 // znovu oslovit kartu v slotu - jen kdyz pripojena karta neodpovida a nic se
 // nenahrava. Volat z jednoho tasku.
