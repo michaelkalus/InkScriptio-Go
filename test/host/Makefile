@@ -65,6 +65,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_card_watch
 	./test_store_name
 	./test_store_inf
+	bash ./test_sd_presun.sh
 
 test_job_index: $(JOBIDX_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(JOBIDX_SRC)
