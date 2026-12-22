@@ -22,6 +22,9 @@ extern "C" {
 #endif
 
 // Inicializace NVS (konfigurace zarizeni). Volat brzy pri bootu.
+// Pri chybe (plny, novejsi nebo poskozeny oddil) NIC NEMAZE a vraci chybu:
+// v NVS je WiFi, heslo zarizeni, install_id a cislovani nahravek - o jejich
+// smazani rozhoduje uzivatel (cista instalace). Prazdny oddil chyba neni.
 esp_err_t hal_storage_nvs_init(void);
 
 // Namontovani SD karty na /sdcard. Vraci chybu (neabortuje) pri absenci karty.
