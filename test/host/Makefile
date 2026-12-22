@@ -29,9 +29,10 @@ PORTAL_SRC = ../../components/svc_wifi/portal_html.c test_portal_html.c
 PORTAL_INC = -I../../components/svc_wifi/include
 FSREPL_SRC = ../../components/svc_fsutil/fs_replace.c test_fs_replace.c
 FORMENC_SRC = ../../components/svc_wifi/formenc.c test_formenc.c
+DEVPASS_SRC = ../../components/svc_wifi/devpass.c test_devpass.c
 DEVCFG_SRC = ../../components/svc_wifi/devcfg.c test_devcfg.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_devpass
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -50,6 +51,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_provider_cfg
 	./test_resp_field
 	./test_job_policy
+	./test_devpass
 
 test_job_index: $(JOBIDX_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(JOBIDX_SRC)
@@ -105,5 +107,8 @@ test_fs_replace: $(FSREPL_SRC)
 test_provider_cfg: $(PCFG_SRC)
 	$(CC) $(CFLAGS) $(HERR_INC) -o $@ $(PCFG_SRC)
 
+test_devpass: $(DEVPASS_SRC)
+	$(CC) $(CFLAGS) $(PORTAL_INC) -o $@ $(DEVPASS_SRC)
+
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_devpass
