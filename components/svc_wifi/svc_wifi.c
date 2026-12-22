@@ -1288,7 +1288,8 @@ static const char *server_form_msg(server_form_res_t r)
 {
     switch (r) {
     case SERVER_FORM_OK:           return NULL;
-    case SERVER_FORM_NO_CHANGE:    return "Zadna zmena.";
+    case SERVER_FORM_NO_CHANGE:    return "Nic se nezmenilo, ulozene nastaveni plati dal. "
+                                          "Zarizeni se nerestartuje.";
     case SERVER_FORM_BAD_URL:      return "Neplatna adresa. Musi zacinat https:// a mit nejvys 127 znaku. "
                                           "Nesifrovane http:// jde povolit jen pro jiny prepisovac.";
     case SERVER_FORM_BAD_TOKEN:    return "Token obsahuje mezeru nebo nepovoleny znak.";
@@ -1349,8 +1350,13 @@ static esp_err_t server_get_handler(httpd_req_t *req)
     secret_free(cfg, cap);
     bool openai = (kind == PROVIDER_KIND_OPENAI);
 
-    page_send(&p, "<form class=card method=POST action=/server>"
-                  "<label for=k>Sluzba</label><select id=k name=provider>"
+    // Token se do stranky nevypisuje, takze musi byt videt aspon to, ze ulozeny je
+    // (prazdne pole vypadalo jako nenastavene).
+    const bool ready = url[0] != '\0' && (has_token || openai);
+    page_send(&p, "<form class=card method=POST action=/server>");
+    page_send(&p, ready ? "<span class=\"b ok\">Nastaveno</span>"
+                        : "<span class=\"b wait\">Neni nastaveno</span>");
+    page_send(&p, "<label for=k>Sluzba</label><select id=k name=provider>"
                   "<option value=inkscriptio");
     page_send(&p, openai ? "" : " selected");
     page_send(&p, ">InkScriptio</option><option value=openai");
@@ -1365,11 +1371,19 @@ static esp_err_t server_get_handler(httpd_req_t *req)
         strlcpy(part, url + off, sizeof(part));
         page_send_esc(&p, part);
     }
-    page_send(&p, "\"><label for=t>Token</label>"
-                  "<input id=t name=token type=password autocomplete=new-password "
-                  "maxlength=95><p class=mut>");
-    page_send(&p, has_token ? "Token je ulozeny. Prazdne pole = beze zmeny."
-                            : "Token zatim chybi.");
+    page_send(&p, "\"><label for=t>Token ");
+    page_send(&p, has_token ? "<span class=\"b ok\">Ulozen</span>"
+                  : openai  ? "<span class=\"b mut\">Neni zadan</span>"
+                            : "<span class=\"b wait\">Chybi</span>");
+    page_send(&p, "</label><input id=t name=token type=password "
+                  "autocomplete=new-password maxlength=95");
+    page_send(&p, has_token ? " placeholder=\"&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;"
+                              "&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;\"" : "");
+    page_send(&p, "><p class=mut>");
+    page_send(&p, has_token ? "Ulozeny token se z bezpecnostnich duvodu nezobrazuje. "
+                              "Vyplnte jen pri zmene tokenu, adresy nebo sluzby."
+                  : openai  ? "Jiny prepisovac token nemusi vyzadovat."
+                            : "Zadejte token z InkScriptio.");
     page_send(&p, "</p><label class=c><input type=checkbox name=allow_http value=1");
     page_send(&p, http ? " checked" : "");
     page_send(&p, "> Povolit nesifrovane http (jen jiny prepisovac v domaci siti nebo VPN; "
