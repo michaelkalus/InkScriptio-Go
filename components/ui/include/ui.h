@@ -54,7 +54,9 @@ bool ui_set_mode_label(const char *txt);
 // zadny pointer se nedrzi.
 
 // ON_WEB = server nahravku uz ma (409 duplicate), prepis je jen na webu.
-typedef enum { UI_ITEM_PENDING = 0, UI_ITEM_ERROR = 1, UI_ITEM_DONE = 2, UI_ITEM_ON_WEB = 3 } ui_item_state_t;
+// NO_TXT = bez prepisu, sama se neodesle (napr. zamerne smazany prepis).
+typedef enum { UI_ITEM_PENDING = 0, UI_ITEM_ERROR = 1, UI_ITEM_DONE = 2, UI_ITEM_ON_WEB = 3,
+               UI_ITEM_NO_TXT = 4 } ui_item_state_t;
 
 typedef struct {
     char            name[24];   // "rec_0051" (bez .wav), vlastni kopie

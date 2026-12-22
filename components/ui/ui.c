@@ -100,7 +100,7 @@ static uint32_t activity_color(const char *text)
     if (strcmp(text, "HOTOVO") == 0) {
         return GO_OK;
     }
-    if (strcmp(text, "CHYBA") == 0 || strcmp(text, "MODE ERR") == 0 ||
+    if (strncmp(text, "CHYBA", 5) == 0 || strcmp(text, "MODE ERR") == 0 ||
         strcmp(text, "PLNO") == 0 || strcmp(text, "NET?") == 0) {
         return GO_REC;
     }

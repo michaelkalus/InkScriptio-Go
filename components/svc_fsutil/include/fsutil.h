@@ -11,7 +11,8 @@ extern "C" {
 #endif
 
 // Atomicky zapis: zapise data do "<final_path>.tmp", flush+fsync, pak
-// rename na final_path. Pri chybe .tmp smaze a final_path nevznikne.
+// rename na final_path. Pri chybe zapisu .tmp smaze a final_path nevznikne;
+// pri chybe rename .tmp zustane (na FAT muze uz sdilet data s cilem).
 // Pouzij vsude, kde castecny soubor nesmi vypadat jako hotovy.
 esp_err_t fsutil_write_atomic(const char *final_path, const void *data, size_t len);
 
@@ -19,8 +20,8 @@ esp_err_t fsutil_write_atomic(const char *final_path, const void *data, size_t l
 // bufferu v RAM). Stejna semantika jako fsutil_write_atomic, jen rozdelena:
 //   open   -> vytvori/zkrati "<final_path>.tmp"
 //   write  -> pripoji kus (0..n krat); chyba je lepiva (commit pak selze)
-//   commit -> flush+fsync+close+rename na final_path; pri JAKEKOLI chybe .tmp
-//             smaze. Po commit (OK i chyba) je handle uzavren - abort netreba.
+//   commit -> flush+fsync+close+rename na final_path; pri chybe zapisu .tmp
+//             smaze, pri chybe rename ho necha. Po commit (OK i chyba) je handle uzavren - abort netreba.
 //   abort  -> zavre a smaze .tmp (final_path se nemeni). Idempotentni, smi se
 //             volat i po neuspesnem open nebo po commit (pak nic nedela).
 // final_path musi zustat platny do commit/abort (uklada se jen ukazatel).
