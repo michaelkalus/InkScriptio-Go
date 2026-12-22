@@ -2,9 +2,11 @@
 #include "portal_html.h"
 #include "devcfg.h"
 #include "formenc.h"
+#include "devpass.h"
 #include "fs_replace.h"
 
 #include <string.h>
+#include <errno.h>
 #include <strings.h>   // strcasecmp, strncasecmp
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +23,8 @@
 #include "esp_event.h"
 #include "esp_http_server.h"
 #include "esp_system.h"
+#include "esp_random.h"
+#include "bootloader_random.h"
 #include "nvs.h"
 #include "esp_log.h"
 #include "lwip/sockets.h"
@@ -52,7 +56,14 @@ static bool s_reconnecting = false;  // true = retryujeme ztracene NAVAZANE spoj
 // Web portal (STA rezim): zap/vyp + heslo (Basic Auth) z /sdcard/device.txt.
 static bool s_web_enabled = true;
 static bool s_web_locked = false;   // main: nastaveni neni duveryhodne -> STA portal nespoustet
-static char s_web_pass[48] = "noter1234";
+static char s_web_pass[DEVCFG_PASS_MAX + 1];   // ucinne heslo portalu (vlastni, jinak heslo zarizeni)
+static bool s_web_custom = false;   // true = plati vlastni heslo z device.txt
+// Heslo zarizeni (nahodne, pro kazdy kus jine): heslo site nastaveni (SoftAP) a
+// vychozi heslo portalu. Vznikne jednou pri bootu (svc_wifi_device_pass_init),
+// pak se uz nemeni -> ctenari z jinych tasku nepotrebuji zamek. NIKDY nelogovat.
+static char s_dev_pass[DEVPASS_LEN + 1];
+#define NVS_NS_DEV     "devid"       // mimo "wificfg": Smazat WiFi ho nesmi smazat
+#define NVS_KEY_DEVPW  "portal_pw"
 static char s_expected_auth[96];   // "Basic <base64(admin:heslo)>"
 
 static void start_httpd(void);   // forward decl (spousti se v STA i portal rezimu)
@@ -297,8 +308,86 @@ static bool urldecode(char *s)
 
 // ---------------- Web portal: konfigurace + Basic Auth ----------------
 
+static bool rnd_hw(void *buf, size_t n, void *ctx)
+{
+    (void)ctx;
+    esp_fill_random(buf, n);
+    return true;
+}
+
+// Ulozene heslo zarizeni: prevezme se jen cela platna hodnota (zadny zkraceny
+// ani poskozeny zaznam).
+static bool dev_pass_load(char *out)
+{
+    nvs_handle_t h;
+    if (nvs_open(NVS_NS_DEV, NVS_READONLY, &h) != ESP_OK) {
+        return false;
+    }
+    char tmp[DEVPASS_LEN + 1] = {0};
+    size_t len = sizeof(tmp);
+    esp_err_t err = nvs_get_str(h, NVS_KEY_DEVPW, tmp, &len);
+    nvs_close(h);
+    if (err != ESP_OK || len != sizeof(tmp) || !devpass_valid(tmp)) {
+        return false;
+    }
+    memcpy(out, tmp, sizeof(tmp));
+    return true;
+}
+
+// early = volano pri bootu pred WiFi/ADC/I2S: smi se zapnout vnitrni zdroj
+// entropie (bez nej je RNG s vypnutym radiem jen pseudonahodny).
+static void dev_pass_ensure(bool early)
+{
+    if (s_dev_pass[0] != '\0') {
+        return;   // uz zname (i kdyz se ho nepodarilo ulozit) - behem behu se nemeni
+    }
+    char pw[DEVPASS_LEN + 1];
+    if (dev_pass_load(pw)) {
+        memcpy(s_dev_pass, pw, sizeof(pw));
+        return;
+    }
+    if (early) {
+        bootloader_random_enable();
+    } else {
+        ESP_LOGW(TAG, "heslo zarizeni vznika az za behu (chybi svc_wifi_device_pass_init pri bootu)");
+    }
+    bool ok = devpass_generate(rnd_hw, NULL, pw);
+    if (early) {
+        bootloader_random_disable();
+    }
+    if (!ok) {
+        ESP_LOGE(TAG, "heslo zarizeni se nepodarilo vygenerovat - portal i sit nastaveni zustanou vypnute");
+        return;
+    }
+    memcpy(s_dev_pass, pw, sizeof(pw));
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NS_DEV, NVS_READWRITE, &h);
+    if (err == ESP_OK) {
+        err = nvs_set_str(h, NVS_KEY_DEVPW, s_dev_pass);
+        if (err == ESP_OK) {
+            err = nvs_commit(h);
+        }
+        nvs_close(h);
+    }
+    if (err != ESP_OK) {
+        // Heslo plati do restartu (je videt na displeji), pak vznikne nove.
+        ESP_LOGE(TAG, "heslo zarizeni nejde ulozit (%s) - plati jen do restartu", esp_err_to_name(err));
+    } else {
+        ESP_LOGI(TAG, "vygenerovano nove heslo zarizeni (viz displej: MENU > Portal)");
+    }
+}
+
+void svc_wifi_device_pass_init(void)
+{
+    dev_pass_ensure(true);
+}
+
 static void web_build_auth(void)
 {
+    s_expected_auth[0] = '\0';   // prazdne = neprihlasi se nikdo (viz auth_ok)
+    if (s_web_pass[0] == '\0') {
+        return;                  // bez hesla nikdy nevznikne platne "admin:"
+    }
     char cred[80];
     int n = snprintf(cred, sizeof(cred), "admin:%s", s_web_pass);
     unsigned char b64[128];
@@ -309,23 +398,32 @@ static void web_build_auth(void)
     }
 }
 
-// Nacte web_portal (on/off) a web_pass z /sdcard/device.txt.
+// Nacte web_portal (on/off) a web_pass z /sdcard/device.txt. Pravidla vyberu
+// hesla jsou v devcfg_web_feed (host test). Bez platneho web_pass plati heslo
+// zarizeni. KONVENCE: heslo je tajemstvi -> NIKDY nelogovat plaintextem.
 static void web_load_cfg(void)
 {
+    dev_pass_ensure(false);
+    devcfg_web_t w;
+    devcfg_web_begin(&w);
+    errno = 0;
     FILE *f = fopen("/sdcard/device.txt", "r");
     if (f != NULL) {
         char line[128];
         while (fgets(line, sizeof(line), f) != NULL) {
-            line[strcspn(line, "\r\n")] = '\0';
-            if (strncmp(line, "web_portal=", 11) == 0) {
-                s_web_enabled = (strcmp(line + 11, "off") != 0);
-            } else if (strncmp(line, "web_pass=", 9) == 0) {
-                // KONVENCE: heslo portalu je tajemstvi -> NIKDY nelogovat plaintextem
-                strlcpy(s_web_pass, line + 9, sizeof(s_web_pass));
-            }
+            devcfg_web_feed(&w, line,
+                            strchr(line, '\n') != NULL || strlen(line) < sizeof(line) - 1);
+        }
+        if (ferror(f)) {
+            ESP_LOGW(TAG, "device.txt: chyba cteni - nastaveni portalu muze byt neuplne");
         }
         fclose(f);
+    } else if (errno != ENOENT) {
+        ESP_LOGW(TAG, "device.txt nejde otevrit (errno %d) - plati heslo zarizeni", errno);
     }
+    s_web_enabled = !w.portal_off;
+    s_web_custom = w.has_pass;
+    strlcpy(s_web_pass, w.has_pass ? w.pass : s_dev_pass, sizeof(s_web_pass));
     web_build_auth();
 }
 
@@ -339,7 +437,7 @@ static bool auth_ok(httpd_req_t *req)
     if (httpd_req_get_hdr_value_str(req, "Authorization", hdr, sizeof(hdr)) != ESP_OK) {
         return false;
     }
-    return strcmp(hdr, s_expected_auth) == 0;
+    return s_expected_auth[0] != '\0' && strcmp(hdr, s_expected_auth) == 0;
 }
 
 static esp_err_t send_401(httpd_req_t *req)
@@ -775,6 +873,36 @@ static void restart_task(void *arg)
 // a nic se nezmenilo. release rezervaci vrati (zmena se nakonec nekonala).
 static bool (*s_gate_acquire)(void) = NULL;
 static void (*s_gate_release)(void) = NULL;
+
+void svc_wifi_portal_info(svc_wifi_portal_info_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    svc_wifi_state_t st = s_state;
+    if (st == SVC_WIFI_PROVISIONING) {
+        out->mode = SVC_WIFI_PORTAL_SETUP;
+        strlcpy(out->ip, "192.168.4.1", sizeof(out->ip));
+        strlcpy(out->pass, s_dev_pass, sizeof(out->pass));
+        return;
+    }
+    if (st != SVC_WIFI_CONNECTED) {
+        out->mode = SVC_WIFI_PORTAL_NO_NET;
+        return;
+    }
+    if (s_web_locked) {
+        out->mode = SVC_WIFI_PORTAL_LOCKED;
+    } else if (!s_web_enabled) {
+        out->mode = SVC_WIFI_PORTAL_OFF;
+    } else if (s_httpd == NULL || svc_wifi_get_ip(out->ip, sizeof(out->ip)) != ESP_OK) {
+        out->mode = SVC_WIFI_PORTAL_NO_NET;   // pripojeno, portal jeste nebezi
+        out->ip[0] = '\0';
+    } else {
+        out->mode = SVC_WIFI_PORTAL_RUNNING;
+        out->custom = s_web_custom;
+        if (!s_web_custom) {
+            strlcpy(out->pass, s_dev_pass, sizeof(out->pass));
+        }
+    }
+}
 
 void svc_wifi_set_web_locked(bool locked)
 {
@@ -1359,6 +1487,20 @@ static void start_web_if_enabled(void)
 
 esp_err_t svc_wifi_start_portal(void)
 {
+    // Sit nastaveni je chranena heslem zarizeni. Bez platneho hesla se AP
+    // nespusti (prazdne heslo = otevrena sit, kratsi nez 8 driver odmitne).
+    dev_pass_ensure(false);
+    if (!devpass_valid(s_dev_pass)) {
+        ESP_LOGE(TAG, "sit nastaveni nejde spustit: chybi heslo zarizeni");
+        s_state = SVC_WIFI_DISCONNECTED;
+        return ESP_ERR_INVALID_STATE;
+    }
+    // V rezimu nastaveni portal nevyzaduje prihlaseni -> bezici STA portal
+    // musi skoncit DRIV, nez se stav prepne (jinak by byl chvili otevreny v LAN).
+    if (s_httpd != NULL) {
+        httpd_stop(s_httpd);
+        s_httpd = NULL;
+    }
     s_state = SVC_WIFI_PROVISIONING;
     esp_wifi_stop();
     s_started = false;
@@ -1370,16 +1512,26 @@ esp_err_t svc_wifi_start_portal(void)
 
     wifi_config_t ap = {0};
     strncpy((char *)ap.ap.ssid, SVC_WIFI_AP_SSID, sizeof(ap.ap.ssid) - 1);
-    strncpy((char *)ap.ap.password, SVC_WIFI_AP_PASS, sizeof(ap.ap.password) - 1);
+    strncpy((char *)ap.ap.password, s_dev_pass, sizeof(ap.ap.password) - 1);
     ap.ap.ssid_len       = strlen(SVC_WIFI_AP_SSID);
     ap.ap.channel        = 1;
     ap.ap.max_connection = 4;
     ap.ap.authmode       = WIFI_AUTH_WPA2_PSK;
 
     // APSTA: AP pro portal + STA aktivni kvuli skenovani okolnich siti.
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
-    ESP_ERROR_CHECK(esp_wifi_start());
+    // Chyba se vraci volajicimu (zadny abort): zarizeni dal nahrava i bez site.
+    esp_err_t err = esp_wifi_set_mode(WIFI_MODE_APSTA);
+    if (err == ESP_OK) {
+        err = esp_wifi_set_config(WIFI_IF_AP, &ap);
+    }
+    if (err == ESP_OK) {
+        err = esp_wifi_start();
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "sit nastaveni nejde spustit: %s", esp_err_to_name(err));
+        s_state = SVC_WIFI_DISCONNECTED;
+        return err;
+    }
     s_started = true;
 
     start_httpd();
@@ -1390,8 +1542,8 @@ esp_err_t svc_wifi_start_portal(void)
     if (!s_dns_started) {
         s_dns_started = xTaskCreate(captive_dns_task, "captive_dns", 3072, NULL, 4, NULL) == pdPASS;
     }
-    ESP_LOGI(TAG, "provisioning portal: connect to '%s' (heslo %s), open http://192.168.4.1",
-             SVC_WIFI_AP_SSID, SVC_WIFI_AP_PASS);
+    // heslo site se neloguje - je na displeji
+    ESP_LOGI(TAG, "provisioning portal: connect to '%s', open http://192.168.4.1", SVC_WIFI_AP_SSID);
     return ESP_OK;
 }
 

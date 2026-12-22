@@ -289,6 +289,19 @@ bool ui_browse_detail_show_msg(const char *title, ui_item_state_t state, const c
     return true;
 }
 
+bool ui_show_info(const char *title, const char *text)
+{
+    if (!lvgl_port_lock(LOCK_MS)) {
+        return false;
+    }
+    ensure_screen();
+    lv_label_set_text(s_title, title != NULL ? title : "");
+    set_detail_text(text, GO_TEXT);
+    show_screen();
+    lvgl_port_unlock();
+    return true;
+}
+
 bool ui_browse_detail_show_end(void)
 {
     if (!lvgl_port_lock(LOCK_MS)) {

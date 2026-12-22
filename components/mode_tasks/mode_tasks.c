@@ -17,6 +17,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "svc_jobs.h"
+#include "svc_wifi.h"
 #include "ui.h"
 #include "browse_util.h"
 #include "browse_nav.h"
@@ -82,7 +83,9 @@ static svc_jobs_item_t s_items[BROWSE_LIST_CAP];   // BSS, ne stack (kolo 3)
 static int             s_item_count;
 static ui_row_t        s_rows[UI_LIST_ROWS];
 static char            s_page[PAGE_BYTES];
-static const char *const MENU_ITEMS[NAV_MENU_ITEMS] = { "Nahravky", "Zpet" };
+static const char *const MENU_ITEMS[NAV_MENU_ITEMS] = { "Nahravky", "Portal", "Zpet" };
+#define INFO_REFRESH_MS 2000          // obrazovka Portal sleduje zmenu site
+static char s_info_shown[200];        // naposledy vykresleny text obrazovky Portal
 
 // ---------------- lifecycle helpery ----------------
 
@@ -326,6 +329,45 @@ static ex_res_t act_detail_down(void)
     return r;
 }
 
+// Text obrazovky Portal ze stavu sluzby (adresa + prihlaseni, nebo proc portal
+// neni dostupny). Vlastni heslo se na displeji neukazuje.
+static void info_text(char *buf, size_t cap)
+{
+    svc_wifi_portal_info_t pi;
+    svc_wifi_portal_info(&pi);
+    switch (pi.mode) {
+    case SVC_WIFI_PORTAL_SETUP:
+        snprintf(buf, cap, "Rezim nastaveni WiFi\n\nSit: %s\nHeslo: %s\n\nPak otevri\nhttp://%s",
+                 SVC_WIFI_AP_SSID, pi.pass, pi.ip);
+        break;
+    case SVC_WIFI_PORTAL_RUNNING:
+        if (pi.custom) {
+            snprintf(buf, cap, "http://%s\n\nJmeno: admin\nHeslo: vlastni\n(nastavene v portalu\nnebo v device.txt)", pi.ip);
+        } else {
+            snprintf(buf, cap, "http://%s\n\nJmeno: admin\nHeslo: %s", pi.ip, pi.pass);
+        }
+        break;
+    case SVC_WIFI_PORTAL_OFF:
+        snprintf(buf, cap, "Portal je vypnuty\n(device.txt: web_portal=off)");
+        break;
+    case SVC_WIFI_PORTAL_LOCKED:
+        snprintf(buf, cap, "Portal je zamceny:\nnastaveni na karte\nse nepodarilo obnovit.");
+        break;
+    default:
+        snprintf(buf, cap, "Bez site.\nPortal bude dostupny\npo pripojeni k WiFi.");
+        break;
+    }
+}
+
+static ex_res_t act_show_info(void)
+{
+    char t[sizeof(s_info_shown)];
+    info_text(t, sizeof(t));
+    RENDER_TRY(ui_show_info("Portal", t));
+    strlcpy(s_info_shown, t, sizeof(s_info_shown));
+    return EX_OK;
+}
+
 static ex_res_t execute(nav_state_t *c, nav_action_t act)
 {
     switch (act) {
@@ -346,6 +388,8 @@ static ex_res_t execute(nav_state_t *c, nav_action_t act)
         return act_open_detail(c);
     case NAV_ACT_DETAIL_DOWN:
         return act_detail_down();
+    case NAV_ACT_SHOW_INFO:
+        return act_show_info();
     }
     return EX_OK;
 }
@@ -404,7 +448,9 @@ static void task_main(void *arg)
         carry = 0;
         if (bits == 0 && !no_wait) {
             xTaskNotifyWait(0, UINT32_MAX, &bits,
-                            s_pending.valid ? pdMS_TO_TICKS(PENDING_RETRY_MS) : portMAX_DELAY);
+                            s_pending.valid ? pdMS_TO_TICKS(PENDING_RETRY_MS)
+                            : (s_nav.screen == NAV_INFO ? pdMS_TO_TICKS(INFO_REFRESH_MS)
+                                                        : portMAX_DELAY));
         }
         no_wait = false;
 
@@ -445,6 +491,15 @@ static void task_main(void *arg)
             nav_input_t in;
             if (map_btn(&m, &in)) {
                 run(&s_nav, in);
+            }
+        }
+        // 6) obrazovka Portal: prekresli, kdyz se mezitim zmenil stav site
+        //    (pripojeni, IP, rezim nastaveni). Neuspech = zkusi se pri dalsim tiku.
+        if (s_nav.screen == NAV_INFO && !s_pending.valid && !should_stop()) {
+            char t[sizeof(s_info_shown)];
+            info_text(t, sizeof(t));
+            if (strcmp(t, s_info_shown) != 0 && ui_show_info("Portal", t)) {
+                strlcpy(s_info_shown, t, sizeof(s_info_shown));
             }
         }
     }

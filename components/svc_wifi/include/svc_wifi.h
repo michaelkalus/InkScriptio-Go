@@ -18,10 +18,9 @@
 // Konfiguracni soubor na SD karte (prepise vychozi/NVS credentials).
 #define SVC_WIFI_CONFIG_FILE   "/sdcard/wifi.txt"
 
-// SoftAP provisioning portal - nazev a heslo (WPA2, min 8 znaku).
-// Zobrazuje se na displeji v setup rezimu, at je uzivatel vidi.
+// SoftAP provisioning portal - nazev site (WPA2). Heslo site je heslo zarizeni
+// (pro kazdy kus jine), viz svc_wifi_portal_info().
 #define SVC_WIFI_AP_SSID       "InkScriptio-Go-Setup"
-#define SVC_WIFI_AP_PASS       "noter1234"
 
 #ifdef __cplusplus
 extern "C" {
@@ -64,6 +63,30 @@ esp_err_t svc_wifi_set_high_throughput(bool on);
 // Aktualni IP zarizeni (STA po pripojeni, nebo 192.168.4.1 v portal rezimu).
 // Vraci ESP_OK a naplni buf (napr. "192.168.1.42"), jinak chybu.
 esp_err_t svc_wifi_get_ip(char *buf, size_t len);
+
+// Heslo zarizeni: nacte z NVS, pri prvnim spusteni vygeneruje a ulozi.
+// VOLAT PRI BOOTU hned po inicializaci NVS a PRED inicializaci ADC (baterie),
+// I2S (audio) a WiFi - pri generovani docasne zapina vnitrni zdroj entropie
+// (bootloader_random), ktery s nimi koliduje. Opakovane volani nic nedela.
+void svc_wifi_device_pass_init(void);
+
+// Co ma displej ukazat o portalu (konzistentni kopie, bez zamku: heslo
+// zarizeni se po bootu nemeni).
+typedef enum {
+    SVC_WIFI_PORTAL_NO_NET = 0,   // bez site / portal jeste nebezi
+    SVC_WIFI_PORTAL_SETUP,        // sit nastaveni (AP): pass = heslo site
+    SVC_WIFI_PORTAL_RUNNING,      // portal bezi v domaci siti
+    SVC_WIFI_PORTAL_OFF,          // device.txt: web_portal=off
+    SVC_WIFI_PORTAL_LOCKED,       // nastaveni neni duveryhodne (viz set_web_locked)
+} svc_wifi_portal_mode_t;
+
+typedef struct {
+    svc_wifi_portal_mode_t mode;
+    char ip[16];
+    char pass[16];   // heslo k zobrazeni; "" kdyz plati vlastni heslo nebo neni co ukazat
+    bool custom;     // RUNNING: plati vlastni heslo z device.txt (na displeji se neukazuje)
+} svc_wifi_portal_info_t;
+void svc_wifi_portal_info(svc_wifi_portal_info_t *out);
 
 // true = STA web portal se nespusti (nastaveni z device.txt neni duveryhodne).
 // Volat pred svc_wifi_start(). Setup AP portal tim neni dotcen.

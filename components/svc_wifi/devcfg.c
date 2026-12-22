@@ -216,3 +216,47 @@ bool devcfg_editable(const char *in, size_t in_len)
     }
     return true;
 }
+
+void devcfg_web_begin(devcfg_web_t *w)
+{
+    memset(w, 0, sizeof(*w));
+}
+
+void devcfg_web_feed(devcfg_web_t *w, const char *chunk, bool complete)
+{
+    bool has_nl = strchr(chunk, '\n') != NULL;
+    if (w->skipping) {
+        w->skipping = !has_nl && !complete;   // konec dlouheho radku
+        return;
+    }
+    bool is_pass = strncmp(chunk, "web_pass=", 9) == 0;
+    if (!complete) {
+        // prilis dlouhy radek: cely se preskoci
+        w->skipping = true;
+        if (is_pass) {
+            w->has_pass = false;
+        }
+        return;
+    }
+    size_t len = strcspn(chunk, "\r\n");
+    if (len >= 11 && strncmp(chunk, "web_portal=", 11) == 0) {
+        w->portal_off = (len == 14 && strncmp(chunk + 11, "off", 3) == 0);
+    } else if (is_pass) {
+        const char *v = chunk + 9;
+        size_t vl = len - 9;
+        bool ok = vl >= 1 && vl <= DEVCFG_PASS_MAX;
+        for (size_t i = 0; ok && i < vl; i++) {
+            unsigned char c = (unsigned char)v[i];
+            if (c < 0x20 || c == 0x7F) {
+                ok = false;
+            }
+        }
+        w->has_pass = ok;
+        if (ok) {
+            memcpy(w->pass, v, vl);
+            w->pass[vl] = '\0';
+        } else {
+            w->pass[0] = '\0';
+        }
+    }
+}
