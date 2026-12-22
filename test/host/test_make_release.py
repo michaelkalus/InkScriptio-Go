@@ -17,17 +17,30 @@ COMMIT = "0123456789abcdef0123456789abcdef01234567"
 SECRET = "Tajny-Server.example"
 
 
-def app_image(version="1.2.3", extra=b""):
-    app = struct.pack("<I12x32s", 0xABCD5432, version.encode()).ljust(256, b"\0")
-    desc = struct.pack("<II32s24x", 0x4F474B49, 1, BOARD.encode())
-    body = b"\xe9".ljust(23, b"\0") + b"\x01" + b"\0" * 8 + app + desc + b"\xff" * 64 + extra
+def seal(body):
     return body + hashlib.sha256(body).digest()
 
 
-def table(nvs=0x9000, nvs_size=0x6000, factory=0x300000, size=0xC00):
+def header(chip=9, flash=4):
+    return (b"\xe9\x01\x02" + bytes([flash << 4 | 0xF]) + b"\0" * 8
+            + struct.pack("<H", chip)).ljust(23, b"\0") + b"\x01" + b"\0" * 8
+
+
+def boot_image(size=256, **kw):
+    return seal(header(**kw).ljust(size - 32, b"\0"))
+
+
+def app_image(version="1.2.3", extra=b"", **kw):
+    app = struct.pack("<I12x32s", 0xABCD5432, version.encode()).ljust(256, b"\0")
+    desc = struct.pack("<II32s24x", 0x4F474B49, 1, BOARD.encode())
+    return seal(header(**kw) + app + desc + b"\xff" * 64 + extra)
+
+
+def table(nvs=0x9000, nvs_size=0x6000, factory=0x300000, size=0xC00, app_sub=0):
     rows = [(1, 2, nvs, nvs_size, b"nvs"), (1, 1, 0xF000, 0x1000, b"phy_init"),
-            (0, 0, 0x10000, factory, b"factory")]
+            (0, app_sub, 0x10000, factory, b"factory")]
     raw = b"".join(struct.pack("<HBBII16sI", 0x50AA, *row, 0) for row in rows)
+    raw += b"\xeb\xeb" + b"\xff" * 14 + hashlib.md5(raw).digest()
     return raw.ljust(size, b"\xff")
 
 
@@ -37,15 +50,17 @@ def write(path, data):
         f.write(data)
 
 
-def make_build(tmp, app=None, parts=None, boot=b"\xe9boot", chip="esp32s3", flash="16MB"):
+def make_build(tmp, app=None, parts=None, boot=None, chip="esp32s3", flash="16MB",
+               boot_at="0x0"):
     build = os.path.join(tmp, "build")
-    write(os.path.join(build, "bootloader", "bootloader.bin"), boot)
+    write(os.path.join(build, "bootloader", "bootloader.bin"),
+          boot_image() if boot is None else boot)
     write(os.path.join(build, "partition_table", "partition-table.bin"),
           table() if parts is None else parts)
     write(os.path.join(build, "ai-noter-device.bin"), app_image() if app is None else app)
     args = {
         "flash_settings": {"flash_size": flash},
-        "bootloader": {"offset": "0x0", "file": "bootloader/bootloader.bin"},
+        "bootloader": {"offset": boot_at, "file": "bootloader/bootloader.bin"},
         "partition-table": {"offset": "0x8000", "file": "partition_table/partition-table.bin"},
         "app": {"offset": "0x10000", "file": "ai-noter-device.bin"},
         "extra_esptool_args": {"chip": chip},
@@ -113,7 +128,7 @@ class MakeRelease(unittest.TestCase):
         self.rejects(self.run_tool(parts=table(size=0x1001)), "NVS")
 
     def test_parts_overlap(self):
-        self.rejects(self.run_tool(boot=b"\xe9" * 0x8001), "prekryva")
+        self.rejects(self.run_tool(boot=boot_image(0x8001)), "prekryva")
 
     def test_app_too_big(self):
         self.rejects(self.run_tool(parts=table(factory=0x100)), "nevejde")
@@ -125,7 +140,29 @@ class MakeRelease(unittest.TestCase):
         self.rejects(self.run_tool(parts=table(nvs_size=0x5000)), "NVS")
 
     def test_table_without_partitions(self):
-        self.rejects(self.run_tool(parts=b"\xff" * 0xC00), "NVS")
+        self.rejects(self.run_tool(parts=b"\xff" * 0xC00), "tabulka oddilu")
+
+    def test_damaged_table(self):
+        raw = bytearray(table())
+        raw[80] ^= 1    # priznaky druheho oddilu: rozvrzeni sedi, soucet ne
+        self.rejects(self.run_tool(parts=bytes(raw)), "tabulka oddilu")
+
+    def test_app_slot_is_factory(self):
+        self.rejects(self.run_tool(parts=table(app_sub=0x10)), "nevejde")
+
+    def test_moved_bootloader(self):
+        self.rejects(self.run_tool(boot_at="0x1000"), "offset")
+
+    def test_damaged_bootloader(self):
+        raw = bytearray(boot_image())
+        raw[100] ^= 1
+        self.rejects(self.run_tool(boot=bytes(raw)), "bootloader.bin")
+        self.rejects(self.run_tool(boot=boot_image()[:-16]), "bootloader.bin")
+
+    def test_image_for_other_chip_or_flash(self):
+        self.rejects(self.run_tool(boot=boot_image(chip=0)), "bootloader.bin")
+        self.rejects(self.run_tool(boot=boot_image(flash=3)), "bootloader.bin")
+        self.rejects(self.run_tool(app=app_image(chip=0)), "app.bin")
 
     def test_empty_part(self):
         self.rejects(self.run_tool(boot=b""), "prazdny")

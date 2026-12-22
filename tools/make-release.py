@@ -24,10 +24,11 @@ CHIP, CHIP_NAME, FLASH_SIZE = "esp32s3", "ESP32-S3", "16MB"
 NVS_OFFSET, NVS_SIZE = 0x9000, 0x6000   # od prvniho vydani zavazne
 SECTOR = 4096                           # zapis maze cele sektory
 FORBIDDEN_MIN = 4
-PARTS = (  # role v katalogu, klic ve flasher_args.json, soubor v archivu
-    ("bootloader", "bootloader", "bootloader.bin"),
-    ("partitions", "partition-table", "partition-table.bin"),
-    ("app", "app", "app.bin"),
+IMAGE_CHIP_ID, IMAGE_FLASH = 9, 4       # hlavicka obrazu: ESP32-S3, 16 MB
+PARTS = (  # role v katalogu, klic ve flasher_args.json, soubor v archivu, offset
+    ("bootloader", "bootloader", "bootloader.bin", 0x0),
+    ("partitions", "partition-table", "partition-table.bin", 0x8000),
+    ("app", "app", "app.bin", 0x10000),
 )
 LICENSE, NOTICES = "FIRMWARE-LICENSE.txt", "THIRD-PARTY-NOTICES.txt"
 
@@ -59,14 +60,27 @@ def forbidden_strings():
 
 
 def partitions(raw):
-    """(typ, podtyp, offset, velikost) z binarni tabulky oddilu."""
+    """(typ, podtyp, offset, velikost) z binarni tabulky oddilu; overi jeji MD5."""
     rows = []
     for pos in range(0, len(raw) - 31, 32):
         magic, kind, sub, offset, size, _, _ = struct.unpack_from("<HBBII16sI", raw, pos)
+        if magic == 0xEBEB:   # zaznam se souctem vsech predchozich
+            if rows and raw[pos + 16:pos + 32] == hashlib.md5(raw[:pos]).digest():
+                return rows
+            break
         if magic != 0x50AA:
             break
         rows.append((kind, sub, offset, size))
-    return rows
+    raise ReleaseError("tabulka oddilu je poskozena")
+
+
+def check_header(name, data):
+    """Obraz bootloaderu nebo aplikace: cip, velikost flash a otisk na konci."""
+    if (len(data) < 64 or data[0] != 0xE9 or data[3] >> 4 != IMAGE_FLASH
+            or struct.unpack_from("<H", data, 12)[0] != IMAGE_CHIP_ID):
+        raise ReleaseError(f"{name} neni obraz pro {CHIP_NAME} s flash {FLASH_SIZE}")
+    if data[23] != 1 or hashlib.sha256(data[:-32]).digest() != data[-32:]:
+        raise ReleaseError(f"{name} je poskozeny nebo neuplny")
 
 
 def check_layout(parts, table):
@@ -74,7 +88,7 @@ def check_layout(parts, table):
     if [r[2:] for r in rows if r[:2] == (1, 2)] != [(NVS_OFFSET, NVS_SIZE)]:
         raise ReleaseError("oddil NVS neni na zavaznem miste")
     app = next(p for p in parts if p["role"] == "app")
-    slot = [r[3] for r in rows if r[0] == 0 and r[2] == app["offset"]]
+    slot = [r[3] for r in rows if r[:2] == (0, 0) and r[2] == app["offset"]]
     if len(slot) != 1 or app["size"] > slot[0]:
         raise ReleaseError("aplikace se nevejde do sveho oddilu")
     used = [("NVS", NVS_OFFSET, NVS_OFFSET + NVS_SIZE)]
@@ -94,10 +108,12 @@ def load_parts(build):
     if args["flash_settings"]["flash_size"] != FLASH_SIZE:
         raise ReleaseError(f"neocekavana velikost flash, ma byt {FLASH_SIZE}")
     parts, files = [], {}
-    for role, key, name in PARTS:
+    for role, key, name, offset in PARTS:
+        if int(args[key]["offset"], 0) != offset:
+            raise ReleaseError(f"{name}: neocekavany offset")
         data = read(os.path.join(build, args[key]["file"]))
         files[name] = data
-        parts.append({"role": role, "file": name, "offset": int(args[key]["offset"], 0),
+        parts.append({"role": role, "file": name, "offset": offset,
                       "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
     return parts, files
 
@@ -141,6 +157,8 @@ def make_release(a, folder):
     forbidden = forbidden_strings()
     parts, files = load_parts(a.build)
     check_layout(parts, files["partition-table.bin"])
+    for name in ("bootloader.bin", "app.bin"):
+        check_header(name, files[name])
     texts = {LICENSE: read(os.path.join(TOOLS, "..", LICENSE)), NOTICES: read(a.notices)}
     files.update(texts)   # podminky dovoluji sirit binarky jen s temito texty
 
