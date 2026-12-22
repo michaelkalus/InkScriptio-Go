@@ -17,6 +17,8 @@ extern const lv_img_dsc_t ui_logo;   // ui_logo.c (generovano)
 
 #define SPLASH_MS 2200
 
+#define PRODUCT_NAME "InkScriptio Go"
+
 static lv_obj_t *s_main = NULL;      // status obrazovka
 static lv_obj_t *s_splash = NULL;    // uvodni logo
 static lv_obj_t *s_title = NULL;
@@ -137,7 +139,7 @@ esp_err_t ui_init(bool left_handed)
 
     // Klid: nazev produktu.
     s_title = make_label(s_main, go_font_title, GO_TEXT_2);
-    lv_label_set_text(s_title, "InkScriptio Go");
+    lv_label_set_text(s_title, PRODUCT_NAME);
     lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, Y_TITLE);
 
     // Nahravani: tecka + REC, pod tim velky cas. Skryte, dokud se nenahrava.
@@ -239,6 +241,19 @@ void ui_set_activity(const char *text)
     const char *t = text != NULL ? text : "";
     lv_label_set_text(s_trans, t);
     lv_obj_set_style_text_color(s_trans, lv_color_hex(activity_color(t)), 0);
+    lvgl_port_unlock();
+}
+
+void ui_set_notice(const char *text)
+{
+    if (s_title == NULL) {
+        return;
+    }
+    if (!lvgl_port_lock(500)) {
+        return;
+    }
+    lv_label_set_text(s_title, text != NULL ? text : PRODUCT_NAME);
+    lv_obj_set_style_text_color(s_title, lv_color_hex(text != NULL ? GO_REC : GO_TEXT_2), 0);
     lvgl_port_unlock();
 }
 

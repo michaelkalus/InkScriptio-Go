@@ -41,6 +41,8 @@
 #include "svc_time.h"
 #include "svc_screen.h"
 #include "svc_batlog.h"
+#include "batt_guard.h"
+#include "wav_rescue.h"
 #include "ui.h"
 
 static const char *TAG = "main";
@@ -247,6 +249,19 @@ static void rec_clear_if_gen(uint32_t gen)
     xSemaphoreGive(s_rec_lock);
 }
 
+// Snimek pro hlidani baterie: nahrava se a ktera nahravka to je.
+static bool rec_snapshot(uint32_t *gen)
+{
+    if (s_rec_lock == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+    bool r = s_recording;
+    *gen = s_rec_gen;
+    xSemaphoreGive(s_rec_lock);
+    return r;
+}
+
 // Sleep se nekonal: indikace + nahravky zase smi (pod s_rec_lock).
 static void sleep_abort(void)
 {
@@ -383,6 +398,7 @@ static void rec_task(void *arg)
             rec_iteration_done();
             continue;
         }
+        ui_set_notice(NULL);         // pripadne "SLABA BATERIE" z minula
         ui_show_recording(true, 0);
         svc_screen_rec_start();
         svc_batlog_start(path);
@@ -418,12 +434,28 @@ static void rec_task(void *arg)
 static void status_task(void *arg)
 {
     (void)arg;
+    batt_guard_t guard = { 0 };
+    bool low_notice = false;
     while (true) {
         int pct = hal_power_battery_percent();
         float v = hal_power_battery_voltage();
         bool chg = hal_power_is_charging();
 
         svc_batlog_sample(v, chg, svc_screen_is_off());
+
+        // Vybita baterie: nahravku radne ukoncit, dokud je na to napeti.
+        uint32_t gen = 0;
+        bool recording = rec_snapshot(&gen);
+        if (batt_guard_sample(&guard, recording, gen, (int)(v * 1000.0f), chg)) {
+            ESP_LOGW(TAG, "slaba baterie (%.2f V) - nahravka se ukoncuje", v);
+            rec_clear_if_gen(gen);
+            mode_tasks_post_go_home();
+            ui_set_notice("SLABA BATERIE");
+            low_notice = true;
+        } else if (low_notice && chg) {
+            ui_set_notice(NULL);
+            low_notice = false;
+        }
 
         char ip[16] = "-";
         svc_wifi_state_t wst = svc_wifi_state();
@@ -475,6 +507,12 @@ void app_main(void)
         // zavreny (jinak by mohl bezet s vychozim heslem).
         ESP_LOGE(TAG, "device.txt: rozdelanou zmenu nejde doresit - web portal zamcen");
         svc_wifi_set_web_locked(true);
+    }
+
+    // Nahravky prerusene vypadkem napajeni - pred startem fronty a nahravani.
+    int rescued = wav_rescue_dir(HAL_STORAGE_MOUNT_POINT);
+    if (rescued > 0) {
+        ESP_LOGW(TAG, "zachraneno nahravek po vypadku: %d", rescued);
     }
 
     // LVGL UI s orientaci dle /sdcard/device.txt (vychozi levak)
