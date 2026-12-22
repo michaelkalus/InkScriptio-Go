@@ -10,13 +10,7 @@
 #include "esp_err.h"
 #include "esp_http_server.h"
 
-// Vychozi credentials pro prvni pripojeni (viz manual / documentation.md).
-// Uzivatel vytvori hotspot s timto nazvem a heslem a zarizeni se pripoji.
-// Lze prepsat souborem /sdcard/wifi.txt nebo pres SoftAP portal.
-#define SVC_WIFI_DEFAULT_SSID  "ainoter"
-#define SVC_WIFI_DEFAULT_PASS  "ainoter123"
-
-// Konfiguracni soubor na SD karte (prepise vychozi/NVS credentials).
+// Konfiguracni soubor na SD karte (prepise credentials z NVS).
 #define SVC_WIFI_CONFIG_FILE   "/sdcard/wifi.txt"
 
 // SoftAP provisioning portal - nazev site (WPA2). Heslo site je heslo zarizeni
@@ -115,6 +109,8 @@ bool svc_wifi_portal_guard(httpd_req_t *req);
 bool svc_wifi_portal_same_origin(httpd_req_t *req);
 // Mazani jen s heslem, ktere nezna kazdy (ne prazdne ani drivejsi vychozi).
 bool svc_wifi_portal_delete_enabled(void);
+// Na karte neni server.txt: portal nabidne jeho nastaveni.
+bool svc_wifi_portal_server_missing(void);
 
 #ifdef __cplusplus
 }

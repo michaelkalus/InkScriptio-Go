@@ -460,6 +460,10 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
 
     page_t p;
     page_begin_nav(&p, req, "Nahravky", PAGE_RECORDINGS);
+    if (cr != CAT_IO && svc_wifi_portal_server_missing()) {
+        page_send(&p, "<p class=card>Jeste nastavte server pro prepis. "
+                      "<a href=/server>Nastavit server</a></p>");
+    }
     int root = svc_store_root_files();
     if (root > 0) {
         snprintf(l->line, sizeof(l->line),
