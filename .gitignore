@@ -34,3 +34,6 @@ CLAUDE.md
 /test/host/test_browse_nav
 /test/host/test_browse_hold
 /test/host/test_portal_html
+/test/host/test_devcfg
+/test/host/test_formenc
+/test/host/test_fs_replace

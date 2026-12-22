@@ -1,7 +1,7 @@
 // svc_wifi - WiFi manager (STA + provisioning pres SoftAP web portal)
 //
 // Pri startu se pokusi pripojit z credentials ulozenych v NVS. Pokud nejsou
-// nebo se pripojeni nepodari, rozjede AP "AI-NOTER-SETUP" + web formular na
+// nebo se pripojeni nepodari, rozjede AP "InkScriptio-Go-Setup" + web formular na
 // http://192.168.4.1 pro zadani SSID/hesla (ulozi do NVS, restartuje).
 #pragma once
 
@@ -20,7 +20,7 @@
 
 // SoftAP provisioning portal - nazev a heslo (WPA2, min 8 znaku).
 // Zobrazuje se na displeji v setup rezimu, at je uzivatel vidi.
-#define SVC_WIFI_AP_SSID       "AI-NOTER-SETUP"
+#define SVC_WIFI_AP_SSID       "InkScriptio-Go-Setup"
 #define SVC_WIFI_AP_PASS       "noter1234"
 
 #ifdef __cplusplus
@@ -64,6 +64,17 @@ esp_err_t svc_wifi_set_high_throughput(bool on);
 // Aktualni IP zarizeni (STA po pripojeni, nebo 192.168.4.1 v portal rezimu).
 // Vraci ESP_OK a naplni buf (napr. "192.168.1.42"), jinak chybu.
 esp_err_t svc_wifi_get_ip(char *buf, size_t len);
+
+// true = STA web portal se nespusti (nastaveni z device.txt neni duveryhodne).
+// Volat pred svc_wifi_start(). Setup AP portal tim neni dotcen.
+void svc_wifi_set_web_locked(bool locked);
+
+// Brana restartu pro web portal (zmena nastaveni / WiFi konci restartem).
+// acquire: zarezervuj restart - zakaz novou nahravku a uspani, pockej na klid
+// workeru; vrat false, kdyz je zarizeni zaneprazdnene (pak se nic nemeni).
+// Po true drzi portal rezervaci az do restartu, nebo ji vrati pres release.
+// Volat pred svc_wifi_start(). Bez registrace portal restartuje bez cekani.
+void svc_wifi_set_restart_gate(bool (*acquire)(void), void (*release)(void));
 
 #ifdef __cplusplus
 }

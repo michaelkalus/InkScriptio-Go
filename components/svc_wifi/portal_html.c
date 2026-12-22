@@ -136,7 +136,12 @@ const char portal_html_css[] =
     "border:1px solid var(--line)}"
     "button.net{display:block;width:100%;margin:.35rem 0 0;text-align:left;"
     "background:var(--bg);color:var(--fg);border:1px solid var(--line);"
-    "font-weight:400;overflow-wrap:anywhere}";
+    "font-weight:400;overflow-wrap:anywhere}"
+    "button.net.on{border-color:var(--acc);box-shadow:inset 0 0 0 2px var(--acc);"
+    "font-weight:600}"
+    "button.net.on::before{content:'\\2713\\a0';color:var(--acc)}"
+    "h2{font-size:1rem;margin:0 0 .5rem}"
+    "form h2~h2{margin-top:1.5rem}";
 
 int portal_dns_reply(const uint8_t *q, size_t qlen, const uint8_t ip[4],
                      uint8_t *out, size_t cap)
