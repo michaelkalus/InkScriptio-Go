@@ -373,6 +373,14 @@ static void rec_mic_update(mic_monitor_t *mon, int *log_ms)
         svc_screen_wake();
         mode_tasks_post_go_home();      // varovani je na domovske obrazovce
     }
+    mic_rate_t rate = mic_monitor_rate(mon);
+    static mic_warn_t s_log_warn = MIC_WARN_NONE;
+    static mic_rate_t s_log_rate = MIC_RATE_NONE;
+    if (mon->warn != s_log_warn || rate != s_log_rate) {
+        ESP_LOGI(TAG, "mic: varovani %d, hodnoceni %d", mon->warn, rate);
+        s_log_warn = mon->warn;
+        s_log_rate = rate;
+    }
     *log_ms += REC_BLOCK_MS;
     if (*log_ms >= 10000) {
         ESP_LOGI(TAG, "mic: max za 10 s spicka %d, uroven %d dBFS", s_log_peak, s_log_rms);
@@ -381,10 +389,15 @@ static void rec_mic_update(mic_monitor_t *mon, int *log_ms)
         s_log_rms = MIC_DB_MIN;
     }
     if (!svc_screen_is_off()) {
-        ui_show_mic(peak, mon->hold_db, hal_audio_get_mic_gain_db(),
-                    mon->warn == MIC_WARN_SILENCE ? "TICHO?" :
-                    mon->warn == MIC_WARN_LOUD ? "MOC NAHLAS" : NULL,
-                    mon->warn == MIC_WARN_LOUD);
+        if (mon->warn == MIC_WARN_LOUD) {
+            ui_show_mic(peak, mon->hold_db, "MOC NAHLAS", UI_MIC_ERROR);
+        } else if (mon->warn == MIC_WARN_SILENCE) {
+            ui_show_mic(peak, mon->hold_db, "TICHO?", UI_MIC_WARN);
+        } else if (rate == MIC_RATE_WEAK) {
+            ui_show_mic(peak, mon->hold_db, "ZVUK SLABY", UI_MIC_WARN);
+        } else {
+            ui_show_mic(peak, mon->hold_db, rate == MIC_RATE_GOOD ? "ZVUK DOBRY" : NULL, UI_MIC_OK);
+        }
     }
 }
 

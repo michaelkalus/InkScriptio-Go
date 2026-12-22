@@ -40,6 +40,7 @@ void mic_monitor_init(mic_monitor_t *m)
 {
     memset(m, 0, sizeof(*m));
     m->hold_db = MIC_DB_MIN;
+    memset(m->speech, 1, sizeof(m->speech));
 }
 
 bool mic_monitor_feed(mic_monitor_t *m, int peak_db, int rms_db, int ms)
@@ -70,6 +71,9 @@ bool mic_monitor_feed(mic_monitor_t *m, int peak_db, int rms_db, int ms)
         }
     }
 
+    m->speech[m->speech_pos] = rms_db >= MIC_SILENCE_DB ? (int8_t)peak_db : 1;
+    m->speech_pos = (m->speech_pos + 1) % MIC_RATE_BLOCKS;
+
     // Ticho
     bool was_silent = m->silent_ms >= MIC_SILENCE_MS;
     if (rms_db >= MIC_SILENCE_DB) {
@@ -81,4 +85,23 @@ bool mic_monitor_feed(mic_monitor_t *m, int peak_db, int rms_db, int ms)
 
     m->warn = silent ? MIC_WARN_SILENCE : (m->loud_hold_ms > 0 ? MIC_WARN_LOUD : MIC_WARN_NONE);
     return silent && !was_silent;
+}
+
+mic_rate_t mic_monitor_rate(const mic_monitor_t *m)
+{
+    int n = 0, strong = 0;
+    for (int i = 0; i < MIC_RATE_BLOCKS; i++) {
+        if (m->speech[i] > 0) {
+            continue;
+        }
+        n++;
+        if (m->speech[i] >= MIC_RATE_WEAK_DB) {
+            strong++;
+        }
+    }
+    if (n < MIC_RATE_MIN) {
+        return MIC_RATE_NONE;
+    }
+    // 80. percentil >= mez <=> vic nez 20 % bloku je nad mezi.
+    return strong * 5 > n ? MIC_RATE_GOOD : MIC_RATE_WEAK;
 }

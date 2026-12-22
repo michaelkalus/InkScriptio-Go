@@ -56,6 +56,17 @@ int main(void)
     feed(&m, 1300, -40, -45); CHECK(m.hold_db == -10);
     feed(&m, 400, -40, -45); CHECK(m.hold_db == -40);
 
+    mic_monitor_init(&m);                                                        // hodnoceni
+    CHECK(mic_monitor_rate(&m) == MIC_RATE_NONE);
+    feed(&m, 6200, -50, -60); CHECK(mic_monitor_rate(&m) == MIC_RATE_NONE);      // ticho
+    mic_monitor_feed(&m, 0, -24, MS); mic_monitor_feed(&m, -4, -28, MS);         // stisk tlacitka
+    CHECK(mic_monitor_rate(&m) == MIC_RATE_NONE);
+    for (int i = 0; i < 48; i++) mic_monitor_feed(&m, i % 3 ? -45 : -34, -48, MS);   // bezna rec
+    CHECK(mic_monitor_rate(&m) == MIC_RATE_GOOD);
+    for (int i = 0; i < 48; i++) mic_monitor_feed(&m, i % 16 ? -46 : 0, -52, MS);    // slaba rec a rany
+    CHECK(mic_monitor_rate(&m) == MIC_RATE_WEAK);
+    feed(&m, 6200, -50, -60); CHECK(mic_monitor_rate(&m) == MIC_RATE_NONE);      // stare se zapomene
+
     printf(fails ? "mic_level: %d FAIL\n" : "mic_level: OK\n", fails);
     return fails ? 1 : 0;
 }

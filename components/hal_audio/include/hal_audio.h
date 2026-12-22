@@ -35,7 +35,6 @@ esp_err_t hal_audio_write(const void *buf, size_t bytes);
 
 // Zisk mikrofonu v dB (typicky 0-40).
 void hal_audio_set_mic_gain_db(float db);
-float hal_audio_get_mic_gain_db(void);
 
 // Hlasitost vystupu 0-100.
 void hal_audio_set_speaker_volume(float vol);
