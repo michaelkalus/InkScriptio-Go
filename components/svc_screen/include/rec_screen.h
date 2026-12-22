@@ -20,5 +20,8 @@ void rec_screen_stop(rec_screen_t *s);
 // volajici ho nema dal zpracovat. is_stop (dlouhy stisk PWR) projde vzdy.
 bool rec_screen_button(rec_screen_t *s, int64_t now_us, bool is_stop);
 
+// Rozsvitit kvuli upozorneni (mimo nahravani nic nedela).
+void rec_screen_wake(rec_screen_t *s, int64_t now_us);
+
 // true = displej ma prave ted zhasnout (hlasi se jednou).
 bool rec_screen_tick(rec_screen_t *s, int64_t now_us);

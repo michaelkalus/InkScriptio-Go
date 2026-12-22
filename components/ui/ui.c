@@ -30,12 +30,23 @@ static lv_obj_t *s_net = NULL;
 static lv_obj_t *s_bat = NULL;
 static lv_obj_t *s_rec_dot = NULL;   // blikajici tecka u REC
 static lv_obj_t *s_timer = NULL;     // velky cas nahravani
+static lv_obj_t *s_meter = NULL;     // ukazatel mikrofonu (podklad + dalsi v nem)
+static lv_obj_t *s_meter_fill[3];    // zelena / zluta / cervena cast
+static lv_obj_t *s_meter_peak = NULL;
+static lv_obj_t *s_mic_text = NULL;  // ZVUK DOBRY / ZVUK SLABY / TICHO? / MOC NAHLAS
 
 // Svisle pozice (od horniho okraje) - viz design system, InkScriptio Go.
 #define Y_TITLE     84
 #define Y_REC       64
 #define Y_TIMER     96
 #define Y_ACTIVITY  144
+#define Y_METER     172
+#define Y_METER_TXT 184
+#define METER_W     (GO_SCR_W - 2 * GO_INSET)
+#define METER_H     8
+#define METER_MIN_DB   (-60)
+#define METER_WARN_DB  (-20)   // zluta (jako OBS)
+#define METER_RED_DB   (-9)    // cervena
 #define REC_DOT_D   10
 #define REC_DOT_GAP 6
 #define QUEUE_W     48    // misto pro frontu vpravo dole
@@ -48,6 +59,39 @@ static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, uint32_t co
     lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
     lv_label_set_text(l, "");
     return l;
+}
+
+static lv_obj_t *make_rect(lv_obj_t *parent, int w, int h, uint32_t color)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, w, h);
+    lv_obj_set_style_bg_color(o, lv_color_hex(color), 0);
+    lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+    return o;
+}
+
+static int meter_x(int db)
+{
+    if (db < METER_MIN_DB) {
+        db = METER_MIN_DB;
+    }
+    if (db > 0) {
+        db = 0;
+    }
+    return (db - METER_MIN_DB) * METER_W / -METER_MIN_DB;
+}
+
+static void mic_set_hidden(bool hidden)
+{
+    lv_obj_t *const all[] = { s_meter, s_mic_text };
+    for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+        if (hidden) {
+            lv_obj_add_flag(all[i], LV_OBJ_FLAG_HIDDEN);
+        } else {
+            lv_obj_clear_flag(all[i], LV_OBJ_FLAG_HIDDEN);
+        }
+    }
 }
 
 // Barva stavoveho textu podle vyznamu (texty posila svc_jobs / main).
@@ -165,6 +209,20 @@ esp_err_t ui_init(bool left_handed)
     // Stav prepisu (UPLOAD/PREPIS/HOTOVO/...), barva podle vyznamu.
     s_trans = make_label(s_main, go_font_text, GO_WAIT);
     lv_obj_align(s_trans, LV_ALIGN_TOP_MID, 0, Y_ACTIVITY);
+
+    // Ukazatel mikrofonu (jen pri nahravani): pruh a pod nim slovni hodnoceni.
+    s_meter = make_rect(s_main, METER_W, METER_H, GO_LINE);
+    lv_obj_align(s_meter, LV_ALIGN_TOP_LEFT, GO_INSET, Y_METER);
+    static const uint32_t zone_color[3] = { GO_OK, GO_WAIT, GO_REC };
+    static const int zone_from[3] = { METER_MIN_DB, METER_WARN_DB, METER_RED_DB };
+    for (int i = 0; i < 3; i++) {
+        s_meter_fill[i] = make_rect(s_meter, 0, METER_H, zone_color[i]);
+        lv_obj_set_pos(s_meter_fill[i], meter_x(zone_from[i]), 0);
+    }
+    s_meter_peak = make_rect(s_meter, 2, METER_H, GO_TEXT);
+    s_mic_text = make_label(s_main, go_font_text, GO_OK);
+    lv_obj_align(s_mic_text, LV_ALIGN_TOP_MID, 0, Y_METER_TXT);
+    mic_set_hidden(true);
 
     // Spodni radek: sit vlevo (v setup rezimu vic radku, roste nahoru),
     // fronta vpravo.
@@ -316,7 +374,38 @@ void ui_show_recording(bool recording, uint32_t seconds)
         lv_obj_add_flag(s_rec, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_rec_dot, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
+        mic_set_hidden(true);
         lv_obj_clear_flag(s_title, LV_OBJ_FLAG_HIDDEN);
+    }
+    lvgl_port_unlock();
+}
+
+void ui_show_mic(int peak_db, int hold_db, const char *text, ui_mic_tone_t tone)
+{
+    if (s_meter == NULL) {
+        return;
+    }
+    if (!lvgl_port_lock(20)) {   // jen ukazatel - radeji vynechat nez brzdit nahravani
+        return;
+    }
+    int x = meter_x(peak_db);
+    const int from[4] = { 0, meter_x(METER_WARN_DB), meter_x(METER_RED_DB), METER_W };
+    for (int i = 0; i < 3; i++) {
+        int w = (x < from[i + 1] ? x : from[i + 1]) - from[i];
+        lv_obj_set_width(s_meter_fill[i], w > 0 ? w : 0);
+    }
+    int px = meter_x(hold_db) - 2;
+    lv_obj_set_x(s_meter_peak, px > 0 ? px : 0);
+
+    // Text jen pri zmene (kazde nastaveni znamena prekresleni).
+    const char *t = text != NULL ? text : "";
+    if (strcmp(lv_label_get_text(s_mic_text), t) != 0) {
+        lv_label_set_text(s_mic_text, t);
+        lv_obj_set_style_text_color(s_mic_text, lv_color_hex(tone == UI_MIC_ERROR ? GO_REC :
+                                    tone == UI_MIC_WARN ? GO_WAIT : GO_OK), 0);
+    }
+    if (lv_obj_has_flag(s_meter, LV_OBJ_FLAG_HIDDEN)) {
+        mic_set_hidden(false);
     }
     lvgl_port_unlock();
 }

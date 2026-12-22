@@ -28,6 +28,12 @@ void ui_show_recording(bool recording, uint32_t seconds);
 // Stavovy text uprostred (napr. "UPLOAD", "PREPIS", "HOTOVO"). "" skryje.
 void ui_set_activity(const char *text);
 
+// Ukazatel mikrofonu pod casem nahravani (dBFS, -60..0): vypln = aktualni
+// spicka, znacka = posledni maximum. text = slovni hodnoceni pod pruhem (NULL = nic).
+// Zmizi s ui_show_recording(false). Pri zhasnutem displeji nevolat.
+typedef enum { UI_MIC_OK = 0, UI_MIC_WARN, UI_MIC_ERROR } ui_mic_tone_t;
+void ui_show_mic(int peak_db, int hold_db, const char *text, ui_mic_tone_t tone);
+
 // Vyrazne upozorneni na domovske obrazovce misto nazvu produktu (na rozdil od
 // ui_set_activity ho neprepise stav prepisu). NULL = zpet nazev produktu.
 // false = displej byl zaneprazdneny, zkusit znovu.
