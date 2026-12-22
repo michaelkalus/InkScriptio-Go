@@ -22,6 +22,7 @@
 #include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_system.h"
 #include "nvs.h"
 
 #include "app_mode.h"
@@ -39,6 +40,10 @@
 #include "fs_replace.h"
 #include "svc_tasksync.h"
 #include "svc_time.h"
+#include "svc_screen.h"
+#include "svc_batlog.h"
+#include "batt_guard.h"
+#include "wav_rescue.h"
 #include "ui.h"
 
 static const char *TAG = "main";
@@ -55,6 +60,9 @@ static bool s_rec_busy = false;               // od A-long startu do konce uklid
 static bool s_restart_pending = false;        // web portal si zarezervoval restart (pod s_rec_lock)
 static uint32_t s_rec_gen = 0;                // generace nahravky; ++ pri kazdem startu (guard proti clobberu, kolo 5)
 static app_mode_t s_mode = APP_MODE_MEETING;   // nacteno z NVS v app_main; cteno rec_task (Task 8)
+
+static volatile bool s_card_bad = false;      // SD karta chybi / nejde cist -> nenahravat
+static volatile bool s_low_batt = false;      // posledni nahravku ukoncila slaba baterie
 
 #define REC_MAX_S  (2 * 60 * 60)   // bezpecnostni strop delky nahravky (2 h)
 #define PATH_MAX_LEN  300          // svc_jobs.c konvence (neni ve verejnem headeru)
@@ -100,11 +108,22 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
         }
     }
 
+    // Zhasnuty displej (nahravani): stisk ho jen rozsviti. Dlouhy stisk A
+    // (stop nahravky) plati i potme.
+    if (svc_screen_button(btn == HAL_BTN_A && evt == HAL_BTN_EVT_LONG)) {
+        return;
+    }
+
     // Dlouhy stisk A = start/stop nahravani (toggle). Rozhodnuti "start vs.
     // usinani" je pod s_rec_lock (Codex kolo 2/3): sleep_task cte s_recording
     // pod stejnym zamkem, takze zadne async okno mezi B-long a A-long.
     if (btn == HAL_BTN_A && evt == HAL_BTN_EVT_LONG && s_rec_task != NULL && s_audio_ok) {
         bool start = false, refused = false;
+        if (s_card_bad && !s_recording) {
+            ESP_LOGW(TAG, "nahravku nelze zacit - chybi SD karta");
+            mode_tasks_post_go_home();      // tam sviti upozorneni
+            return;
+        }
         if (s_rec_lock != NULL) {
             xSemaphoreTake(s_rec_lock, portMAX_DELAY);
             if (!s_recording) {
@@ -237,6 +256,19 @@ static void rec_clear_if_gen(uint32_t gen)
         s_recording = false;
     }
     xSemaphoreGive(s_rec_lock);
+}
+
+// Snimek pro hlidani baterie: nahrava se a ktera nahravka to je.
+static bool rec_snapshot(uint32_t *gen)
+{
+    if (s_rec_lock == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+    bool r = s_recording;
+    *gen = s_rec_gen;
+    xSemaphoreGive(s_rec_lock);
+    return r;
 }
 
 // Sleep se nekonal: indikace + nahravky zase smi (pod s_rec_lock).
@@ -372,15 +404,21 @@ static void rec_task(void *arg)
             rec_clear_if_gen(my_gen);
             svc_jobs_set_active(NULL);
             ui_show_recording(false, 0);
+            ui_set_activity("CHYBA");
             rec_iteration_done();
             continue;
         }
+        s_low_batt = false;
         ui_show_recording(true, 0);
+        svc_screen_rec_start();
+        svc_batlog_start(path);
         uint32_t last = 0xFFFFFFFFu;
         while (rec_is_recording()) {
             if (svc_recorder_write() != ESP_OK) {
+                ui_set_activity("CHYBA");
                 break;   // chyba SD/audio -> ukonci nahravku
             }
+            svc_screen_tick();
             uint32_t s = svc_recorder_elapsed_s();
             if (s != last) {
                 last = s;
@@ -390,9 +428,11 @@ static void rec_task(void *arg)
                 rec_clear_if_gen(my_gen);   // bezpecnostni strop delky
             }
         }
+        svc_screen_rec_stop();       // rozsvitit i pri konci kvuli chybe nebo stropu delky
         svc_recorder_stop();
         rec_clear_if_gen(my_gen);
         ui_show_recording(false, 0);
+        svc_batlog_stop();           // az po zvuku, ale pred rec_iteration_done (pak uz lze usnout)
 
         // Nahravka hotova -> predej frontu workeru (upload+prepis bezi na pozadi,
         // takze muzes hned nahravat dal).
@@ -405,10 +445,56 @@ static void rec_task(void *arg)
 static void status_task(void *arg)
 {
     (void)arg;
+    batt_guard_t guard = { 0 };
+    card_watch_t card;
+    card_watch_init(&card, hal_storage_sdcard_mounted());
+    const char *shown = NULL;       // upozorneni, ktere je prave na displeji
     while (true) {
         int pct = hal_power_battery_percent();
         float v = hal_power_battery_voltage();
         bool chg = hal_power_is_charging();
+
+        svc_batlog_sample(v, chg, svc_screen_is_off());
+
+        // Vybita baterie: nahravku radne ukoncit, dokud je na to napeti.
+        uint32_t gen = 0;
+        bool recording = rec_snapshot(&gen);
+        if (batt_guard_sample(&guard, recording, gen, (int)(v * 1000.0f), chg)) {
+            ESP_LOGW(TAG, "slaba baterie (%.2f V) - nahravka se ukoncuje", v);
+            rec_clear_if_gen(gen);
+            mode_tasks_post_go_home();
+            s_low_batt = true;
+        } else if (chg) {
+            s_low_batt = false;
+        }
+
+        // SD karta. Pri nahravani se neptame: kdyz karta zmizi, selze zapis a
+        // nahravka skonci sama; plany poplach ji nesmi prerusit.
+        if (!recording) {
+            card_state_t before = card.state;
+            bool returned = card_watch_step(&card, hal_storage_sdcard_sample(card.state != CARD_OK));
+            s_card_bad = (card.state != CARD_OK);
+            if (card.state != before) {
+                ESP_LOGW(TAG, "SD karta: %s", card.state == CARD_OK ? "OK" :
+                         card.state == CARD_MISSING ? "chybi" : "nejde cist");
+                if (s_card_bad) {
+                    mode_tasks_post_go_home();
+                }
+            }
+            if (returned && restart_gate_acquire()) {
+                ESP_LOGW(TAG, "SD karta je zpet - restart");
+                ui_set_notice("NACITAM KARTU");
+                vTaskDelay(pdMS_TO_TICKS(500));
+                esp_restart();
+            }
+        }
+
+        const char *notice = card.state == CARD_MISSING ? "CHYBI KARTA" :
+                             card.state == CARD_UNREADABLE ? "KARTA NEJDE CIST" :
+                             s_low_batt ? "SLABA BATERIE" : NULL;
+        if (notice != shown && ui_set_notice(notice)) {
+            shown = notice;
+        }
 
         char ip[16] = "-";
         svc_wifi_state_t wst = svc_wifi_state();
@@ -462,13 +548,20 @@ void app_main(void)
         svc_wifi_set_web_locked(true);
     }
 
+    // Nahravky prerusene vypadkem napajeni - pred startem fronty a nahravani.
+    int rescued = wav_rescue_dir(HAL_STORAGE_MOUNT_POINT);
+    if (rescued > 0) {
+        ESP_LOGW(TAG, "zachraneno nahravek po vypadku: %d", rescued);
+    }
+
     // LVGL UI s orientaci dle /sdcard/device.txt (vychozi levak)
     bool ui_ok = (ui_init(read_orientation_left()) == ESP_OK);
     if (!ui_ok) {
         ESP_LOGE(TAG, "ui_init failed");
     }
     ui_set_mode_label(s_mode == APP_MODE_TASKS ? "UKOLY" : "MEETING");
-    hal_display_backlight_set(80);
+    svc_screen_init();
+    svc_batlog_init();
     // Browse UI (T5b) - po ui_init, pred tlacitky. Selhani = jen bez browse.
     if (ui_ok && mode_tasks_init(s_mode) != ESP_OK) {
         ESP_LOGE(TAG, "mode_tasks_init failed - browse vypnuto");
@@ -510,7 +603,7 @@ void app_main(void)
 
     // Tasky pred (potenc. blokujicim) WiFi startem, aby displej i nahravani jely hned.
     // rec_task uz nedela HTTP (jen nahrava) -> staci mensi stack; upload dela worker.
-    xTaskCreate(status_task, "status", 4096, NULL, 3, NULL);
+    xTaskCreate(status_task, "status", 6144, NULL, 3, NULL);
     xTaskCreate(rec_task, "rec", 4096, NULL, 4, &s_rec_task);
 
     ESP_LOGI(TAG, "Phase 0 bring-up done");
