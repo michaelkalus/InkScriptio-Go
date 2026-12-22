@@ -1,4 +1,5 @@
 #include "svc_inkscriptio.h"
+#include "fs_replace.h"
 #include "provider_cfg.h"
 
 #include <stdio.h>
@@ -99,6 +100,12 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
 {
     if (cfg == NULL) {
         return ESP_ERR_INVALID_ARG;
+    }
+    // Rozdelana zmena z portalu: dokonci ji driv, nez se soubor precte. Kdyz to
+    // nejde, nevime, ktery server plati -> radeji neposilat nic.
+    if (!fs_replace_recover("/sdcard/server.txt")) {
+        ESP_LOGE(TAG, "server.txt: rozdelanou zmenu nejde doresit - upload vypnut");
+        return ESP_ERR_INVALID_STATE;
     }
     FILE *f = fopen("/sdcard/server.txt", "r");
     if (f == NULL) {

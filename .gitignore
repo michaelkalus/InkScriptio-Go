@@ -41,3 +41,4 @@ CLAUDE.md
 /test/host/test_resp_field
 /test/host/test_job_policy
 /test/host/test_devpass
+/test/host/test_server_form

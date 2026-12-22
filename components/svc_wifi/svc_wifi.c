@@ -3,6 +3,7 @@
 #include "devcfg.h"
 #include "formenc.h"
 #include "devpass.h"
+#include "server_form.h"
 #include "fs_replace.h"
 
 #include <string.h>
@@ -15,6 +16,7 @@
 #include <unistd.h>
 #include <time.h>
 #include "mbedtls/base64.h"
+#include "mbedtls/platform_util.h"
 #include "mbedtls/sha256.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -878,8 +880,14 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         page_send(&p, ip);
         page_send(&p,
             "</span><br><a class=btn href=/recordings>Nahravky a prepisy</a> "
+            "<a class='btn q' href=/server>Server</a> "
             "<a class='btn q' href=/settings>Nastaveni</a> "
             "<a class='btn q' href=/wifi>Zmenit WiFi</a></div>");
+        struct stat st;
+        if (stat("/sdcard/server.txt", &st) != 0 && errno == ENOENT) {
+            page_send(&p, "<div class=card>Jeste nastavte server pro prepis. "
+                          "<a href=/server>Nastavit server</a></div>");
+        }
         return page_end(&p);
     }
 
@@ -1214,22 +1222,38 @@ static const char *settings_apply(const char *body, size_t len)
     return err;
 }
 
-static esp_err_t settings_post_handler(httpd_req_t *req)
+// Spolecna ochrana formularu, ktere meni konfiguraci: jen v bezne siti, po
+// prihlaseni, ze stranky portalu a ve spravnem typu. false = odpoved uz odesla
+// a handler vraci *ret.
+static bool form_post_allowed(httpd_req_t *req, esp_err_t *ret)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        return send_403(req, "not available in setup mode");
+        *ret = send_403(req, "not available in setup mode");
+        return false;
     }
     if (!auth_ok(req)) {
-        return send_401(req);
+        *ret = send_401(req);
+        return false;
     }
     if (!same_origin(req)) {
-        return send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
+        *ret = send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
+        return false;
     }
     char ctype[48];
     if (hdr_get(req, "Content-Type", ctype, sizeof(ctype)) != ESP_OK ||
         strncasecmp(ctype, "application/x-www-form-urlencoded", 33) != 0) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "form expected");
-        return ESP_FAIL;
+        *ret = ESP_FAIL;
+        return false;
+    }
+    return true;
+}
+
+static esp_err_t settings_post_handler(httpd_req_t *req)
+{
+    esp_err_t ret;
+    if (!form_post_allowed(req, &ret)) {
+        return ret;
     }
     int total = req->content_len;
     if (total > SETTINGS_BODY_MAX) {
@@ -1255,6 +1279,215 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
         page_send(&p, "<div class=card>");
         page_send(&p, err);   // konstanta z kodu
         page_send(&p, "</div><p><a href=/settings>&larr; Zpet</a></p>");
+        return page_end(&p);
+    }
+    esp_err_t sent = send_message_page(req, "Ulozeno. Zarizeni se restartuje...");
+    schedule_restart();
+    return sent;
+}
+
+// ---------------- Prepisovaci server (server.txt) ----------------
+
+#define SERVER_TXT        "/sdcard/server.txt"
+#define SERVER_BODY_MAX   1024   // adresa a token po %-kodovani
+
+// Uvolni buffer, ve kterem mohl byt token (prepis, ktery prekladac nevynecha).
+static void secret_free(char *buf, size_t size)
+{
+    if (buf == NULL) {
+        return;
+    }
+    mbedtls_platform_zeroize(buf, size);
+    free(buf);
+}
+
+static const char *server_form_msg(server_form_res_t r)
+{
+    switch (r) {
+    case SERVER_FORM_OK:           return NULL;
+    case SERVER_FORM_NO_CHANGE:    return "Zadna zmena.";
+    case SERVER_FORM_BAD_URL:      return "Neplatna adresa. Musi zacinat https:// a mit nejvys 127 znaku. "
+                                          "Nesifrovane http:// jde povolit jen pro jiny prepisovac.";
+    case SERVER_FORM_BAD_TOKEN:    return "Token obsahuje mezeru nebo nepovoleny znak.";
+    case SERVER_FORM_NEED_TOKEN:   return "Zadejte token. Pri zmene adresy nebo sluzby je potreba znovu, "
+                                          "aby se puvodni token neposlal na jiny server.";
+    case SERVER_FORM_NOT_EDITABLE: return "Soubor server.txt nejde z webu upravit. Upravte ho na karte.";
+    case SERVER_FORM_TOO_LONG:     return "Soubor server.txt by byl prilis velky. Upravte ho na karte.";
+    case SERVER_FORM_NO_MEM:       return "Malo pameti, zkuste to znovu.";
+    }
+    return "Neznama chyba.";
+}
+
+static esp_err_t server_get_handler(httpd_req_t *req)
+{
+    if (s_state == SVC_WIFI_PROVISIONING) {
+        return send_403(req, "not available in setup mode");
+    }
+    if (!auth_ok(req)) {
+        return send_401(req);
+    }
+    page_t p;
+    page_begin(&p, req, "Server");
+    page_send(&p, "<p><a href=/>&larr; Zpet</a></p>");
+
+    const size_t cap = SERVER_TXT_MAX + 1;
+    char *cfg = malloc(cap);
+    int n = (cfg != NULL) ? fs_read_all(SERVER_TXT, cfg, cap) : FS_READ_ERROR;
+    if (n == FS_READ_MISSING) {
+        n = 0;
+    }
+    if (cfg == NULL || n < 0 || !server_form_editable(cfg, (size_t)n)) {
+        page_send(&p, "<div class=card>Soubor server.txt nejde z webu upravit "
+                      "(chybi SD karta, soubor je vetsi nez 2 kB nebo neni v cistem "
+                      "textu bez BOM). Upravte ho primo na karte.</div>");
+        secret_free(cfg, cap);
+        return page_end(&p);
+    }
+    char v[SERVER_LINE_MAX + 1];
+    provider_kind_t kind = PROVIDER_KIND_INKSCRIPTIO;
+    if (devcfg_get(cfg, (size_t)n, "provider", v, sizeof(v))) {
+        provider_kind_parse(v, &kind);
+    }
+    bool http = false;
+    if (devcfg_get(cfg, (size_t)n, "allow_insecure_http", v, sizeof(v))) {
+        provider_yesno_parse(v, &http);
+    }
+    bool has_token = devcfg_get(cfg, (size_t)n, "token", v, sizeof(v)) && v[0] != '\0';
+    mbedtls_platform_zeroize(v, sizeof(v));
+    char url[SERVER_URL_MAX + 2];   // i s koncovym lomitkem
+    if (!devcfg_get(cfg, (size_t)n, "url", url, sizeof(url))) {
+        url[0] = '\0';
+    }
+    secret_free(cfg, cap);
+    bool openai = (kind == PROVIDER_KIND_OPENAI);
+
+    page_send(&p, "<form class=card method=POST action=/server>"
+                  "<label for=k>Sluzba</label><select id=k name=provider>"
+                  "<option value=inkscriptio");
+    page_send(&p, openai ? "" : " selected");
+    page_send(&p, ">InkScriptio</option><option value=openai");
+    page_send(&p, openai ? " selected" : "");
+    page_send(&p, ">Jiny prepisovac (OpenAI API)</option></select>"
+                  "<label for=u>Adresa</label>"
+                  "<input id=u name=url inputmode=url autocapitalize=off maxlength=127 "
+                  "placeholder=\"https://prepis.example.cz\" value=\"");
+    // Po kouscich: page_send_esc pojme jen kratky text (escape az 6x delsi).
+    for (size_t off = 0, len = strlen(url); off < len; off += 24) {
+        char part[25];
+        strlcpy(part, url + off, sizeof(part));
+        page_send_esc(&p, part);
+    }
+    page_send(&p, "\"><label for=t>Token</label>"
+                  "<input id=t name=token type=password autocomplete=new-password "
+                  "maxlength=95><p class=mut>");
+    page_send(&p, has_token ? "Token je ulozeny. Prazdne pole = beze zmeny."
+                            : "Token zatim chybi.");
+    page_send(&p, "</p><label class=c><input type=checkbox name=allow_http value=1");
+    page_send(&p, http ? " checked" : "");
+    page_send(&p, "> Povolit nesifrovane http (jen jiny prepisovac v domaci siti nebo VPN; "
+                  "nahravky a token pak jdou siti citelne)</label>"
+                  "<button>Ulozit a restartovat</button></form>"
+                  "<p class=mut>Token zustava jen v zarizeni na SD karte (server.txt) a posila "
+                  "se jen na server zadany vyse. Spojeni s timto portalem neni sifrovane. "
+                  "Misto formulare muzete server.txt upravit primo na karte v pocitaci.</p>");
+    return page_end(&p);
+}
+
+// Zpracovani formulare: NULL = ulozeno, jinak text chyby (nic se nezmenilo).
+static const char *server_apply(const char *body, size_t len)
+{
+    server_form_t f = {0};
+    char prov[16], http[4];
+    if (!form_valid(body, len) ||
+        form_field(body, len, "provider", prov, sizeof(prov)) <= 0 ||
+        !provider_kind_parse(prov, &f.kind)) {
+        return "Neplatny formular.";
+    }
+    int r_h = form_field(body, len, "allow_http", http, sizeof(http));
+    if (r_h == FORM_BAD) {
+        return "Neplatny formular.";
+    }
+    f.allow_http = (r_h > 0 && strcmp(http, "1") == 0);
+    if (form_field(body, len, "url", f.url, sizeof(f.url)) < 0) {
+        return server_form_msg(SERVER_FORM_BAD_URL);
+    }
+    if (form_field(body, len, "token", f.token, sizeof(f.token)) < 0) {
+        return "Token je prilis dlouhy (nejvys 95 znaku) nebo obsahuje neplatny znak.";
+    }
+    if (!gate_acquire()) {
+        mbedtls_platform_zeroize(&f, sizeof(f));
+        return "Zarizeni prave nahrava nebo odesila. Zkuste to za chvili.";
+    }
+
+    const size_t cap = SERVER_TXT_MAX + 1;
+    char *old = malloc(cap);
+    char *out = malloc(cap);
+    const char *err = NULL;
+    if (old == NULL || out == NULL) {
+        err = server_form_msg(SERVER_FORM_NO_MEM);
+    } else {
+        int n = fs_read_all(SERVER_TXT, old, cap);
+        if (n == FS_READ_MISSING) {
+            n = 0;   // soubor neexistuje -> zalozi se
+        }
+        size_t out_len = 0;
+        server_form_res_t r = (n < 0) ? SERVER_FORM_NOT_EDITABLE
+                                      : server_form_apply(old, (size_t)n, &f, out, cap, &out_len);
+        err = server_form_msg(r);
+        if (err == NULL) {
+            fs_replace_result_t w = fs_replace_commit(SERVER_TXT, out, out_len);
+            if (w == FS_REPLACE_FAILED) {
+                err = "Zapis na SD kartu selhal. Nastaveni se nezmenilo.";
+            } else if (w == FS_REPLACE_PENDING) {
+                ESP_LOGW(TAG, "server: prepis server.txt selhal, dokonci se po restartu");
+            }
+        }
+    }
+    mbedtls_platform_zeroize(&f, sizeof(f));
+    secret_free(old, cap);
+    secret_free(out, cap);
+    if (err != NULL) {
+        gate_release();
+    } else {
+        ESP_LOGI(TAG, "server: ulozeno, restart");   // hodnoty se neloguji
+    }
+    return err;
+}
+
+static esp_err_t server_post_handler(httpd_req_t *req)
+{
+    esp_err_t ret;
+    if (!form_post_allowed(req, &ret)) {
+        return ret;
+    }
+    size_t total = req->content_len;
+    if (total > SERVER_BODY_MAX) {
+        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "body too long");
+        return ESP_FAIL;
+    }
+    char *body = malloc(SERVER_BODY_MAX + 1);
+    if (body == NULL) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+        return ESP_FAIL;
+    }
+    size_t received = 0;
+    while (received < total) {
+        int r = httpd_req_recv(req, body + received, total - received);
+        if (r <= 0) {
+            secret_free(body, SERVER_BODY_MAX + 1);
+            return ESP_FAIL;
+        }
+        received += (size_t)r;
+    }
+    body[received] = '\0';
+    const char *err = server_apply(body, received);
+    secret_free(body, SERVER_BODY_MAX + 1);
+    if (err != NULL) {
+        page_t p;
+        page_begin(&p, req, "Server");
+        page_send(&p, "<div class=card>");
+        page_send(&p, err);   // konstanta z kodu
+        page_send(&p, "</div><p><a href=/server>&larr; Zpet</a></p>");
         return page_end(&p);
     }
     esp_err_t sent = send_message_page(req, "Ulozeno. Zarizeni se restartuje...");
@@ -1494,7 +1727,9 @@ static void start_httpd(void)
     httpd_uri_t set_get  = { .uri = "/settings",   .method = HTTP_GET,  .handler = settings_get_handler };
     httpd_uri_t set_post = { .uri = "/settings",   .method = HTTP_POST, .handler = settings_post_handler };
     httpd_uri_t wifi     = { .uri = "/wifi",       .method = HTTP_GET,  .handler = wifi_get_handler };
-    const httpd_uri_t *all[] = { &root, &save, &reconfig, &recs, &rec, &set_get, &set_post, &wifi };
+    httpd_uri_t srv_get  = { .uri = "/server",     .method = HTTP_GET,  .handler = server_get_handler };
+    httpd_uri_t srv_post = { .uri = "/server",     .method = HTTP_POST, .handler = server_post_handler };
+    const httpd_uri_t *all[] = { &root, &save, &reconfig, &recs, &rec, &set_get, &set_post, &wifi, &srv_get, &srv_post };
     for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {   // limit: cfg.max_uri_handlers
         if (httpd_register_uri_handler(s_httpd, all[i]) != ESP_OK) {
             ESP_LOGE(TAG, "registrace %s selhala", all[i]->uri);
