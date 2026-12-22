@@ -791,15 +791,15 @@ static void send_server_note(page_t *p, const char *wav, const del_view_t *v)
         return;
     }
     if (v->state == JOB_UI_ON_WEB) {    // server ji uz mel, cislo ulohy zarizeni nezna
-        page_send(p, "<p class=mut>Podle serveru uz nahravka na InkScriptio je. "
-                     "Kopie na serveru se nemaze.</p>");
+        page_send(p, "<p class=mut>Nahravka uz je na InkScriptio. "
+                     "Maze se jen z karty, na serveru zustane.</p>");
         return;
     }
     bool sent = svc_store_inf_get(wav, "job", job, sizeof(job)) == STORE_INF_OK && job[0] != '\0';
-    page_send(p, sent ? "<p class=mut>InkScriptio nahravku prijalo. Jestli ji tam jeste ma, "
-                        "zarizeni neoverovalo. Kopie na serveru se nemaze.</p>"
-                      : "<p class=mut>Zarizeni nema zaznam, ze by nahravka byla na serveru. "
-                        "Pripadna kopie na serveru se nemaze.</p>");
+    page_send(p, sent ? "<p class=mut>Nahravka se odeslala na InkScriptio. Jestli tam porad je, "
+                        "zarizeni neoveruje. Maze se jen z karty, na serveru zustane.</p>"
+                      : "<p class=mut>Zarizeni nevi, jestli je nahravka i na serveru. "
+                        "Maze se jen z karty, pokud na serveru je, zustane tam.</p>");
 }
 
 static esp_err_t send_delete_page(httpd_req_t *req, const char *wav, const char *note)
