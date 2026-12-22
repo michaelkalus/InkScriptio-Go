@@ -35,6 +35,7 @@ echo "$OUT" | grep -qi 'zaloh' || fail "chybi pripominka zalohy"
 
 run "$C" --proved
 code 0 "presun"
+echo "$OUT" | grep -qi 'vysun' || fail "chybi pripominka vysunuti karty"
 has "$C/recordings/rec_0052.wav" "obsah rec_0052.wav"
 has "$C/recordings/rec_0056.wav.part" "obsah rec_0056.wav.part"
 has "$C/recordings/REC_0053.WAV" "obsah REC_0053.WAV"

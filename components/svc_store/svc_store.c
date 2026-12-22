@@ -204,7 +204,7 @@ static bool refresh(void)
     if (!scan_dir(HAL_STORAGE_MOUNT_POINT "/", tally_cb, &t)) {
         return false;
     }
-    int root = t.files;
+    s_root_files = t.files;     // hlasi se, i kdyz slozky nize nepujdou zalozit
     for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) {
         char dir[STORE_PATH_MAX];
         dir_path(dirs[i], dir, sizeof(dir));
@@ -217,7 +217,6 @@ static bool refresh(void)
             s_max[k] = t.max[k];
         }
     }
-    s_root_files = root;
     return true;
 }
 

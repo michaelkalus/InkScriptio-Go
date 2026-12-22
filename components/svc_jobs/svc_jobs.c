@@ -383,11 +383,13 @@ static void read_txt_off(const char *wav_name, bool *txt_off, bool *inf_bad)
 //                 RETRY -> false (zpet do pending, .err zustava),
 //                 ON_WEB -> true (vyrizeno, prepis je na webu).
 //   LEGACY/MALFORMED -> false (konzervativne retry).
-// Zadny .txt/.err -> false (pending). Kartu nejde cist -> true (ted nic
-// nedelat, rozhodne pristi scan).
-static bool has_result(const char *wav_name)
+// Zadny .txt/.err -> false (pending). Kartu nejde cist -> true a *unknown (ted
+// nic nedelat, rozhodne pristi scan; displej ukaze chybu karty).
+static bool has_result(const char *wav_name, bool *unknown)
 {
-    if (svc_store_sibling_state(wav_name, STORE_TXT) != STORE_ABSENT) {
+    store_state_t txt = svc_store_sibling_state(wav_name, STORE_TXT);
+    *unknown = (txt == STORE_IO_ERROR);
+    if (txt != STORE_ABSENT) {
         return true;
     }
     bool txt_off, inf_bad;
@@ -397,6 +399,7 @@ static bool has_result(const char *wav_name)
     }
     err_info_t e;
     if (!read_err(wav_name, &e)) {
+        *unknown = true;
         return true;
     }
     return e.exists && e.pr == ERR_PARSE_STRUCTURED && e.disp != ERR_DISPOSITION_RETRY;
@@ -654,6 +657,7 @@ typedef struct {
     char (*names)[JOB_NAME_MAX];
     int  n;
     int  total;
+    int  unknown;    // kolik nahravek nejde kvuli chybe cteni posoudit
     char active[STORE_PATH_MAX];
 } pending_ctx_t;
 
@@ -664,8 +668,10 @@ static bool pending_cb(const store_ent_t *e, void *ctx)
     if (!svc_store_file_path(e->name, full, sizeof(full)) || strcasecmp(full, c->active) == 0) {
         return true;   // prave se nahrava
     }
-    if (has_result(e->name)) {
-        return true;   // uz vyrizeno
+    bool unknown;
+    if (has_result(e->name, &unknown)) {
+        c->unknown += unknown;
+        return true;   // uz vyrizeno (nebo nevime)
     }
     c->total++;
     if (c->n < MAX_PENDING) {
@@ -687,13 +693,17 @@ static bool pending_cb(const store_ent_t *e, void *ctx)
 
 // Naplni names[] az MAX_PENDING lexikograficky nejmensimi (=nejstarsimi) jmeny
 // nahravek bez vysledku, mimo s_active. total = celkovy pocet pending. Vraci n,
-// -1 kdyz SD nejde cist.
-static int scan_pending(char names[][JOB_NAME_MAX], int *total)
+// -1 kdyz SD nejde cist. *card_error = neco na karte neslo precist.
+static int scan_pending(char names[][JOB_NAME_MAX], int *total, bool *card_error)
 {
     pending_ctx_t c = { .names = names, .n = 0, .total = 0 };
     active_snapshot(c.active, sizeof(c.active));
     bool ok = svc_store_scan(STORE_WAV, pending_cb, &c);
     *total = ok ? c.total : 0;
+    *card_error = !ok || c.unknown > 0;
+    if (c.unknown > 0) {
+        ESP_LOGE(TAG, "scan: u %d nahravek nejde kvuli karte zjistit stav", c.unknown);
+    }
     return ok ? c.n : -1;
 }
 
@@ -871,6 +881,14 @@ static bool step_one(const char *name)
 
     if (id[0] == '\0') {
         // ---- NEW / upload retry ----
+        // Starsi nahravky rid nemaji -> posilaji se pod nazvem souboru jako drive.
+        // Necitelny .inf ale neznamena "nema": pod jinym oznacenim by server
+        // nahravku priste nepoznal -> radeji pockat.
+        char rid[64];
+        if (svc_store_inf_get(name, "rid", rid, sizeof(rid)) == STORE_INF_BAD) {
+            schedule_after(name, now_us(), BACKOFF_BASE_MS);
+            return false;
+        }
         ui_set_activity("UPLOAD");
         char newid[128] = "";
         // Typ-tag dle rezimu (prefixu): task_ -> "ukol", jinak (rec_) -> "schuzka".
@@ -880,11 +898,6 @@ static bool step_one(const char *name)
         // Upload = objemny prenos (radove MB) -> radio bez power save jen po dobu
         // uploadu (modem sleep jinak propustnost nekolikanasobne snizi).
         svc_wifi_set_high_throughput(true);
-        // Starsi nahravky rid nemaji -> posilaji se pod nazvem souboru jako drive.
-        char rid[64];
-        if (svc_store_inf_get(name, "rid", rid, sizeof(rid)) != STORE_INF_OK) {
-            rid[0] = '\0';
-        }
         esp_err_t r = svc_inkscriptio_upload(wav, rid, NULL, type_tag, newid, sizeof(newid), &ec);
         svc_wifi_set_high_throughput(false);
         t = now_us();   // backoff az od konce uploadu (muze trvat minuty)
@@ -1010,6 +1023,7 @@ static void worker_task(void *arg)
     ESP_LOGI(TAG, "worker (bounded scheduler) running (ready=%d)", s_ready);
     int64_t last_dispatch = 0;
     bool warned_overflow = false;
+    bool card_error_shown = false;
 
     while (true) {
         // Nahravani ma prednost.
@@ -1023,7 +1037,15 @@ static void worker_task(void *arg)
         }
 
         int total = 0;
-        int n = scan_pending(s_names, &total);
+        bool card_error = false;
+        int n = scan_pending(s_names, &total, &card_error);
+        // Bez hlasky by fronta vypadala prazdna a nahravky by tise cekaly.
+        if (card_error) {
+            ui_set_activity("CHYBA KARTY");
+        } else if (card_error_shown) {
+            ui_set_activity("");
+        }
+        card_error_shown = card_error;
         if (n < 0) {
             // SD docasne necitelna: nechat due-table (drzi i nezapsane duplicate)
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS));

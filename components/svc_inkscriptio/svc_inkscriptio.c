@@ -414,17 +414,17 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
     const char *fname = strrchr(wav_path, '/');
     fname = (fname != NULL) ? fname + 1 : wav_path;
 
-    // recording_id = stabilni klic nahravky; server podle device_id + recording_id
-    // pozna opakovane odeslani. Bez zadani zaklad nazvu souboru.
-    char rec_id[64];
-    if (recording_id != NULL && recording_id[0] != '\0') {
-        strlcpy(rec_id, recording_id, sizeof(rec_id));
-    } else {
-        strlcpy(rec_id, fname, sizeof(rec_id));
-        char *rdot = strrchr(rec_id, '.');
-        if (rdot != NULL) {
-            *rdot = '\0';
-        }
+    // rec_id = oznaceni nahravky pro cloveka (nazev souboru bez pripony).
+    char rec_id[40];
+    strlcpy(rec_id, fname, sizeof(rec_id));
+    char *rdot = strrchr(rec_id, '.');
+    if (rdot != NULL) {
+        *rdot = '\0';
+    }
+    // recording_id = stabilni klic; server podle device_id + recording_id pozna
+    // opakovane odeslani.
+    if (recording_id == NULL || recording_id[0] == '\0') {
+        recording_id = rec_id;
     }
 
     // meta JSON pres cJSON (spravny escaping vsech retezcu; duration z velikosti
@@ -436,7 +436,7 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
         return ESP_ERR_NO_MEM;
     }
     cJSON_AddStringToObject(mj, "device_id", s_cfg.device_id);
-    cJSON_AddStringToObject(mj, "recording_id", rec_id);
+    cJSON_AddStringToObject(mj, "recording_id", recording_id);
     cJSON_AddNumberToObject(mj, "duration_s", (double)dur);
     cJSON_AddNumberToObject(mj, "sample_rate", 16000);
     cJSON_AddNumberToObject(mj, "channels", 1);

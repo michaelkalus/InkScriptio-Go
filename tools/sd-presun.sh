@@ -127,7 +127,9 @@ count
 
 echo
 if [ $DO = 1 ]; then
+    sync
     echo "Presunuto nahravek: $moved, preskoceno: $skipped, chyb: $failed"
+    echo "Pred vyjmutim kartu v pocitaci vysun."
 else
     echo "K presunu nahravek: $moved, preskoci se: $skipped"
 fi
