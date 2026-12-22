@@ -1232,7 +1232,10 @@ static bool form_post_allowed(httpd_req_t *req, esp_err_t *ret)
         return false;
     }
     if (!auth_ok(req)) {
-        *ret = send_401(req);
+        // ESP_FAIL zavre spojeni: jinak by server docital telo i neprihlasenemu
+        // (pomaly klient by zablokoval portal).
+        send_401(req);
+        *ret = ESP_FAIL;
         return false;
     }
     if (!same_origin(req)) {
@@ -1290,6 +1293,8 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
 
 #define SERVER_TXT        "/sdcard/server.txt"
 #define SERVER_BODY_MAX   1024   // adresa a token po %-kodovani
+#define SERVER_PENDING_MSG "Predchozi zmenu serveru nejde dokoncit (chyba SD karty). " \
+                           "Zkontrolujte kartu a zarizeni restartujte."
 
 // Uvolni buffer, ve kterem mohl byt token (prepis, ktery prekladac nevynecha).
 static void secret_free(char *buf, size_t size)
@@ -1332,6 +1337,11 @@ static esp_err_t server_get_handler(httpd_req_t *req)
 
     const size_t cap = SERVER_TXT_MAX + 1;
     char *cfg = malloc(cap);
+    if (cfg != NULL && !fs_replace_recover(SERVER_TXT)) {
+        page_send(&p, "<div class=card>" SERVER_PENDING_MSG "</div>");
+        free(cfg);
+        return page_end(&p);
+    }
     int n = (cfg != NULL) ? fs_read_all(SERVER_TXT, cfg, cap) : FS_READ_ERROR;
     if (n == FS_READ_MISSING) {
         n = 0;
@@ -1425,6 +1435,10 @@ static const char *server_apply(const char *body, size_t len)
     const char *err = NULL;
     if (old == NULL || out == NULL) {
         err = server_form_msg(SERVER_FORM_NO_MEM);
+    } else if (!fs_replace_recover(SERVER_TXT)) {
+        // Musi byt PRED ctenim: jinak by se zmena odvodila ze stareho obsahu a
+        // obnova uvnitr fs_replace_commit by se hned prepsala.
+        err = SERVER_PENDING_MSG;
     } else {
         int n = fs_read_all(SERVER_TXT, old, cap);
         if (n == FS_READ_MISSING) {

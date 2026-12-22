@@ -30,11 +30,11 @@ typedef enum {
 } server_form_res_t;
 
 // Soubor, kteremu editor rozumi stejne jako ctecka: bez NUL a BOM, radky
-// <= SERVER_LINE_MAX, CR jen jako soucast CRLF.
+// <= SERVER_LINE_MAX vcetne CR, CR jen jako soucast CRLF.
 bool server_form_editable(const char *in, size_t len);
 
 // Novy obsah server.txt do out (vzdy ukonceny NUL), delka do *out_len. Meni jen
-// klice provider, url, token a allow_insecure_http, a jen kdyz se lisi.
+// klice provider, url, token a allow_insecure_http (vsechny jejich vyskyty).
 // Prazdny token = ponechat ulozeny, ale JEN kdyz se nezmenila sluzba ani adresa:
 // stary token se nikdy neposle na jiny server (inkscriptio -> NEED_TOKEN,
 // openai -> token se smaze).

@@ -87,8 +87,11 @@ static void beze_zmeny(void)
     assert(apply(OLD, &f) == SERVER_FORM_NO_CHANGE);
     f = form(INK, "https://a.example", "stary", false);
     assert(apply(OLD, &f) == SERVER_FORM_NO_CHANGE);
-    // koncove lomitko v souboru ctecka taky ignoruje
-    assert(apply("url=https://a.example/\ntoken=stary\n", &f) == SERVER_FORM_NO_CHANGE);
+    // jiny zapis tehoz serveru se srovna, ulozeny token zustava
+    f = form(INK, "https://a.example", "", false);
+    assert(apply("url=https://a.example///\ntoken=stary\n", &f) == SERVER_FORM_OK);
+    assert_key("url", "https://a.example");
+    assert_key("token", "stary");
 }
 
 static void novy_token_na_stejne_adrese(void)
@@ -165,6 +168,30 @@ static void neupravitelny_soubor(void)
     assert(server_form_editable("", 0));
 }
 
+// Ctecka: fgets do 256 B = radek vcetne CR nejvys 254 B + LF.
+static void delka_radku_s_crlf(void)
+{
+    char line[SERVER_LINE_MAX + 2];
+    memset(line, '#', sizeof(line));
+    line[SERVER_LINE_MAX] = '\r';
+    line[SERVER_LINE_MAX + 1] = '\n';
+    assert(!server_form_editable(line, sizeof(line)));
+    line[SERVER_LINE_MAX - 1] = '\r';
+    line[SERVER_LINE_MAX] = '\n';
+    assert(server_form_editable(line, SERVER_LINE_MAX + 1));
+}
+
+// Ctecka odmitne cely soubor i kvuli drivejsimu vadnemu vyskytu klice, takze
+// ulozeni musi srovnat vsechny vyskyty, i kdyz posledni uz sedi.
+static void opravi_vadny_duplicitni_klic(void)
+{
+    server_form_t f = form(INK, "https://a.example", "", false);
+    assert(apply("provider=inkscriptio \nprovider=inkscriptio\n"
+                 "url=https://a.example\ntoken=stary\n", &f) == SERVER_FORM_OK);
+    assert(strstr(out, "inkscriptio \n") == NULL);
+    assert_key("token", "stary");
+}
+
 static void vystup_se_nevejde(void)
 {
     server_form_t f = form(INK, "https://b.example", "novy", false);
@@ -188,6 +215,8 @@ int main(void)
     nejdelsi_url_a_token();
     neplatny_token();
     neupravitelny_soubor();
+    delka_radku_s_crlf();
+    opravi_vadny_duplicitni_klic();
     vystup_se_nevejde();
     printf("test_server_form OK\n");
     return 0;

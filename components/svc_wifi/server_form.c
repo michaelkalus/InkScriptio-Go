@@ -24,10 +24,13 @@ bool server_form_editable(const char *in, size_t len)
         const char *nl = memchr(in + pos, '\n', len - pos);
         size_t n = (nl != NULL) ? (size_t)(nl - (in + pos)) : len - pos;
         size_t next = pos + n + (nl != NULL ? 1 : 0);
+        if (n > SERVER_LINE_MAX) {   // vcetne CR: tolik se vejde do radku ctecky
+            return false;
+        }
         if (nl != NULL && n > 0 && in[pos + n - 1] == '\r') {
             n--;
         }
-        if (n > SERVER_LINE_MAX || memchr(in + pos, '\r', n) != NULL) {
+        if (memchr(in + pos, '\r', n) != NULL) {
             return false;
         }
         pos = next;
@@ -81,51 +84,50 @@ server_form_res_t server_form_apply(const char *in, size_t len, const server_for
         return SERVER_FORM_BAD_TOKEN;
     }
 
-    // Co plati ted (chybejici provider = inkscriptio, chybejici http = no).
+    // Co plati ted (chybejici provider = inkscriptio).
     char v[SERVER_LINE_MAX + 1];
     provider_kind_t kind = PROVIDER_KIND_INKSCRIPTIO;
     const bool has_provider = devcfg_get(in, len, K_PROVIDER, v, sizeof(v));
-    bool same_kind = !has_provider || provider_kind_parse(v, &kind);
-    same_kind = same_kind && kind == f->kind;
+    const bool same_kind = (!has_provider || provider_kind_parse(v, &kind)) && kind == f->kind;
     bool same_url = devcfg_get(in, len, K_URL, v, sizeof(v));
     if (same_url) {
         strip_slashes(v);
         same_url = strcmp(v, url) == 0;
     }
-    bool old_http = false;
-    bool same_http = !devcfg_get(in, len, K_HTTP, v, sizeof(v)) ||
-                     provider_yesno_parse(v, &old_http);
-    same_http = same_http && old_http == http;
-    if (!devcfg_get(in, len, K_TOKEN, v, sizeof(v))) {
+    const bool has_http = devcfg_get(in, len, K_HTTP, v, sizeof(v));
+    const bool has_token = devcfg_get(in, len, K_TOKEN, v, sizeof(v));
+    if (!has_token) {
         v[0] = '\0';
     }
-    const bool have_token = v[0] != '\0';
-    const bool same_target = same_kind && same_url;
-    const bool keep = f->token[0] == '\0' && same_target;
-    const bool same_token = keep || strcmp(v, f->token) == 0;
-    wipe(v, sizeof(v));
-    if (!openai && f->token[0] == '\0' && !(keep && have_token)) {
+    // Ulozeny token smi zustat jen u stejne sluzby na stejne adrese.
+    const bool keep = f->token[0] == '\0' && same_kind && same_url;
+    const char *token = keep ? v : f->token;
+    if (!openai && token[0] == '\0') {
+        wipe(v, sizeof(v));
         return SERVER_FORM_NEED_TOKEN;
     }
-
-    // Kdyz se soubor stejne meni, zapis sluzbu vyslovne (ne jen vychozi).
-    const bool write_kind = !same_kind ||
-                            (!has_provider && !(same_url && same_token && same_http));
-    const struct { const char *key; const char *val; bool same; } ch[] = {
-        { K_PROVIDER, openai ? "openai" : "inkscriptio", !write_kind },
-        { K_URL, url, same_url },
-        { K_TOKEN, f->token, same_token },
-        { K_HTTP, http ? "yes" : "no", same_http },
-    };
     char *tmp = malloc(cap);
     if (tmp == NULL) {
+        wipe(v, sizeof(v));
         return SERVER_FORM_NO_MEM;
     }
-    server_form_res_t res = SERVER_FORM_NO_CHANGE;
+
+    // Zapisuji se vsechny klice (devcfg_set srovna i drivejsi vyskyty - ctecka
+    // kvuli vadnemu odmitne cely soubor). Chybejici klic s vychozi hodnotou se
+    // neprida; sluzba se zapise vyslovne, kdyz se soubor stejne meni.
+    const struct { const char *key; const char *val; bool skip; } ch[] = {
+        { K_URL, url, false },
+        { K_TOKEN, token, !has_token && token[0] == '\0' },
+        { K_HTTP, http ? "yes" : "no", !has_http && !http },
+        { K_PROVIDER, openai ? "openai" : "inkscriptio", false },
+    };
+    const size_t in_len = len;
     const char *src = in;
     char *dst = out;
+    server_form_res_t res = SERVER_FORM_NO_CHANGE;
     for (size_t i = 0; i < sizeof(ch) / sizeof(ch[0]); i++) {
-        if (ch[i].same) {
+        if (ch[i].skip || (i == 3 && !has_provider && !openai &&
+                           res == SERVER_FORM_NO_CHANGE)) {
             continue;
         }
         int n = devcfg_set(src, len, ch[i].key, ch[i].val, dst, cap);
@@ -133,10 +135,11 @@ server_form_res_t server_form_apply(const char *in, size_t len, const server_for
             res = SERVER_FORM_TOO_LONG;
             break;
         }
-        res = SERVER_FORM_OK;
         len = (size_t)n;
         src = dst;
         dst = (dst == out) ? tmp : out;
+        res = (len == in_len && memcmp(src, in, len) == 0) ? SERVER_FORM_NO_CHANGE
+                                                           : SERVER_FORM_OK;
     }
     if (res == SERVER_FORM_OK) {
         if (src == tmp) {
@@ -144,6 +147,7 @@ server_form_res_t server_form_apply(const char *in, size_t len, const server_for
         }
         *out_len = len;
     }
+    wipe(v, sizeof(v));
     wipe(tmp, cap);
     free(tmp);
     return res;

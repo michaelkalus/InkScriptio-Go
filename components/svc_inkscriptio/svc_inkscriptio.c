@@ -200,12 +200,18 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
             }
         }
     }
+    // Chyba karty uprostred souboru: zacatek by mohl dat dohromady starou adresu
+    // a cizi token -> neplati nic.
+    if (ferror(f)) {
+        ESP_LOGE(TAG, "server.txt: chyba cteni - upload vypnut");
+        bad = true;
+    }
     fclose(f);
 
-    // Odstran koncove lomitko z base_url.
+    // Odstran koncova lomitka z base_url.
     size_t n = strlen(cfg->base_url);
-    if (n > 0 && cfg->base_url[n - 1] == '/') {
-        cfg->base_url[n - 1] = '\0';
+    while (n > 0 && cfg->base_url[n - 1] == '/') {
+        cfg->base_url[--n] = '\0';
     }
     if (cfg->language[0] == '\0') {
         strlcpy(cfg->language, "cs", sizeof(cfg->language));   // vychozi jazyk
