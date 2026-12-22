@@ -366,9 +366,19 @@ static bool read_err(const char *wav_name, err_info_t *out)
     return true;
 }
 
+// Prepis zamerne smazany (txt=off) / .inf necitelny, takze to nevime.
+static void read_txt_off(const char *wav_name, bool *txt_off, bool *inf_bad)
+{
+    char v[8];
+    store_inf_status_t st = svc_store_inf_get(wav_name, "txt", v, sizeof(v));
+    *inf_bad = (st == STORE_INF_BAD);
+    *txt_off = (st == STORE_INF_OK && strcmp(v, "off") == 0);
+}
+
 // Ma dany .wav vysledek k preskoceni ve scanu? CISTY PREDIKAT - ZADNA mutace
 // (zadny unlink; mazani stale .err resi step_one). .txt existuje -> true
-// (hotovo, kontroluje se PRVNI). Jinak podle .err:
+// (hotovo, kontroluje se PRVNI). Zamerne smazany prepis nebo necitelny .inf ->
+// true (sama se neodesle). Jinak podle .err:
 //   STRUCTURED -> PARKED/COOLING -> true (nezpracovavat),
 //                 RETRY -> false (zpet do pending, .err zustava),
 //                 ON_WEB -> true (vyrizeno, prepis je na webu).
@@ -378,6 +388,11 @@ static bool read_err(const char *wav_name, err_info_t *out)
 static bool has_result(const char *wav_name)
 {
     if (svc_store_sibling_state(wav_name, STORE_TXT) != STORE_ABSENT) {
+        return true;
+    }
+    bool txt_off, inf_bad;
+    read_txt_off(wav_name, &txt_off, &inf_bad);
+    if (txt_off || inf_bad) {
         return true;
     }
     err_info_t e;
@@ -403,9 +418,13 @@ job_ui_state_t svc_jobs_item_state(const char *name)
         return JOB_UI_PENDING;   // neplatny vstup: konzervativne (zadny stav)
     }
     bool has_txt = svc_store_sibling_state(name, STORE_TXT) == STORE_PRESENT;
+    bool txt_off = false, inf_bad = false;
+    if (!has_txt) {
+        read_txt_off(name, &txt_off, &inf_bad);
+    }
     err_info_t e;
     (void)read_err(name, &e);    // necitelny = jako by nebyl
-    return job_ui_state(has_txt, e.exists, e.pr, e.disp);
+    return job_ui_state(has_txt, txt_off, inf_bad, e.exists, e.pr, e.disp);
 }
 
 typedef struct {

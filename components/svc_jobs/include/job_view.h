@@ -15,20 +15,24 @@ extern "C" {
 //   ERROR   = chyba prepisu (aktivni STRUCTURED .err - PARKED/COOLING)
 //   DONE    = prepis hotov (.txt existuje)
 //   ON_WEB  = vyrizeno, prepis je jen na webu (409 duplicate)
+//   NO_TXT  = bez prepisu a sam se neodesle (prepis zamerne smazany, nebo
+//             poskozeny .inf, takze se to nevi)
 typedef enum {
     JOB_UI_PENDING = 0,
     JOB_UI_ERROR   = 1,
     JOB_UI_DONE    = 2,
     JOB_UI_ON_WEB  = 3,
+    JOB_UI_NO_TXT  = 4,
 } job_ui_state_t;
 
 // Klasifikace ze zjisteneho stavu souboru. Poradi:
 //   1) has_txt -> DONE (.txt vyhrava i pri existujicim .err)
-//   2) has_err && pr==STRUCTURED && disp in {PARKED,COOLING} -> ERROR
+//   2) txt_off (.inf ma txt=off) nebo inf_bad (.inf necitelny) -> NO_TXT
+//   3) has_err && pr==STRUCTURED && disp in {PARKED,COOLING} -> ERROR
 //      has_err && pr==STRUCTURED && disp==ON_WEB -> ON_WEB
-//   3) jinak -> PENDING (zadny .err; RETRY; LEGACY/MALFORMED = konzervativne retry)
+//   4) jinak -> PENDING (zadny .err; RETRY; LEGACY/MALFORMED = konzervativne retry)
 // pr/disp jsou relevantni jen kdyz has_err (jinak ignorovany).
-job_ui_state_t job_ui_state(bool has_txt, bool has_err,
+job_ui_state_t job_ui_state(bool has_txt, bool txt_off, bool inf_bad, bool has_err,
                             err_parse_result_t pr, err_disposition_t disp);
 
 #ifdef __cplusplus

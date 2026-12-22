@@ -481,11 +481,18 @@ static void send_rec_item(page_t *p, const rec_item_t *it)
              size, date);
     page_send(p, line);
     char errpath[STORE_PATH_MAX];
-    if (svc_store_sibling_state(it->name, STORE_TXT) == STORE_PRESENT) {
+    char txt[8] = "";
+    bool has_txt = svc_store_sibling_state(it->name, STORE_TXT) == STORE_PRESENT;
+    store_inf_status_t inf = has_txt ? STORE_INF_OK
+                                     : svc_store_inf_get(it->name, "txt", txt, sizeof(txt));
+    if (has_txt) {
         snprintf(line, sizeof(line),
                  "<a class=\"b ok\" href=\"/rec?f=%.*s.txt\">Prepis</a></li>",
                  (int)strcspn(it->name, "."), it->name);
         page_send(p, line);
+    } else if (inf == STORE_INF_BAD || (inf == STORE_INF_OK && strcmp(txt, "off") == 0)) {
+        // Stejne poradi jako job_ui_state (svc_jobs zavisi na svc_wifi, volat nejde).
+        page_send(p, "<span class=\"b mut\">Bez prepisu</span></li>");
     } else if (svc_store_sibling_path(it->name, STORE_ERR, errpath, sizeof(errpath)) &&
                svc_store_state(errpath) == STORE_PRESENT) {
         if (err_is_duplicate(errpath)) {
