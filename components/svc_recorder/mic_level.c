@@ -71,7 +71,7 @@ bool mic_monitor_feed(mic_monitor_t *m, int peak_db, int rms_db, int ms)
         }
     }
 
-    m->speech[m->speech_pos] = rms_db >= MIC_SILENCE_DB ? (int8_t)peak_db : 1;
+    m->speech[m->speech_pos] = rms_db >= MIC_SPEECH_DB ? (int8_t)peak_db : 1;
     m->speech_pos = (m->speech_pos + 1) % MIC_RATE_BLOCKS;
 
     // Ticho

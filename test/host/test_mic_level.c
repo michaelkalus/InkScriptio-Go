@@ -66,6 +66,9 @@ int main(void)
     for (int i = 0; i < 48; i++) mic_monitor_feed(&m, i % 16 ? -46 : 0, -52, MS);    // slaba rec a rany
     CHECK(mic_monitor_rate(&m) == MIC_RATE_WEAK);
     feed(&m, 6200, -50, -60); CHECK(mic_monitor_rate(&m) == MIC_RATE_NONE);      // stare se zapomene
+    for (int i = 0; i < 48; i++) mic_monitor_feed(&m, i % 8 ? -47 : -40, i % 8 ? -57 : -53, MS);
+    CHECK(mic_monitor_rate(&m) == MIC_RATE_WEAK);                                // sepot / z dalky
+    feed(&m, 6200, -44, -59); CHECK(mic_monitor_rate(&m) == MIC_RATE_NONE);      // sum mistnosti
 
     printf(fails ? "mic_level: %d FAIL\n" : "mic_level: OK\n", fails);
     return fails ? 1 : 0;

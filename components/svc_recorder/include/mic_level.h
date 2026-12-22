@@ -9,7 +9,8 @@
 #define MIC_DB_MIN         (-60)
 
 // Zmereno na desce 2026-12-22 (zisk 34.5 dB): bezna rec spicky -31 az -36 a uroven
-// -43 az -50, ticha mistnost uroven -59 az -60, stisk tlacitka spicka az 0.
+// -43 az -50, ticha mistnost uroven -59 az -60, stisk tlacitka spicka az 0,
+// sepot a rec ze 2-3 m spicky do -40 a uroven do -53.
 #define MIC_SILENCE_DB     (-55)     // efektivni uroven pod timto = nic neslysime
 #define MIC_SILENCE_MS     20000
 #define MIC_LOUD_DB        (-1)      // spicka u stropu = zkresleni
@@ -18,6 +19,7 @@
 #define MIC_LOUD_HOLD_MS   3000      // varovani potom jeste chvili sviti
 #define MIC_PEAK_HOLD_MS   1500      // znacka posledni spicky
 
+#define MIC_SPEECH_DB      (-57)     // blok s touto urovni se pocita do hodnoceni
 #define MIC_RATE_BLOCKS    48        // hodnoti se poslednich ~6 s
 #define MIC_RATE_MIN       8         // aspon ~1 s reci, jinak hodnoceni neni
 #define MIC_RATE_WEAK_DB   (-42)     // hlasitejsi cast reci ma spicky pod timto = slabe
