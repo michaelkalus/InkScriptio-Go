@@ -23,16 +23,39 @@ static void test_home(void)
 
 static void test_menu(void)
 {
-    nav_state_t c, m = st(NAV_MENU, 0, 0, 0, 0);
+    // 3 polozky: Nahravky, Portal, Zpet
+    nav_state_t c, m = st(NAV_MENU, NAV_MENU_RECORDINGS, 0, 0, 0);
+    nav_state_t m1 = st(NAV_MENU, NAV_MENU_PORTAL, 0, 0, 0);
+    nav_state_t m2 = st(NAV_MENU, NAV_MENU_BACK, 0, 0, 0);
+    CHECK(NAV_MENU_ITEMS == 3 && NAV_MENU_RECORDINGS == 0 && NAV_MENU_PORTAL == 1 && NAV_MENU_BACK == 2);
     CHECK(browse_nav_step(&m, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.menu_sel == 1);
-    nav_state_t m1 = st(NAV_MENU, 1, 0, 0, 0);
-    CHECK(browse_nav_step(&m1, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.menu_sel == 0);  // wrap
+    CHECK(browse_nav_step(&m1, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.menu_sel == 2);
+    CHECK(browse_nav_step(&m2, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.menu_sel == 0);  // wrap
     CHECK(browse_nav_step(&m, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_LOAD_LIST && c.screen == NAV_LIST
           && c.list_sel == 0 && c.list_first == 0);
-    CHECK(browse_nav_step(&m1, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
+    CHECK(browse_nav_step(&m1, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_INFO && c.screen == NAV_INFO
+          && c.menu_sel == NAV_MENU_PORTAL);
+    CHECK(browse_nav_step(&m2, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
     CHECK(browse_nav_step(&m, NAV_IN_A_DOUBLE, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
     CHECK(browse_nav_step(&m, NAV_IN_GO_HOME, 6, &c) == NAV_ACT_SHOW_HOME);
     CHECK(browse_nav_step(&m, NAV_IN_SET_MODE, 6, &c) == NAV_ACT_LABEL_ONLY && c.screen == NAV_MENU);
+    // vyber mimo rozsah (poskozeny stav) se chova jako Zpet, nikdy neotevre INFO ani seznam
+    nav_state_t bad = st(NAV_MENU, 7, 0, 0, 0);
+    CHECK(browse_nav_step(&bad, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
+}
+
+static void test_info(void)
+{
+    // obrazovka Portal: PWR zpet do MENU (kurzor zustava na Portal), +/KEY nic
+    nav_state_t c, i = st(NAV_INFO, NAV_MENU_PORTAL, 3, 2, 9);
+    CHECK(browse_nav_step(&i, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.screen == NAV_MENU
+          && c.menu_sel == NAV_MENU_PORTAL);
+    CHECK(browse_nav_step(&i, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_NONE && c.screen == NAV_INFO);
+    CHECK(browse_nav_step(&i, NAV_IN_A_DOUBLE, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
+    CHECK(browse_nav_step(&i, NAV_IN_GO_HOME, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
+    // zmena rezimu na INFO: jen titulek, obrazovka zustava (zadny seznam se nenacita)
+    CHECK(browse_nav_step(&i, NAV_IN_SET_MODE, 6, &c) == NAV_ACT_LABEL_ONLY && c.screen == NAV_INFO
+          && c.list_sel == 3 && c.list_first == 2);
 }
 
 static void test_list(void)
@@ -83,6 +106,7 @@ int main(void)
 {
     test_home();
     test_menu();
+    test_info();
     test_list();
     test_detail();
     test_set_mode_matrix();
