@@ -387,7 +387,7 @@ static void page_begin(page_t *p, httpd_req_t *req, const char *title)
     page_send(p,
         "<!DOCTYPE html><html lang=cs><head><meta charset=utf-8>"
         "<meta name=viewport content='width=device-width,initial-scale=1'>"
-        "<meta name=color-scheme content='light dark'><title>");
+        "<meta name=color-scheme content=light><title>");
     page_send(p, title);
     page_send(p, "</title><style>");
     page_send(p, portal_html_css);
@@ -728,8 +728,8 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         page_send(&p, ip);
         page_send(&p,
             "</span><br><a class=btn href=/recordings>Nahravky a prepisy</a> "
-            "<a class="btn q" href=/settings>Nastaveni</a> "
-            "<a class="btn q" href=/wifi>Zmenit WiFi</a></div>");
+            "<a class='btn q' href=/settings>Nastaveni</a> "
+            "<a class='btn q' href=/wifi>Zmenit WiFi</a></div>");
         return page_end(&p);
     }
 

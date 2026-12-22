@@ -99,14 +99,10 @@ bool portal_file_allowed(const char *fname)
 // (stone + ink), tmavy jako tmavy pas webu. Bez webovych fontu (casto bez
 // internetu), radius 4 px ovladace / 6 px karty, bez stinu.
 const char portal_html_css[] =
-    ":root{color-scheme:light dark;--bg:#fafaf9;--card:#fff;--fg:#1c1917;"
+    ":root{color-scheme:light;--bg:#fafaf9;--card:#fff;--fg:#1c1917;"
     "--mut:#78716c;--line:#e7e5e4;--ctl:#d6d3d1;--acc:#093c5b;--acch:#2a6489;"
     "--on:#fff;--ok:#15803d;--okb:#f0fdf4;--bad:#b91c1c;--badb:#fef2f2;"
     "--wait:#92400e;--waitb:#fffbeb}"
-    "@media(prefers-color-scheme:dark){:root{--bg:#04131d;--card:#071f2f;"
-    "--fg:#e3ebf0;--mut:#88abc4;--line:#21455d;--ctl:#2a6489;--acc:#b7cddd;"
-    "--acch:#dce7ef;--on:#04131d;--ok:#4ade80;--okb:#052e16;--bad:#f87171;"
-    "--badb:#450a0a;--wait:#fbbf24;--waitb:#451a03}}"
     "*{box-sizing:border-box}"
     "body{margin:0;background:var(--bg);color:var(--fg);"
     "font:15px/1.5 'IBM Plex Sans',system-ui,sans-serif}"
