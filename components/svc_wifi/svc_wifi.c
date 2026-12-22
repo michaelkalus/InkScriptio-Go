@@ -618,6 +618,10 @@ void svc_wifi_portal_info(svc_wifi_portal_info_t *out)
 {
     memset(out, 0, sizeof(*out));
     svc_wifi_state_t st = s_state;
+    if (st == SVC_WIFI_PROVISIONING && s_httpd_failed) {
+        out->mode = SVC_WIFI_PORTAL_ERROR;   // sit bezi, stranka nastaveni ne
+        return;
+    }
     if (st == SVC_WIFI_PROVISIONING) {
         out->mode = SVC_WIFI_PORTAL_SETUP;
         strlcpy(out->ip, "192.168.4.1", sizeof(out->ip));

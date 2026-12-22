@@ -11,7 +11,9 @@ static int s_fail = 0;
 static void test_allowed(void)
 {
     const struct { del_view_t v; unsigned mask; bool warn; } t[] = {
-        { { .wav = 1, .txt = 1, .state = JOB_UI_DONE }, EVERY, false },
+        { { .wav = 1, .txt = 1, .txt_size = 50, .state = JOB_UI_DONE }, EVERY, false },
+        // prazdny prepis zvuk nenahradi
+        { { .wav = 1, .txt = 1, .txt_size = 0, .state = JOB_UI_DONE }, EVERY, true },
         { { .wav = 1, .state = JOB_UI_NO_TXT }, DEL_ALL, true },
         { { .wav = 1, .state = JOB_UI_NO_TXT, .inf_bad = 1 }, DEL_ALL, true },
         { { .txt = 1, .state = JOB_UI_DONE }, DEL_ALL, true },
@@ -25,7 +27,8 @@ static void test_allowed(void)
         { { .wav = 1, .txt = 1, .state = JOB_UI_DONE, .leftover = 1 }, 0, false },
         { { .state = JOB_UI_PENDING, .no_server = 1 }, 0, false },
         // prepis i zvuk, ale poskozeny .inf: "jen prepis" by neslo zapamatovat (txt=off)
-        { { .wav = 1, .txt = 1, .state = JOB_UI_DONE, .inf_bad = 1 }, DEL_ALL | DEL_WAV, false },
+        { { .wav = 1, .txt = 1, .txt_size = 50, .state = JOB_UI_DONE,
+            .inf_bad = 1 }, DEL_ALL | DEL_WAV, false },
     };
     for (size_t i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
         if (del_allowed(&t[i].v) != t[i].mask) {

@@ -20,7 +20,7 @@ unsigned del_allowed(const del_view_t *v)
 
 bool del_needs_warning(const del_view_t *v)
 {
-    return !(v->wav && v->txt);
+    return !(v->wav && v->txt && v->txt_size > 0);
 }
 
 uint32_t del_stamp(const del_view_t *v, store_id_t id, uint32_t boot_nonce)

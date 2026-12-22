@@ -770,12 +770,14 @@ static const char *blocked_text(const del_view_t *v)
     if (v->io_error) {
         return "Udaje o nahravce se z karty nepodarilo precist, proto ji ted smazat nejde.";
     }
-    if (v->leftover) {
-        return "Vedle nahravky zustal nedokonceny soubor po vypadku. Karta potrebuje opravit "
-               "v pocitaci (kontrola disku), potom pujde nahravka smazat.";
-    }
+    // busy prvni: rozepsany .tmp fronty neni zbytek po vypadku
     if (v->busy) {
         return "Zarizeni prave nahrava nebo s nahravkou pracuje, zkuste to za chvili.";
+    }
+    if (v->leftover) {
+        return "Vedle nahravky zustal nedokonceny soubor po vypadku. Vlozte kartu do pocitace, "
+               "nejdriv na ni spustte kontrolu disku a pak ve slozkach recordings, transcripts "
+               "a system smazte soubory teto nahravky koncici na .part nebo .tmp.";
     }
     return "Nahravka jeste ceka na prepis. Smazat pujde, az bude prepis hotovy.";
 }
@@ -786,6 +788,11 @@ static void send_server_note(page_t *p, const char *wav, const del_view_t *v)
     char job[64];
     if (v->openai) {
         page_send(p, "<p class=mut>Prepis je z OpenAI, InkScriptio kopii nema.</p>");
+        return;
+    }
+    if (v->state == JOB_UI_ON_WEB) {    // server ji uz mel, cislo ulohy zarizeni nezna
+        page_send(p, "<p class=mut>Podle serveru uz nahravka na InkScriptio je. "
+                     "Kopie na serveru se nemaze.</p>");
         return;
     }
     bool sent = svc_store_inf_get(wav, "job", job, sizeof(job)) == STORE_INF_OK && job[0] != '\0';
@@ -845,7 +852,9 @@ static esp_err_t send_delete_page(httpd_req_t *req, const char *wav, const char 
             page_send(&p, single ? "</p>" : "</span></label>");
         }
         if (del_needs_warning(&v)) {
-            page_send(&p, v.wav ? "<p class=w>Prepis na karte neni. Smazanim zvuku muzete "
+            page_send(&p, v.wav && v.txt ? "<p class=w>Prepis je prazdny. Smazanim zvuku muzete "
+                                           "o nahravku prijit uplne.</p>"
+                        : v.wav ? "<p class=w>Prepis na karte neni. Smazanim zvuku muzete "
                                   "o nahravku prijit uplne.</p>"
                                 : "<p class=w>Zvuk uz na karte neni. Smazanim prepisu muzete "
                                   "o nahravku prijit uplne.</p>");

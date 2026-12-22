@@ -34,7 +34,8 @@ typedef struct {
 // ceka, smazat nejde (krome zarizeni bez serveru, kde by cekala navzdy).
 unsigned del_allowed(const del_view_t *v);
 
-// true = na karte neni zvuk i prepis zaroven, takze se maze posledni, co zbylo.
+// true = na karte neni zvuk i neprazdny prepis zaroven, takze se muze smazat
+// posledni pouzitelna kopie.
 bool del_needs_warning(const del_view_t *v);
 
 // Otisk toho, co stranka ukazala (bez busy). boot_nonce = nahodne cislo startu:
