@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "esp_err.h"
+#include "esp_http_server.h"
 
 // Vychozi credentials pro prvni pripojeni (viz manual / documentation.md).
 // Uzivatel vytvori hotspot s timto nazvem a heslem a zarizeni se pripoji.
@@ -80,6 +81,7 @@ typedef enum {
     SVC_WIFI_PORTAL_RUNNING,      // portal bezi v domaci siti
     SVC_WIFI_PORTAL_OFF,          // device.txt: web_portal=off
     SVC_WIFI_PORTAL_LOCKED,       // nastaveni neni duveryhodne (viz set_web_locked)
+    SVC_WIFI_PORTAL_ERROR,        // web server se nepodarilo spustit
 } svc_wifi_portal_mode_t;
 
 typedef struct {
@@ -100,6 +102,19 @@ void svc_wifi_set_web_locked(bool locked);
 // Po true drzi portal rezervaci az do restartu, nebo ji vrati pres release.
 // Volat pred svc_wifi_start(). Bez registrace portal restartuje bez cekani.
 void svc_wifi_set_restart_gate(bool (*acquire)(void), void (*release)(void));
+
+// Dalsi stranky portalu: reg zaregistruje svoje adresy na prave spusteny server
+// (chyba = portal se nespusti). Volat pred svc_wifi_start().
+void svc_wifi_set_portal_ext(esp_err_t (*reg)(httpd_handle_t));
+
+// Pro handlery techto stranek. guard: false = pozadavek uz dostal odpoved 401
+// (heslo) nebo 403 (rezim nastaveni, kde portal heslo nema) - handler vrati ESP_OK.
+bool svc_wifi_portal_guard(httpd_req_t *req);
+// Zmenovy pozadavek prisel z vlastni stranky portalu (Origin/Referer).
+// Volat pred prvnim odeslanym kusem odpovedi.
+bool svc_wifi_portal_same_origin(httpd_req_t *req);
+// Mazani jen s heslem, ktere nezna kazdy (ne prazdne ani drivejsi vychozi).
+bool svc_wifi_portal_delete_enabled(void);
 
 #ifdef __cplusplus
 }

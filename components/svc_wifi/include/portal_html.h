@@ -17,6 +17,14 @@ typedef enum {
 // Vraci pocet zapsanych bajtu bez NUL.
 size_t portal_html_escape(const char *src, char *dst, size_t cap);
 
+// Totez pro usek dane delky: NUL a ridici znaky krome \n a \t nahradi mezerou.
+// *used = kolik bajtu src se veslo (volajici pokracuje od nej), vraci delku dst.
+size_t portal_html_escape_n(const char *src, size_t n, size_t *used, char *dst, size_t cap);
+
+// Hodnota do odkazu (vse krome [A-Za-z0-9-_.~] jako %XX). Kdyz se nevejde cela,
+// vraci 0 a prazdny retezec.
+size_t portal_url_encode(const char *src, char *dst, size_t cap);
+
 // "812 B", "45 kB", "3.4 MB". Vzdy ukonci NUL (kdyz cap > 0).
 void portal_fmt_size(uint64_t bytes, char *dst, size_t cap);
 

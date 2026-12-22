@@ -38,6 +38,7 @@
 #include "svc_inkscriptio.h"
 #include "svc_jobs.h"
 #include "svc_store.h"
+#include "svc_portal.h"
 #include "fs_replace.h"
 #include "svc_tasksync.h"
 #include "svc_time.h"
@@ -700,6 +701,7 @@ void app_main(void)
 
     // WiFi: /sdcard/wifi.txt -> NVS -> vychozi SSID -> SoftAP portal
     svc_wifi_set_restart_gate(restart_gate_acquire, restart_gate_release);
+    svc_portal_init();
     if (svc_wifi_init() == ESP_OK) {
         svc_wifi_start();
         svc_time_init();   // SNTP - synchronizuje cas pro started_at v upload meta

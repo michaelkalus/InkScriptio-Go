@@ -380,6 +380,9 @@ static void info_build(info_view_t *v)
     case SVC_WIFI_PORTAL_OFF:
         snprintf(v->text, sizeof(v->text), "Portal je vypnuty\n(device.txt: web_portal=off)");
         break;
+    case SVC_WIFI_PORTAL_ERROR:
+        snprintf(v->text, sizeof(v->text), "Portal se nepodarilo\nspustit. Zkuste zarizeni\nrestartovat.");
+        break;
     case SVC_WIFI_PORTAL_LOCKED:
         snprintf(v->text, sizeof(v->text), "Portal je zamceny:\nnastaveni na karte\nse nepodarilo nacist.");
         break;
