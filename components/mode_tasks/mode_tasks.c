@@ -382,25 +382,38 @@ static void info_build(info_view_t *v)
     }
 }
 
-// Jeden pokus o vykresleni stranky. Stranka s QR bez dat (portal nebezi) ukaze
-// text. *key = co je na displeji (pro zjisteni zmeny pri obnove).
-static bool info_render(const info_view_t *v, int page, char *key, size_t cap)
+// Co ma byt na displeji (pro zjisteni zmeny pri obnove): data QR nebo text.
+static void info_key(const info_view_t *v, int page, char *key, size_t cap)
 {
     if (page == 1 && v->qr[0] != '\0') {
         snprintf(key, cap, "QR:%s", v->qr);
-        return ui_show_qr(v->qr_title, v->qr);
+    } else {
+        strlcpy(key, v->text, cap);
     }
-    strlcpy(key, v->text, cap);
+}
+
+// Jeden pokus o vykresleni stranky. Stranka s QR bez dat (portal nebezi) nebo
+// kdyz kod nejde zobrazit (pamet LVGL) ukaze text. false = jen timeout zamku.
+static bool info_render(const info_view_t *v, int page)
+{
+    if (page == 1 && v->qr[0] != '\0') {
+        ui_qr_res_t r = ui_show_qr(v->qr_title, v->qr);
+        if (r == UI_QR_OK) {
+            return true;
+        }
+        if (r == UI_QR_LOCK_FAIL) {
+            return false;
+        }
+    }
     return ui_show_info("Portal", v->text);
 }
 
 static ex_res_t act_show_info(const nav_state_t *c)
 {
     static info_view_t v;   // jen browse task; mimo stack
-    char key[sizeof(s_info_shown)];
     info_build(&v);
-    RENDER_TRY(info_render(&v, c->info_page, key, sizeof(key)));
-    strlcpy(s_info_shown, key, sizeof(s_info_shown));
+    RENDER_TRY(info_render(&v, c->info_page));
+    info_key(&v, c->info_page, s_info_shown, sizeof(s_info_shown));
     return EX_OK;
 }
 
@@ -535,14 +548,8 @@ static void task_main(void *arg)
             static info_view_t v;
             char key[sizeof(s_info_shown)];
             info_build(&v);
-            // zmena se pozna podle toho, co by se vykreslilo (text / data QR)
-            if (s_nav.info_page == 1 && v.qr[0] != '\0') {
-                snprintf(key, sizeof(key), "QR:%s", v.qr);
-            } else {
-                strlcpy(key, v.text, sizeof(key));
-            }
-            if (strcmp(key, s_info_shown) != 0 &&
-                info_render(&v, s_nav.info_page, key, sizeof(key))) {
+            info_key(&v, s_nav.info_page, key, sizeof(key));
+            if (strcmp(key, s_info_shown) != 0 && info_render(&v, s_nav.info_page)) {
                 strlcpy(s_info_shown, key, sizeof(s_info_shown));
             }
         }

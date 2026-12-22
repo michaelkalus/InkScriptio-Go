@@ -64,6 +64,7 @@ static void test_info(void)
     // ze stranky s QR: PWR zpet do MENU, dvojklik domu
     CHECK(browse_nav_step(&q, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.screen == NAV_MENU);
     CHECK(browse_nav_step(&q, NAV_IN_A_DOUBLE, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
+    CHECK(browse_nav_step(&q, NAV_IN_GO_HOME, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
     CHECK(browse_nav_step(&q, NAV_IN_SET_MODE, 6, &c) == NAV_ACT_LABEL_ONLY && c.info_page == 1);
     CHECK(browse_nav_step(&i, NAV_IN_A_DOUBLE, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
     CHECK(browse_nav_step(&i, NAV_IN_GO_HOME, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
