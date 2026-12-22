@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 
 #define REC_QUERY_MAX 64
 
@@ -29,3 +30,7 @@ size_t rec_title(const char *buf, size_t n, char *out, size_t cap);
 
 // Delka bez rozseknuteho UTF-8 znaku na konci. Pro n > 0 vzdy > 0.
 size_t rec_cut(const char *buf, size_t n);
+
+// "23.12.2026 00:22" v ceskem case (vcetne letniho), "" pro 0. Zarizeni jinak
+// pocita vsude v UTC a casy souboru na karte jsou take v UTC.
+void rec_date(time_t utc, char *out, size_t cap);

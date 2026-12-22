@@ -1,5 +1,7 @@
+#define _POSIX_C_SOURCE 200809L   // gmtime_r i pri -std=c11 (host)
 #include "rec_text.h"
 
+#include <stdio.h>
 #include <string.h>
 
 // U+00C0-U+017F -> zakladni pismeno; '*' = neni pismeno, nechat byt.
@@ -173,4 +175,32 @@ size_t rec_title(const char *buf, size_t n, char *out, size_t cap)
     }
     out[o] = '\0';
     return o;
+}
+
+// Letni cas EU: od posledni nedele v breznu do posledni nedele v rijnu, 01:00 UTC.
+static bool is_summer(const struct tm *u)
+{
+    if (u->tm_mon != 2 && u->tm_mon != 9) {
+        return u->tm_mon > 2 && u->tm_mon < 9;
+    }
+    int sunday = u->tm_mday - u->tm_wday;               // posledni nedele do dneska
+    bool after = sunday + 7 > 31 &&                     // je to posledni v mesici
+                 (u->tm_wday != 0 || u->tm_hour >= 1);
+    return (u->tm_mon == 2) == after;
+}
+
+void rec_date(time_t utc, char *out, size_t cap)
+{
+    struct tm u;
+    if (cap > 0) {
+        out[0] = '\0';
+    }
+    if (utc == 0 || gmtime_r(&utc, &u) == NULL) {
+        return;
+    }
+    time_t local = utc + (is_summer(&u) ? 7200 : 3600);
+    if (gmtime_r(&local, &u) != NULL) {
+        snprintf(out, cap, "%02d.%02d.%04d %02d:%02d", u.tm_mday % 100, (u.tm_mon + 1) % 100,
+                 (u.tm_year + 1900) % 10000, u.tm_hour % 100, u.tm_min % 100);
+    }
 }

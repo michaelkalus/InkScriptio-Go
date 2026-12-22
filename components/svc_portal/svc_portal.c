@@ -65,16 +65,6 @@ static int base_len(const char *wav)
     return (int)strcspn(wav, ".");
 }
 
-static void fmt_date(time_t t, char *out, size_t cap)
-{
-    struct tm tm;
-    out[0] = '\0';
-    if (t != 0 && localtime_r(&t, &tm) != NULL) {
-        snprintf(out, cap, "%02d.%02d.%04d %02d:%02d", tm.tm_mday % 100, (tm.tm_mon + 1) % 100,
-                 (tm.tm_year + 1900) % 10000, tm.tm_hour % 100, tm.tm_min % 100);
-    }
-}
-
 // Cas nahravky bez zvuku: ulozeny pri mazani zvuku, jinak cas prepisu.
 static time_t saved_date(const char *wav, time_t fallback)
 {
@@ -274,7 +264,7 @@ static void send_row(page_t *p, list_t *l, const rec_item_t *it)
     bool has_wav = (it->flags & REC_F_WAV) != 0;
     bool has_txt = (it->flags & REC_F_TXT) != 0;
     wav_name(it, wav);
-    fmt_date(has_wav ? (time_t)it->time : saved_date(wav, (time_t)it->time), date, sizeof(date));
+    rec_date(has_wav ? (time_t)it->time : saved_date(wav, (time_t)it->time), date, sizeof(date));
     make_title(wav, has_txt, date, l->title, sizeof(l->title));
 
     snprintf(l->line, sizeof(l->line), "<li><a class=n href=\"/r?n=%.*s\">", base_len(wav), wav);
@@ -628,7 +618,7 @@ static esp_err_t detail_get_handler(httpd_req_t *req)
     }
     char date[24], size[16], line[320];
     const int bl = base_len(wav);
-    fmt_date(v.wav ? (time_t)v.wav_time : saved_date(wav, (time_t)v.txt_time), date, sizeof(date));
+    rec_date(v.wav ? (time_t)v.wav_time : saved_date(wav, (time_t)v.txt_time), date, sizeof(date));
     make_title(wav, v.txt, date, d->title, sizeof(d->title));
     portal_fmt_size(v.wav_size, size, sizeof(size));
 
@@ -811,7 +801,7 @@ static esp_err_t send_delete_page(httpd_req_t *req, const char *wav, const char 
     }
     char date[24], title[88], line[256];
     const int bl = base_len(wav);
-    fmt_date(v.wav ? (time_t)v.wav_time : saved_date(wav, (time_t)v.txt_time), date, sizeof(date));
+    rec_date(v.wav ? (time_t)v.wav_time : saved_date(wav, (time_t)v.txt_time), date, sizeof(date));
     make_title(wav, v.txt, date, title, sizeof(title));
 
     page_t p;

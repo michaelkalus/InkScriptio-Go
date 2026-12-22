@@ -110,8 +110,32 @@ static void test_cut(void)
     CHECK(rec_cut("\xC5", 1) == 1);                      // vzdy pokroci
 }
 
+static bool date_is(time_t t, const char *want)
+{
+    char b[24];
+    rec_date(t, b, sizeof(b));
+    if (strcmp(b, want) != 0) {
+        printf("  datum %s, cekam %s\n", b, want);
+    }
+    return strcmp(b, want) == 0;
+}
+
+// UTC -> cas v CR (letni cas od posledni nedele v breznu do posledni v rijnu, 01:00 UTC)
+static void test_date(void)
+{
+    CHECK(date_is(0, ""));
+    CHECK(date_is(1797981760, "23.12.2026 00:22"));      // 22.12. 23:22 UTC, pres pulnoc
+    CHECK(date_is(1782907200, "01.07.2026 14:00"));
+    CHECK(date_is(1774745999, "29.03.2026 01:59"));
+    CHECK(date_is(1774746000, "29.03.2026 03:00"));
+    CHECK(date_is(1792889999, "25.10.2026 02:59"));
+    CHECK(date_is(1792890000, "25.10.2026 02:00"));
+    CHECK(date_is(1798761600, "01.01.2027 01:00"));
+}
+
 int main(void)
 {
+    test_date();
     test_split();
     test_find();
     test_query();
