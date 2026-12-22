@@ -28,6 +28,17 @@ void ui_show_recording(bool recording, uint32_t seconds);
 // Stavovy text uprostred (napr. "UPLOAD", "PREPIS", "HOTOVO"). "" skryje.
 void ui_set_activity(const char *text);
 
+// Ukazatel mikrofonu pod casem nahravani (dBFS, -60..0): vypln = aktualni
+// spicka, znacka = posledni maximum. text = slovni hodnoceni pod pruhem (NULL = nic).
+// Zmizi s ui_show_recording(false). Pri zhasnutem displeji nevolat.
+typedef enum { UI_MIC_OK = 0, UI_MIC_WARN, UI_MIC_ERROR } ui_mic_tone_t;
+void ui_show_mic(int peak_db, int hold_db, const char *text, ui_mic_tone_t tone);
+
+// Vyrazne upozorneni na domovske obrazovce misto nazvu produktu (na rozdil od
+// ui_set_activity ho neprepise stav prepisu). NULL = zpet nazev produktu.
+// false = displej byl zaneprazdneny, zkusit znovu.
+bool ui_set_notice(const char *text);
+
 // Pocet nahravek cekajicich na prepis (fronta). 0 skryje.
 void ui_set_pending(int n);
 
@@ -43,7 +54,9 @@ bool ui_set_mode_label(const char *txt);
 // zadny pointer se nedrzi.
 
 // ON_WEB = server nahravku uz ma (409 duplicate), prepis je jen na webu.
-typedef enum { UI_ITEM_PENDING = 0, UI_ITEM_ERROR = 1, UI_ITEM_DONE = 2, UI_ITEM_ON_WEB = 3 } ui_item_state_t;
+// NO_TXT = bez prepisu, sama se neodesle (napr. zamerne smazany prepis).
+typedef enum { UI_ITEM_PENDING = 0, UI_ITEM_ERROR = 1, UI_ITEM_DONE = 2, UI_ITEM_ON_WEB = 3,
+               UI_ITEM_NO_TXT = 4 } ui_item_state_t;
 
 typedef struct {
     char            name[24];   // "rec_0051" (bez .wav), vlastni kopie
@@ -72,6 +85,11 @@ bool ui_browse_detail_show_end(void);
 // Informacni obrazovka (napr. Portal): titulek bez stavove ikony, text v plne
 // barve od vrchu. Vraci false pri timeoutu zamku (nic se nezmenilo).
 bool ui_show_info(const char *title, const char *text);
+// QR kod pres celou plochu pod titulkem (tmave moduly na bilem podkladu).
+// UNAVAILABLE = kod nejde zobrazit (malo pameti LVGL, data se nevejdou, QR neni
+// v sestaveni) - displej zustal beze zmeny a volajici ma ukazat text.
+typedef enum { UI_QR_OK = 0, UI_QR_LOCK_FAIL, UI_QR_UNAVAILABLE } ui_qr_res_t;
+ui_qr_res_t ui_show_qr(const char *title, const char *data);
 // B-click v detailu: posun o obrazovku; AT_BOTTOM = konec aktualni stranky.
 ui_scroll_res_t ui_browse_detail_scroll_down(void);
 

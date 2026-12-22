@@ -42,3 +42,6 @@ CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC=y
 
 # Verejne vydani: obraz bez casu prekladu a bez cest z pocitace, kde vznikl.
 CONFIG_APP_REPRODUCIBLE_BUILD=y
+
+# QR kod na obrazovce MENU > Portal (pripojeni k siti nastaveni / adresa portalu)
+CONFIG_LV_USE_QRCODE=y

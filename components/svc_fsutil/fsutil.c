@@ -68,6 +68,14 @@ void fsutil_stream_abort(fsutil_stream_t *s)
     s->ok = false;
 }
 
+// Po nepovedenem rename se .tmp NEmaze: na FAT uz s nim cil muze sdilet data a
+// smazani by je uvolnilo i cili.
+static void keep_tmp(fsutil_stream_t *s)
+{
+    s->tmp[0] = '\0';
+    s->ok = false;
+}
+
 esp_err_t fsutil_stream_commit(fsutil_stream_t *s)
 {
     if (s == NULL || s->f == NULL) {
@@ -102,13 +110,13 @@ esp_err_t fsutil_stream_commit(fsutil_stream_t *s)
         // = NEmazat cil, radeji selhat nez ztratit posledni platny obsah.
         if (errno != EEXIST) {
             ESP_LOGE(TAG, "rename('%s'->'%s') failed (errno=%d)", tmp, final_path, errno);
-            fsutil_stream_abort(s);
+            keep_tmp(s);
             return ESP_FAIL;
         }
         unlink(final_path);
         if (rename(tmp, final_path) != 0) {
             ESP_LOGE(TAG, "rename retry ('%s'->'%s') failed (errno=%d)", tmp, final_path, errno);
-            fsutil_stream_abort(s);
+            keep_tmp(s);
             return ESP_FAIL;
         }
     }
