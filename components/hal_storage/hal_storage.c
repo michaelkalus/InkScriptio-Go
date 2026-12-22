@@ -5,11 +5,15 @@
 #include "diskio_sdmmc.h"
 #include "sdmmc_cmd.h"
 #include "driver/sdmmc_host.h"
+#include "esp_heap_caps.h"
+#include "esp_memory_utils.h"
 #include "nvs_flash.h"
 #include "esp_log.h"
 
 static const char *TAG = "hal_storage";
 static sdmmc_card_t *s_card = NULL;
+
+#define BOUNCE_SECTORS 8    // 4 kB
 
 esp_err_t hal_storage_nvs_init(void)
 {
@@ -18,6 +22,23 @@ esp_err_t hal_storage_nvs_init(void)
         ESP_LOGE(TAG, "nvs_flash_init failed: %s", esp_err_to_name(err));
     }
     return err;
+}
+
+// Radic karty cte a zapisuje primo z bufferu volajiciho, ale ESP-IDF overuje jen
+// zarovnani. Pametu RTC (malloc ji pri nedostatku jine vnitrni pameti pouzije)
+// radic nevidi a na kartu by tise zapsal nuly. "false" = ovladac pouzije vlastni
+// mezibuffer: pomalejsi, ale spravne.
+static bool dma_buffer_ok(int slot, const void *buf, size_t size)
+{
+    return (esp_ptr_dma_capable(buf) || esp_ptr_external_ram(buf)) &&
+           sdmmc_host_check_buffer_alignment(slot, buf, size);
+}
+
+static sdmmc_host_t host_config(void)
+{
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    host.check_buffer_alignment = dma_buffer_ok;
+    return host;
 }
 
 static sdmmc_slot_config_t slot_config(void)
@@ -48,7 +69,7 @@ esp_err_t hal_storage_sdcard_mount(void)
         .allocation_unit_size   = 16 * 1024,
     };
 
-    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    sdmmc_host_t host = host_config();
 
     sdmmc_slot_config_t slot = slot_config();
 
@@ -58,6 +79,16 @@ esp_err_t hal_storage_sdcard_mount(void)
         ESP_LOGE(TAG, "SD mount failed: %s (karta vlozena? pull-upy?)", esp_err_to_name(err));
         s_card = NULL;
         return err;
+    }
+    // Mezibuffer ovladace (viz dma_buffer_ok) natrvalo: jinak si ho ovladac bere
+    // z haldy pri kazdem cteni a pri nedostatku pameti cteni i zapis selze.
+    // Vsechny prenosy jdou pres zamek FatFs, takze ho nikdy nepouziji dva naraz.
+    void *bounce = heap_caps_malloc(BOUNCE_SECTORS * 512, MALLOC_CAP_DMA);
+    if (bounce != NULL) {
+        s_card->host.unaligned_multi_block_rw_max_chunk_size = BOUNCE_SECTORS;
+        s_card->host.dma_aligned_buffer = bounce;
+    } else {
+        ESP_LOGE(TAG, "malo pameti pro mezibuffer karty");
     }
     ESP_LOGI(TAG, "SD mounted at %s", HAL_STORAGE_MOUNT_POINT);
     sdmmc_card_print_info(stdout, s_card);
@@ -95,7 +126,7 @@ static void driver_log_level(esp_log_level_t level)
 // Oslovi kartu v slotu od nuly (do docasne struktury, s_card se nemeni).
 static bool probe_slot(void)
 {
-    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    sdmmc_host_t host = host_config();
     // Po neuspesnem mountu je radic vypnuty, jinak ho drzi pripojena karta.
     bool own_host = (s_card == NULL);
     if (own_host) {

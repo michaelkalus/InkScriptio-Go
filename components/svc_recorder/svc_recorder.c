@@ -10,6 +10,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 
@@ -31,9 +32,12 @@ static StaticStreamBuffer_t s_ring_ctl;
 static volatile bool s_cap_run = false;
 static volatile bool s_cap_err = false;
 static volatile uint32_t s_dropped = 0;         // B, ktere se nevesly do bufferu
+static volatile uint32_t s_overflow = 0;        // kolikrat se cteni zvuku opozdilo
 
 static FILE *s_f = NULL;
-static uint8_t *s_buf = NULL;
+// Pevny buffer: nahravka nesmi zaviset na tom, kolik je zrovna volne pameti
+// (a z jake oblasti - radic karty nevidi vsechny, viz hal_storage).
+static WORD_ALIGNED_ATTR uint8_t s_buf[REC_CHUNK];
 static uint32_t s_written = 0;
 static int s_peak_db = MIC_DB_MIN;
 static int s_rms_db = MIC_DB_MIN;
@@ -50,6 +54,7 @@ static void capture_task(void *arg)
         for (int i = 0; i < CAP_DISCARD / CAP_CHUNK && s_cap_run; i++) {
             hal_audio_read(buf, sizeof(buf), NULL);
         }
+        uint32_t ovf = hal_audio_overflows();
         while (s_cap_run) {
             if (hal_audio_read(buf, sizeof(buf), NULL) != ESP_OK) {
                 s_cap_err = true;
@@ -62,6 +67,7 @@ static void capture_task(void *arg)
                 xStreamBufferSend(s_ring, buf, sizeof(buf), 0);
             }
         }
+        s_overflow = hal_audio_overflows() - ovf;
         xSemaphoreGive(s_cap_idle);
     }
 }
@@ -139,19 +145,11 @@ esp_err_t svc_recorder_start(const char *path)
         s_f = NULL;
         return ESP_FAIL;
     }
-    s_buf = heap_caps_malloc(REC_CHUNK, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    if (s_buf == NULL) {
-        fclose(s_f);
-        s_f = NULL;
-        return ESP_ERR_NO_MEM;
-    }
     s_written = 0;
     s_synced = 0;
 
     if (xSemaphoreTake(s_cap_idle, pdMS_TO_TICKS(1000)) != pdTRUE) {
         ESP_LOGE(TAG, "cteni zvuku z minule nahravky jeste neskoncilo");
-        heap_caps_free(s_buf);
-        s_buf = NULL;
         fclose(s_f);
         s_f = NULL;
         return ESP_ERR_INVALID_STATE;
@@ -178,7 +176,7 @@ static esp_err_t write_pcm(size_t got)
 
 esp_err_t svc_recorder_write(void)
 {
-    if (s_f == NULL || s_buf == NULL) {
+    if (s_f == NULL) {
         return ESP_ERR_INVALID_STATE;
     }
     size_t got = 0;
@@ -231,6 +229,13 @@ esp_err_t svc_recorder_stop(void)
             break;
         }
     }
+    if (s_overflow > 0) {
+        ESP_LOGW(TAG, "cteni zvuku nestihalo, vypadku: %u", (unsigned)s_overflow);
+    }
+    ESP_LOGI(TAG, "vnitrni pamet: volno %u B, nejvetsi blok %u B, minimum od startu %u B",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_DMA));
     if (s_dropped > 0) {
         ESP_LOGW(TAG, "pomala karta: chybi %u ms zvuku",
                  (unsigned)(s_dropped / (HAL_AUDIO_BYTES_PER_SEC / 1000)));
@@ -241,10 +246,6 @@ esp_err_t svc_recorder_stop(void)
     }
     fclose(s_f);
     s_f = NULL;
-    if (s_buf != NULL) {
-        heap_caps_free(s_buf);
-        s_buf = NULL;
-    }
     if (rename(s_partpath, s_finalpath) != 0) {
         ESP_LOGE(TAG, "rename %s -> %s failed", s_partpath, s_finalpath);
         return ESP_FAIL;
