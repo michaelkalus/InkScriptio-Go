@@ -60,8 +60,18 @@ static void test_stop_lights_up(void)
     CHECK(!s.off && !rec_screen_tick(&s, S(9999)));
 }
 
+static void test_wake(void)
+{
+    rec_screen_t s = { 0 };
+    rec_screen_start(&s, S(0));
+    CHECK(rec_screen_tick(&s, S(15)));
+    rec_screen_wake(&s, S(60));
+    CHECK(!s.off && !rec_screen_tick(&s, S(74)) && rec_screen_tick(&s, S(75)));
+}
+
 int main(void)
 {
+    test_wake();
     test_idle_never_off();
     test_off_after_timeout();
     test_press_when_lit_extends();

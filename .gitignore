@@ -45,3 +45,4 @@ CLAUDE.md
 /test/host/test_wav_rescue
 /test/host/test_batt_guard
 /test/host/test_card_watch
+/test/host/test_mic_level

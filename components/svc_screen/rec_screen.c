@@ -21,6 +21,14 @@ bool rec_screen_button(rec_screen_t *s, int64_t now_us, bool is_stop)
     return was_off && !is_stop;
 }
 
+void rec_screen_wake(rec_screen_t *s, int64_t now_us)
+{
+    if (s->recording) {
+        s->off = false;
+        s->last_us = now_us;
+    }
+}
+
 bool rec_screen_tick(rec_screen_t *s, int64_t now_us)
 {
     if (!s->recording || s->off || now_us - s->last_us < REC_SCREEN_TIMEOUT_US) {

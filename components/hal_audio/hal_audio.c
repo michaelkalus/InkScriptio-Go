@@ -10,6 +10,7 @@
 #include "hal_i2c.h"
 
 static const char *TAG = "hal_audio";
+static float s_mic_gain_db = HAL_AUDIO_DEFAULT_MIC_GAIN_DB;
 
 // --- Piny (overeno z Waveshare BSP) ---
 #define PIN_MCLK   8
@@ -221,7 +222,13 @@ void hal_audio_set_mic_gain_db(float db)
 {
     if (s_in != NULL) {
         esp_codec_dev_set_in_channel_gain(s_in, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0), db);
+        s_mic_gain_db = db;
     }
+}
+
+float hal_audio_get_mic_gain_db(void)
+{
+    return s_mic_gain_db;
 }
 
 void hal_audio_set_speaker_volume(float vol)

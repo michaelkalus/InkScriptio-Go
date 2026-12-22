@@ -1,0 +1,61 @@
+// Host test urovne mikrofonu a varovani.
+#include <math.h>
+#include <stdio.h>
+#include "mic_level.h"
+
+static int fails = 0;
+#define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
+#define MS 128
+#define N 2048
+
+static int16_t b[N];
+static void sine(double amp, double dc) { for (int i = 0; i < N; i++) b[i] = (int16_t)lround(dc + amp * sin(i * 2 * 3.14159265358979 * 32 / N)); }
+
+static int feed(mic_monitor_t *m, int ms, int peak, int rms)
+{
+    int woke = 0;
+    for (int t = 0; t < ms; t += MS) woke += mic_monitor_feed(m, peak, rms, MS);
+    return woke;
+}
+
+int main(void)
+{
+    int p, r;
+    sine(32767, 0); mic_level_measure(b, N, &p, &r); CHECK(p == 0 && r == -3);
+    sine(3276.7, 0); mic_level_measure(b, N, &p, &r); CHECK(p == -20 && r == -23);
+    sine(0, 0); mic_level_measure(b, N, &p, &r); CHECK(p == MIC_DB_MIN && r == MIC_DB_MIN);
+    sine(0, 1000); mic_level_measure(b, N, &p, &r); CHECK(r == MIC_DB_MIN);      // jen posun nuly = ticho
+    for (int i = 0; i < N; i++) b[i] = -32768;
+    mic_level_measure(b, N, &p, &r); CHECK(p == 0);
+    mic_level_measure(b, 0, &p, &r); CHECK(p == MIC_DB_MIN && r == MIC_DB_MIN);
+
+    mic_monitor_t m;
+    mic_monitor_init(&m);
+    CHECK(feed(&m, 19000, -58, -60) == 0 && m.warn == MIC_WARN_NONE);
+    CHECK(feed(&m, 2000, -58, -60) == 1 && m.warn == MIC_WARN_SILENCE);          // prave jednou
+    CHECK(feed(&m, 600000, -58, -60) == 0 && m.warn == MIC_WARN_SILENCE);
+    CHECK(!mic_monitor_feed(&m, -30, -40, MS) && m.warn == MIC_WARN_NONE);       // zvuk zpet
+    CHECK(feed(&m, 21000, -58, -60) == 1);                                       // dalsi ticho hlasi znovu
+    mic_monitor_init(&m);
+    for (int i = 0; i < 20; i++) { CHECK(feed(&m, 15000, -58, -60) == 0); mic_monitor_feed(&m, -30, -50, MS); }
+    CHECK(m.warn == MIC_WARN_NONE);                                              // pauzy v reci
+
+    mic_monitor_init(&m);                                                        // jedna rana nevadi
+    mic_monitor_feed(&m, 0, -10, MS); mic_monitor_feed(&m, 0, -10, MS);
+    CHECK(m.warn == MIC_WARN_NONE);
+    feed(&m, 2500, -20, -30);
+    mic_monitor_feed(&m, 0, -10, MS); mic_monitor_feed(&m, 0, -10, MS);
+    CHECK(m.warn == MIC_WARN_NONE);
+    mic_monitor_feed(&m, -1, -10, MS);
+    CHECK(m.warn == MIC_WARN_LOUD);
+    feed(&m, 2500, -20, -30); CHECK(m.warn == MIC_WARN_LOUD);
+    feed(&m, 1000, -20, -30); CHECK(m.warn == MIC_WARN_NONE);
+
+    mic_monitor_init(&m);                                                        // znacka spicky
+    mic_monitor_feed(&m, -10, -20, MS);
+    feed(&m, 1300, -40, -45); CHECK(m.hold_db == -10);
+    feed(&m, 400, -40, -45); CHECK(m.hold_db == -40);
+
+    printf(fails ? "mic_level: %d FAIL\n" : "mic_level: OK\n", fails);
+    return fails ? 1 : 0;
+}

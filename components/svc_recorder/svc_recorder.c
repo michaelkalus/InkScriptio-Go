@@ -1,6 +1,7 @@
 #include "svc_recorder.h"
 #include "hal_audio.h"
 #include "wav_format.h"
+#include "mic_level.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -34,6 +35,8 @@ static volatile uint32_t s_dropped = 0;         // B, ktere se nevesly do buffer
 static FILE *s_f = NULL;
 static uint8_t *s_buf = NULL;
 static uint32_t s_written = 0;
+static int s_peak_db = MIC_DB_MIN;
+static int s_rms_db = MIC_DB_MIN;
 static uint32_t s_synced = 0;                   // s_written pri poslednim fsync
 static char s_finalpath[300];
 static char s_partpath[300];
@@ -190,6 +193,7 @@ esp_err_t svc_recorder_write(void)
             return ESP_FAIL;
         }
     }
+    mic_level_measure((const int16_t *)s_buf, got / sizeof(int16_t), &s_peak_db, &s_rms_db);
     if (write_pcm(got) != ESP_OK) {
         return ESP_FAIL;
     }
@@ -248,6 +252,12 @@ esp_err_t svc_recorder_stop(void)
     ESP_LOGI(TAG, "WAV saved: %s (%u B PCM, %.1f s)",
              s_finalpath, (unsigned)s_written, (float)s_written / HAL_AUDIO_BYTES_PER_SEC);
     return ESP_OK;
+}
+
+void svc_recorder_level(int *peak_db, int *rms_db)
+{
+    *peak_db = s_peak_db;
+    *rms_db = s_rms_db;
 }
 
 uint32_t svc_recorder_elapsed_s(void)

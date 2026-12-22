@@ -1,0 +1,38 @@
+// mic_level - uroven mikrofonu pri nahravani a varovani (cista logika).
+// Hodnoty jsou v dBFS: 0 = plny rozsah, MIC_DB_MIN = ticho.
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define MIC_DB_MIN         (-60)
+
+// Odhady, doladit podle skutecnych nahravek (log "mic:" po 10 s).
+#define MIC_SILENCE_DB     (-55)     // efektivni uroven pod timto = nic neslysime
+#define MIC_SILENCE_MS     20000
+#define MIC_LOUD_DB        (-1)      // spicka u stropu = zkresleni
+#define MIC_LOUD_BLOCKS    3         // tolik prebuzenych bloku ...
+#define MIC_LOUD_WINDOW_MS 2000      // ... behem teto doby
+#define MIC_LOUD_HOLD_MS   3000      // varovani potom jeste chvili sviti
+#define MIC_PEAK_HOLD_MS   1500      // znacka posledni spicky
+
+typedef enum { MIC_WARN_NONE = 0, MIC_WARN_SILENCE, MIC_WARN_LOUD } mic_warn_t;
+
+typedef struct {
+    int hold_db;            // znacka spicky
+    mic_warn_t warn;
+    int silent_ms;
+    int hold_ms;
+    int loud_blocks;
+    int loud_window_ms;
+    int loud_hold_ms;
+} mic_monitor_t;
+
+// Spicka a efektivni uroven bloku (bez stejnosmerne slozky).
+void mic_level_measure(const int16_t *pcm, size_t n, int *peak_db, int *rms_db);
+
+void mic_monitor_init(mic_monitor_t *m);
+
+// Zpracuje blok dlouhy ms. true = prave zacalo ticho (rozsvitit displej).
+bool mic_monitor_feed(mic_monitor_t *m, int peak_db, int rms_db, int ms);

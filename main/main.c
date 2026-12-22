@@ -44,6 +44,7 @@
 #include "svc_batlog.h"
 #include "batt_guard.h"
 #include "wav_rescue.h"
+#include "mic_level.h"
 #include "ui.h"
 
 static const char *TAG = "main";
@@ -65,6 +66,7 @@ static volatile bool s_card_bad = false;      // SD karta chybi / nejde cist -> 
 static volatile bool s_low_batt = false;      // posledni nahravku ukoncila slaba baterie
 
 #define REC_MAX_S  (2 * 60 * 60)   // bezpecnostni strop delky nahravky (2 h)
+#define REC_BLOCK_MS  128                // delka bloku ze svc_recorder_write
 #define PATH_MAX_LEN  300          // svc_jobs.c konvence (neni ve verejnem headeru)
 
 // Jak dlouho po probuzeni tlacitkem se ignoruji kratke stisky A (od startu cipu).
@@ -357,6 +359,35 @@ static void sleep_task(void *arg)
     }
 }
 
+// Uroven mikrofonu po kazdem zapsanem bloku: varovani a ukazatel na displeji.
+static void rec_mic_update(mic_monitor_t *mon, int *log_ms)
+{
+    int peak, rms;
+    svc_recorder_level(&peak, &rms);
+    static int s_log_peak = MIC_DB_MIN, s_log_rms = MIC_DB_MIN;   // maxima za 10 s
+    s_log_peak = peak > s_log_peak ? peak : s_log_peak;
+    s_log_rms = rms > s_log_rms ? rms : s_log_rms;
+
+    if (mic_monitor_feed(mon, peak, rms, REC_BLOCK_MS)) {
+        ESP_LOGW(TAG, "mic: %d s ticho", MIC_SILENCE_MS / 1000);
+        svc_screen_wake();
+        mode_tasks_post_go_home();      // varovani je na domovske obrazovce
+    }
+    *log_ms += REC_BLOCK_MS;
+    if (*log_ms >= 10000) {
+        ESP_LOGI(TAG, "mic: max za 10 s spicka %d, uroven %d dBFS", s_log_peak, s_log_rms);
+        *log_ms = 0;
+        s_log_peak = MIC_DB_MIN;
+        s_log_rms = MIC_DB_MIN;
+    }
+    if (!svc_screen_is_off()) {
+        ui_show_mic(peak, mon->hold_db, hal_audio_get_mic_gain_db(),
+                    mon->warn == MIC_WARN_SILENCE ? "TICHO?" :
+                    mon->warn == MIC_WARN_LOUD ? "MOC NAHLAS" : NULL,
+                    mon->warn == MIC_WARN_LOUD);
+    }
+}
+
 // Konec jedne iterace rec_task: nahravka (vcetne uklidu) je hotova. Kdyz mezitim
 // prisel dalsi start (s_recording == true), priznak zustava a uvolni ho az dalsi
 // iterace.
@@ -413,11 +444,15 @@ static void rec_task(void *arg)
         svc_screen_rec_start();
         svc_batlog_start(path);
         uint32_t last = 0xFFFFFFFFu;
+        mic_monitor_t mic;
+        mic_monitor_init(&mic);
+        int mic_log_ms = 0;
         while (rec_is_recording()) {
             if (svc_recorder_write() != ESP_OK) {
                 ui_set_activity("CHYBA");
                 break;   // chyba SD/audio -> ukonci nahravku
             }
+            rec_mic_update(&mic, &mic_log_ms);
             svc_screen_tick();
             uint32_t s = svc_recorder_elapsed_s();
             if (s != last) {
@@ -604,7 +639,7 @@ void app_main(void)
     // Tasky pred (potenc. blokujicim) WiFi startem, aby displej i nahravani jely hned.
     // rec_task uz nedela HTTP (jen nahrava) -> staci mensi stack; upload dela worker.
     xTaskCreate(status_task, "status", 6144, NULL, 3, NULL);
-    xTaskCreate(rec_task, "rec", 4096, NULL, 4, &s_rec_task);
+    xTaskCreate(rec_task, "rec", 6144, NULL, 4, &s_rec_task);
 
     ESP_LOGI(TAG, "Phase 0 bring-up done");
 

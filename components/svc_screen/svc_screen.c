@@ -75,6 +75,19 @@ bool svc_screen_button(bool is_stop)
     return swallow;
 }
 
+void svc_screen_wake(void)
+{
+    if (s_lock == NULL) {
+        return;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_st.off) {
+        hal_display_backlight_set(BACKLIGHT_ON_PCT);
+    }
+    rec_screen_wake(&s_st, esp_timer_get_time());
+    xSemaphoreGive(s_lock);
+}
+
 bool svc_screen_is_off(void)
 {
     if (s_lock == NULL) {
