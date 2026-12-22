@@ -1,0 +1,5 @@
+# Retezce, ktere se nesmi objevit v souborech vydani (na velikosti pismen nezalezi).
+# Interni nazvy sem nepatri: ty jsou jen v CI secretu FORBIDDEN_STRINGS.
+noter1234
+ainoter123
+/Users/
