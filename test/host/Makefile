@@ -41,8 +41,9 @@ STORE_INC = -I../../components/svc_store/include
 STNAME_SRC = ../../components/svc_store/store_name.c test_store_name.c
 STINF_SRC = ../../components/svc_store/store_inf.c test_store_inf.c
 LEASE_SRC = ../../components/svc_store/rec_lease.c test_rec_lease.c
+DELPOL_SRC = ../../components/svc_jobs/del_policy.c ../../components/svc_fsutil/fnv1a.c test_del_policy.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease test_del_policy
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -71,6 +72,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_store_name
 	./test_store_inf
 	./test_rec_lease
+	./test_del_policy
 	bash ./test_sd_presun.sh
 
 test_job_index: $(JOBIDX_SRC)
@@ -157,5 +159,8 @@ test_devpass: $(DEVPASS_SRC)
 test_rec_lease: $(LEASE_SRC)
 	$(CC) $(CFLAGS) $(STORE_INC) -o $@ $(LEASE_SRC)
 
+test_del_policy: $(DELPOL_SRC)
+	$(CC) $(CFLAGS) $(INC) $(STORE_INC) $(CFG_INC) -o $@ $(DELPOL_SRC)
+
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease test_del_policy
