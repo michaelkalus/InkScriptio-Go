@@ -246,6 +246,8 @@ static void sleep_abort(void)
     xSemaphoreTake(s_rec_lock, portMAX_DELAY);
     s_sleep_committed = false;
     xSemaphoreGive(s_rec_lock);
+}
+
 // Brana restartu pro web portal (zmena nastaveni konci restartem). Pod s_rec_lock
 // zarezervuje restart (A-long pak nezacne nahravku, B-long neuspi), potom pocka
 // na klid workeru vcetne uklidu po prave ukoncene nahravce. false = zaneprazdneno,

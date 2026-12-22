@@ -154,6 +154,7 @@ static ui_item_state_t map_state(job_ui_state_t s)
     switch (s) {
     case JOB_UI_DONE:  return UI_ITEM_DONE;
     case JOB_UI_ERROR: return UI_ITEM_ERROR;
+    case JOB_UI_ON_WEB: return UI_ITEM_ON_WEB;
     default:           return UI_ITEM_PENDING;
     }
 }
@@ -286,7 +287,9 @@ static ex_res_t act_open_detail(nav_state_t *c)
         r = load_page(&d, 0);
     } else {
         // .txt neni -> nestreamovat, jen stavova hlaska
-        const char *msg = (d.state == UI_ITEM_ERROR) ? "Chyba prepisu" : "Ceka na prepis";
+        const char *msg = (d.state == UI_ITEM_ERROR)  ? "Chyba prepisu"
+                        : (d.state == UI_ITEM_ON_WEB) ? "Prepis je na webu"
+                                                      : "Ceka na prepis";
         d.at_end = true;
         r = EX_OK;
         RENDER_TRY(ui_browse_detail_show_msg(d.title, d.state, msg));

@@ -144,6 +144,7 @@ static const char *state_sym(ui_item_state_t s)
     switch (s) {
     case UI_ITEM_DONE:  return LV_SYMBOL_OK;
     case UI_ITEM_ERROR: return LV_SYMBOL_CLOSE;
+    case UI_ITEM_ON_WEB: return LV_SYMBOL_UPLOAD;
     default:            return LV_SYMBOL_REFRESH;
     }
 }
@@ -153,6 +154,7 @@ static uint32_t state_col(ui_item_state_t s)
     switch (s) {
     case UI_ITEM_DONE:  return COL_DONE;
     case UI_ITEM_ERROR: return COL_ERROR;
+    case UI_ITEM_ON_WEB: return COL_DONE;
     default:            return COL_PENDING;
     }
 }

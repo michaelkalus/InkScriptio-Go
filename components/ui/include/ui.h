@@ -42,7 +42,8 @@ bool ui_set_mode_label(const char *txt);
 // se nezmenila (volajici necommituje navigaci). Vstupy se synchronne kopiruji,
 // zadny pointer se nedrzi.
 
-typedef enum { UI_ITEM_PENDING = 0, UI_ITEM_ERROR = 1, UI_ITEM_DONE = 2 } ui_item_state_t;
+// ON_WEB = server nahravku uz ma (409 duplicate), prepis je jen na webu.
+typedef enum { UI_ITEM_PENDING = 0, UI_ITEM_ERROR = 1, UI_ITEM_DONE = 2, UI_ITEM_ON_WEB = 3 } ui_item_state_t;
 
 typedef struct {
     char            name[24];   // "rec_0051" (bez .wav), vlastni kopie

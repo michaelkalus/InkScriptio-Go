@@ -37,5 +37,6 @@ CLAUDE.md
 /test/host/test_devcfg
 /test/host/test_formenc
 /test/host/test_fs_replace
+/test/host/test_provider_cfg
 /test/host/test_resp_field
 /test/host/test_job_policy

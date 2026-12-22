@@ -418,6 +418,22 @@ static esp_err_t send_message_page(httpd_req_t *req, const char *text)
 
 // ---------------- Nahravky (seznam + stazeni) ----------------
 
+// .err s class=duplicate neni chyba: nahravku uz server ma a prepis je na webu.
+// Cte se jen zacatek souboru (class je vzdy prvni radek, viz err_state_serialize
+// v svc_jobs; primo volat nejde - svc_jobs zavisi na svc_wifi).
+static bool err_is_duplicate(const char *errpath)
+{
+    static const char want[] = "class=duplicate\n";
+    char head[sizeof(want)] = {0};
+    FILE *f = fopen(errpath, "r");
+    if (f == NULL) {
+        return false;
+    }
+    size_t n = fread(head, 1, sizeof(want) - 1, f);
+    fclose(f);
+    return n == sizeof(want) - 1 && strcmp(head, want) == 0;
+}
+
 // Polozka seznamu. Limit jmena je stejny jako u /rec (portal_file_allowed: 63 B).
 #define REC_NAME_MAX   63
 #define REC_LIST_MAX   512   // strop poctu polozek na strance (512 * 80 B = 40 KB, PSRAM)
@@ -487,24 +503,16 @@ static void send_rec_item(page_t *p, const rec_item_t *it)
                  "<a class=\"b ok\" href=\"/rec?f=%s\">Prepis</a></li>", sib);
         page_send(p, line);
     } else if (sibling_exists(it->name, ".err", sib, sizeof(sib))) {
-        page_send(p, "<span class=\"b bad\">Prepis selhal</span></li>");
+        char errpath[REC_NAME_MAX + 9];
+        snprintf(errpath, sizeof(errpath), "/sdcard/%s", sib);
+        if (err_is_duplicate(errpath)) {
+            page_send(p, "<span class=\"b ok\">Prepis je na webu</span></li>");
+        } else {
+            page_send(p, "<span class=\"b bad\">Prepis selhal</span></li>");
+        }
     } else {
         page_send(p, "<span class=\"b wait\">Ceka na prepis</span></li>");
     }
-// .err s class=duplicate neni chyba: nahravku uz server ma a prepis je na webu.
-// Cte se jen zacatek souboru (class je vzdy prvni radek, viz err_state_serialize
-// v svc_jobs; primo volat nejde - svc_jobs zavisi na svc_wifi).
-static bool err_is_duplicate(const char *errpath)
-{
-    static const char want[] = "class=duplicate\n";
-    char head[sizeof(want)] = {0};
-    FILE *f = fopen(errpath, "r");
-    if (f == NULL) {
-        return false;
-    }
-    size_t n = fread(head, 1, sizeof(want) - 1, f);
-    fclose(f);
-    return n == sizeof(want) - 1 && strcmp(head, want) == 0;
 }
 
 static esp_err_t recordings_get_handler(httpd_req_t *req)
@@ -564,33 +572,6 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
             for (int i = 1; i < REC_LIST_MAX; i++) {
                 if (rec_item_cmp(&items[i], &items[worst]) > 0) {
                     worst = i;
-                char errpath[320];
-                snprintf(errpath, sizeof(errpath), "/sdcard/%s", errname);
-                struct stat est;
-                bool failed = (!done && stat(errpath, &est) == 0);
-                bool on_web = failed && err_is_duplicate(errpath);
-
-                char line[1024];
-                if (done) {
-                    snprintf(line, sizeof(line),
-                             "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
-                             "<a href=\"/rec?f=%s\">prepis</a></li>",
-                             e->d_name, e->d_name, kb, txtname);
-                } else if (on_web) {
-                    snprintf(line, sizeof(line),
-                             "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
-                             "<i>prepis je na webu</i></li>",
-                             e->d_name, e->d_name, kb);
-                } else if (failed) {
-                    snprintf(line, sizeof(line),
-                             "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
-                             "<i>prepis selhal</i></li>",
-                             e->d_name, e->d_name, kb);
-                } else {
-                    snprintf(line, sizeof(line),
-                             "<li><a href=\"/rec?f=%s\">%s</a> (%ld kB) &mdash; "
-                             "<i>ceka na prepis</i></li>",
-                             e->d_name, e->d_name, kb);
                 }
             }
             if (rec_item_cmp(&it, &items[worst]) < 0) {

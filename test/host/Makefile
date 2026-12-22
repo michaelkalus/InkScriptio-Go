@@ -10,6 +10,7 @@ ERRST_SRC = ../../components/svc_jobs/err_state.c test_err_state.c
 VIEW_SRC = ../../components/svc_jobs/job_view.c test_job_view.c
 HERR_SRC = ../../components/svc_inkscriptio/http_err.c test_http_err.c
 HERR_INC = -I../../components/svc_inkscriptio/include
+PCFG_SRC = ../../components/svc_inkscriptio/provider_cfg.c test_provider_cfg.c
 RESP_SRC = ../../components/svc_inkscriptio/resp_field.c test_resp_field.c
 POL_SRC = ../../components/svc_jobs/job_policy.c test_job_policy.c
 JSTR_SRC = ../../components/svc_inkscriptio/json_stream.c test_json_stream.c
@@ -30,7 +31,7 @@ FSREPL_SRC = ../../components/svc_fsutil/fs_replace.c test_fs_replace.c
 FORMENC_SRC = ../../components/svc_wifi/formenc.c test_formenc.c
 DEVCFG_SRC = ../../components/svc_wifi/devcfg.c test_devcfg.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_resp_field test_job_policy
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -46,6 +47,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_devcfg
 	./test_formenc
 	./test_fs_replace
+	./test_provider_cfg
 	./test_resp_field
 	./test_job_policy
 
@@ -100,5 +102,8 @@ test_formenc: $(FORMENC_SRC)
 test_fs_replace: $(FSREPL_SRC)
 	$(CC) $(CFLAGS) $(CFG_INC) -o $@ $(FSREPL_SRC)
 
+test_provider_cfg: $(PCFG_SRC)
+	$(CC) $(CFLAGS) $(HERR_INC) -o $@ $(PCFG_SRC)
+
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_resp_field test_job_policy
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy
