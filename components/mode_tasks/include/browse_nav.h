@@ -26,7 +26,7 @@ typedef enum {
     NAV_ACT_SHOW_LIST,    // prekreslit seznam z nactenych polozek (posun kurzoru)
     NAV_ACT_OPEN_DETAIL,  // otevrit detail polozky list_sel
     NAV_ACT_DETAIL_DOWN,  // scroll / dalsi stranka / [konec]
-    NAV_ACT_SHOW_INFO,    // informacni obrazovka polozky menu_sel (Portal)
+    NAV_ACT_SHOW_INFO,    // informacni obrazovka polozky menu_sel (Portal, Info)
 } nav_action_t;
 
 typedef struct {
@@ -42,10 +42,11 @@ typedef struct {
 // obrazovka min stranek, vykonavatel pri renderu vrati kandidata na stranku 0.
 #define NAV_INFO_PAGES 3
 
-#define NAV_MENU_ITEMS      3
+#define NAV_MENU_ITEMS      4
 #define NAV_MENU_RECORDINGS 0   // "Nahravky"
 #define NAV_MENU_PORTAL     1   // "Portal" (adresa a heslo portalu)
-#define NAV_MENU_BACK       2   // "Zpet"
+#define NAV_MENU_INFO       2   // "Info" (verze firmwaru)
+#define NAV_MENU_BACK       3   // "Zpet"
 
 nav_action_t browse_nav_step(const nav_state_t *cur, nav_input_t in, int list_rows,
                              nav_state_t *cand);

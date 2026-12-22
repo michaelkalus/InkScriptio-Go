@@ -143,7 +143,8 @@ const char portal_html_css[] =
     "button.net.on{box-shadow:inset 3px 0 0 var(--acc);font-weight:600}"
     "button.net.on::before{content:'\\2713\\a0';color:var(--acc)}"
     "h2{font-size:1rem;font-weight:600;margin:0 0 .5rem}"
-    "form h2~h2{margin-top:1.5rem}";
+    "form h2~h2{margin-top:1.5rem}"
+    "footer{margin-top:1.5rem;text-align:center}";
 
 int portal_dns_reply(const uint8_t *q, size_t qlen, const uint8_t ip[4],
                      uint8_t *out, size_t cap)
