@@ -111,7 +111,9 @@ static void test_css(void)
     assert(strstr(portal_html_css, "http") == NULL);
     assert(strchr(portal_html_css, '<') == NULL);
     assert(strlen(portal_html_css) < 2560);
-    assert(strstr(portal_html_css, "prefers-color-scheme:dark") != NULL);
+    // Portal je vzdy svetly jako webova aplikace InkScriptio (ta tmavy rezim nema).
+    assert(strstr(portal_html_css, "prefers-color-scheme") == NULL);
+    assert(strstr(portal_html_css, "color-scheme:light;") != NULL);
 }
 
 static void test_dns(void)
