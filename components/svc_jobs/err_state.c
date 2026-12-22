@@ -15,6 +15,7 @@ static const err_class_entry_t s_classes[] = {
     { ERR_CLASS_5XX,       "5xx" },
     { ERR_CLASS_WRITE,     "write" },
     { ERR_CLASS_SERVER,    "server" },
+    { ERR_CLASS_DUPLICATE, "duplicate" },
 };
 #define ERR_CLASS_COUNT (sizeof(s_classes) / sizeof(s_classes[0]))
 
@@ -235,6 +236,9 @@ err_disposition_t err_disposition(err_class_t cls, int64_t ts, bool ts_valid,
                                   int64_t now, bool now_valid, int64_t cooldown_s,
                                   uint32_t current_fp)
 {
+    if (cls == ERR_CLASS_DUPLICATE) {
+        return ERR_DISPOSITION_ON_WEB;
+    }
     if (has_origin && origin_fp != current_fp) {
         return ERR_DISPOSITION_RETRY;
     }

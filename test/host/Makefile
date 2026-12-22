@@ -10,6 +10,8 @@ ERRST_SRC = ../../components/svc_jobs/err_state.c test_err_state.c
 VIEW_SRC = ../../components/svc_jobs/job_view.c test_job_view.c
 HERR_SRC = ../../components/svc_inkscriptio/http_err.c test_http_err.c
 HERR_INC = -I../../components/svc_inkscriptio/include
+RESP_SRC = ../../components/svc_inkscriptio/resp_field.c test_resp_field.c
+POL_SRC = ../../components/svc_jobs/job_policy.c test_job_policy.c
 JSTR_SRC = ../../components/svc_inkscriptio/json_stream.c test_json_stream.c
 
 CFG_SRC = ../../components/svc_tasksync/tasksync_cfg.c ../../components/svc_fsutil/fnv1a.c test_tasksync_cfg.c
@@ -28,7 +30,7 @@ FSREPL_SRC = ../../components/svc_fsutil/fs_replace.c test_fs_replace.c
 FORMENC_SRC = ../../components/svc_wifi/formenc.c test_formenc.c
 DEVCFG_SRC = ../../components/svc_wifi/devcfg.c test_devcfg.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_resp_field test_job_policy
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -44,6 +46,8 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_devcfg
 	./test_formenc
 	./test_fs_replace
+	./test_resp_field
+	./test_job_policy
 
 test_job_index: $(JOBIDX_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(JOBIDX_SRC)
@@ -62,6 +66,12 @@ test_job_view: $(VIEW_SRC)
 
 test_json_stream: $(JSTR_SRC)
 	$(CC) $(CFLAGS) $(HERR_INC) -o $@ $(JSTR_SRC)
+
+test_resp_field: $(RESP_SRC)
+	$(CC) $(CFLAGS) $(HERR_INC) -o $@ $(RESP_SRC)
+
+test_job_policy: $(POL_SRC)
+	$(CC) $(CFLAGS) $(INC) $(HERR_INC) -o $@ $(POL_SRC)
 
 test_http_err: $(HERR_SRC)
 	$(CC) $(CFLAGS) $(HERR_INC) -o $@ $(HERR_SRC)
@@ -91,4 +101,4 @@ test_fs_replace: $(FSREPL_SRC)
 	$(CC) $(CFLAGS) $(CFG_INC) -o $@ $(FSREPL_SRC)
 
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_resp_field test_job_policy

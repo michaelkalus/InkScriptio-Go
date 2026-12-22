@@ -33,6 +33,7 @@ typedef struct {
     int            index;      // NNNN vyparsovany z nazvu
     job_ui_state_t state;      // PENDING/ERROR/DONE (spec v3 sec.3)
     time_t         date;       // mtime .wav (0 = stat selhal); format resi browse_fmt_date
+    job_ui_state_t state;      // PENDING/ERROR/DONE/ON_WEB (job_view.h)
 } svc_jobs_item_t;
 
 // Enumeruje validni <prefix>NNNN.wav (prefix "task_"/"rec_"), newest-first
@@ -40,6 +41,7 @@ typedef struct {
 int svc_jobs_list(const char *prefix, svc_jobs_item_t *out, int cap);
 
 // UI stav polozky dle basename .wav (.txt -> DONE, aktivni .err -> ERROR,
+// .err class=duplicate -> ON_WEB,
 // jinak PENDING). Zrcadli has_result() pres stejne ciste primitivy.
 job_ui_state_t svc_jobs_item_state(const char *name);
 

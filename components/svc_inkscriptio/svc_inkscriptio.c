@@ -18,6 +18,7 @@
 #include "fnv1a.h"
 #include "http_err.h"
 #include "json_stream.h"
+#include "resp_field.h"
 
 static const char *TAG = "svc_inkscriptio";
 
@@ -47,8 +48,11 @@ static uint32_t s_server_fp = 0;
 // Invalidace .job/.err na zmenu je hook pro T3 - tady jen detekce + log + ulozeni.
 static void server_fp_update(const svc_inkscriptio_cfg_t *cfg)
 {
+    // "v1|" = verze API. Firmware pro /api/device mel otisk bez ni, takze po
+    // upgradu plati .job/.err za zastarale: job_id z te doby API v1 nevyda a
+    // .err 4xx mohl vzniknout jen proto, ze stare cesty uz vracely 404.
     char kanon[352];
-    snprintf(kanon, sizeof(kanon), "%s|%s|%s|%s",
+    snprintf(kanon, sizeof(kanon), "v1|%s|%s|%s|%s",
               cfg->base_url, cfg->token, cfg->device_id, cfg->language);
     uint32_t fp = fsutil_fnv1a_str(kanon);
     s_server_fp = fp;
@@ -183,15 +187,48 @@ static void set_transport_err_class(svc_err_class_t *err_class, esp_err_t err)
     }
 }
 
+// Precte telo odpovedi do buf (max cap-1 B + NUL). Vraci false pri chybe cteni
+// (timeout, spadle spojeni); delsi telo se tise usekne a chyba to neni.
+static bool read_body(esp_http_client_handle_t c, char *buf, size_t cap)
+{
+    size_t got = 0;
+    bool ok = true;
+    while (got < cap - 1) {
+        int n = esp_http_client_read(c, buf + got, (int)(cap - 1 - got));
+        if (n <= 0) {
+            ok = (n == 0) && esp_http_client_is_complete_data_received(c);
+            break;
+        }
+        got += (size_t)n;
+    }
+    buf[got] = '\0';
+    return ok;
+}
+
+// Error-class odpovedi vc. rozliseni podle pole "error". U 403/409 na nem
+// zalezi, jestli je chyba docasna - kdyz telo nedoslo cele, nehadat 4xx.
+static svc_err_class_t response_class(int code, const char *body, bool body_ok)
+{
+    char error[40];
+    bool has = resp_top_string(body, "error", error, sizeof(error));
+    if (!has && !body_ok && (code == 403 || code == 409)) {
+        return SVC_ERRC_TRANSPORT;
+    }
+    return http_err_class_ex(code, has ? error : NULL);
+}
+
 // ---------------- Ping ----------------
 
-esp_err_t svc_inkscriptio_ping(void)
+esp_err_t svc_inkscriptio_ping(svc_err_class_t *err_class)
 {
+    if (err_class != NULL) {
+        *err_class = SVC_ERRC_TRANSPORT;
+    }
     if (!s_cfg_set) {
         return ESP_ERR_INVALID_STATE;
     }
     char url[192];
-    snprintf(url, sizeof(url), "%s/api/device/ping", s_cfg.base_url);
+    snprintf(url, sizeof(url), "%s/api/v1/me", s_cfg.base_url);
     esp_http_client_config_t hc = {
         .url               = url,
         .method            = HTTP_METHOD_GET,
@@ -199,14 +236,30 @@ esp_err_t svc_inkscriptio_ping(void)
         .crt_bundle_attach = esp_crt_bundle_attach,
     };
     esp_http_client_handle_t c = esp_http_client_init(&hc);
+    if (c == NULL) {
+        return ESP_FAIL;
+    }
     set_auth_header(c);
-    esp_err_t err = esp_http_client_perform(c);
-    int code = esp_http_client_get_status_code(c);
+    char body[256] = {0};
+    bool body_ok = false;
+    int code = -1;
+    esp_err_t err = esp_http_client_open(c, 0);
+    if (err != ESP_OK) {
+        set_transport_err_class(err_class, err);
+    } else if (esp_http_client_fetch_headers(c) >= 0) {
+        code = esp_http_client_get_status_code(c);
+        body_ok = read_body(c, body, sizeof(body));
+    }
+    esp_http_client_close(c);
     esp_http_client_cleanup(c);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "ping failed: %s", esp_err_to_name(err));
         return err;
     }
+    if (err_class != NULL) {
+        *err_class = response_class(code, body, body_ok);
+    }
+    ESP_LOGI(TAG, "ping: HTTP %d", code);
     return (code == 200) ? ESP_OK : ESP_FAIL;
 }
 
@@ -326,7 +379,7 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     int content_len = pre_len + (int)fsize + epi_len;
 
     char url[192];
-    snprintf(url, sizeof(url), "%s/api/device/recordings", s_cfg.base_url);
+    snprintf(url, sizeof(url), "%s/api/v1/recordings", s_cfg.base_url);
     esp_http_client_config_t hc = {
         .url               = url,
         .method            = HTTP_METHOD_POST,
@@ -342,6 +395,11 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
         return ESP_ERR_NO_MEM;
     }
     esp_http_client_handle_t c = esp_http_client_init(&hc);
+    if (c == NULL) {
+        fclose(f);
+        free(buf);
+        return ESP_ERR_NO_MEM;
+    }
     set_auth_header(c);
     esp_http_client_set_header(c, "Content-Type",
                                "multipart/form-data; boundary=" MULTIPART_BOUNDARY);
@@ -364,24 +422,27 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
         return err;
     }
 
-    esp_http_client_write(c, pre, pre_len);
+    bool write_failed = (esp_http_client_write(c, pre, pre_len) != pre_len);
     size_t n;
-    while ((n = fread(buf, 1, UPLOAD_CHUNK, f)) > 0) {
+    while (!write_failed && (n = fread(buf, 1, UPLOAD_CHUNK, f)) > 0) {
         // != n (ne < 0): write vraci 0 pri timeoutu -> jinak by se tise
         // preskocil zbytek souboru a server dostal useknute telo.
         if (esp_http_client_write(c, (const char *)buf, (int)n) != (int)n) {
-            err = ESP_FAIL;
-            break;
+            write_failed = true;
         }
+    }
+    if (ferror(f)) {
+        ESP_LOGE(TAG, "upload: chyba cteni WAV ze SD");
+        err = ESP_FAIL;   // telo je kratsi nez Content-Length -> neposilat konec
     }
     fclose(f);
     free(buf);
-    if (err == ESP_OK) {
-        esp_http_client_write(c, epi, epi_len);
+    if (err == ESP_OK && !write_failed) {
+        write_failed = (esp_http_client_write(c, epi, epi_len) != epi_len);
     }
 
     int64_t t_sent = esp_timer_get_time();
-    if (err == ESP_OK) {
+    if (err == ESP_OK && !write_failed) {
         int64_t send_us = t_sent - t_send;
         ESP_LOGI(TAG, "upload: %d B, open %lld ms, send %lld ms (%lld KB/s)",
                  content_len, (t_send - t_open) / 1000, send_us / 1000,
@@ -390,10 +451,17 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
 
     char resp[512] = {0};
     int code = -1;
+    bool body_ok = false;
     if (err == ESP_OK) {
-        esp_http_client_fetch_headers(c);
-        code = esp_http_client_get_status_code(c);
-        esp_http_client_read_response(c, resp, sizeof(resp) - 1);
+        // I po neuspesnem zapisu: server mohl odmitnout (429/403/413) driv, nez
+        // precetl cele telo, a odpoved uz ceka na spojeni.
+        if (esp_http_client_fetch_headers(c) >= 0) {
+            code = esp_http_client_get_status_code(c);
+            body_ok = read_body(c, resp, sizeof(resp));
+        }
+        if (write_failed && code < 400) {
+            err = ESP_FAIL;   // telo neodeslo cele a odmitnuti to neni
+        }
     }
     esp_http_client_close(c);
     esp_http_client_cleanup(c);
@@ -404,7 +472,7 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     }
     // Error-class dle HTTP statusu (sec 5.1) - vzdy, bez ohledu na 2xx/4xx/5xx.
     if (err_class != NULL) {
-        *err_class = http_err_class(code);
+        *err_class = response_class(code, resp, body_ok);
     }
     if (code < 200 || code >= 300) {
         // 401/403: telo (i hlavicky) muze nest tajemstvi/detaily o auth -> nelogovat
@@ -417,31 +485,15 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
         return ESP_FAIL;
     }
 
-    // vytazeni job_id z odpovedi
-    cJSON *j = cJSON_Parse(resp);
-    if (j == NULL) {
+    // job_id se cte i z useknute odpovedi: opakovane nahrani hotove nahravky
+    // vraci 200 s celym prepisem, do resp se vejde jen zacatek (job_id je prvni).
+    if (job_id == NULL || !resp_top_string(resp, "job_id", job_id, job_id_len) ||
+        job_id[0] == '\0') {
+        ESP_LOGE(TAG, "upload: chybi/prazdne/prilis dlouhe job_id v odpovedi");
         return ESP_FAIL;
     }
-    esp_err_t ret = ESP_FAIL;
-    cJSON *jid = cJSON_GetObjectItem(j, "job_id");
-    if (cJSON_IsString(jid) && jid->valuestring != NULL &&
-        jid->valuestring[0] != '\0' && job_id != NULL && job_id_len > 0) {
-        size_t src_len = strlcpy(job_id, jid->valuestring, job_id_len);
-        if (src_len < job_id_len) {
-            ret = ESP_OK;   // job_id se veslo cele
-        } else {
-            // tiche zkraceni by dalo poskozene ID -> radeji chyba, ne ESP_OK
-            ESP_LOGE(TAG, "job_id truncated (%u >= buf %u)",
-                     (unsigned)src_len, (unsigned)job_id_len);
-            job_id[0] = '\0';
-            ret = ESP_FAIL;
-        }
-    } else {
-        ESP_LOGE(TAG, "upload: chybi/prazdne job_id v odpovedi");
-    }
-    cJSON_Delete(j);
-    ESP_LOGI(TAG, "upload OK, job_id=%s", (ret == ESP_OK) ? job_id : "?");
-    return ret;
+    ESP_LOGI(TAG, "upload OK, job_id=%s", job_id);
+    return ESP_OK;
 }
 
 // ---------------- Poll ----------------
@@ -519,7 +571,7 @@ esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *stat
     json_stream_init(&io->js, poll_on_transcript, io);
 
     char url[224];
-    snprintf(url, sizeof(url), "%s/api/device/recordings/%s", s_cfg.base_url, job_id);
+    snprintf(url, sizeof(url), "%s/api/v1/jobs/%s", s_cfg.base_url, job_id);
     esp_http_client_config_t hc = {
         .url               = url,
         .method            = HTTP_METHOD_GET,
@@ -541,10 +593,19 @@ esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *stat
     bool read_err = false;             // transport chyba pri cteni tela
     json_stream_rc_t jrc = JSON_STREAM_OK;
     bool complete = true;
+    svc_err_class_t ec = SVC_ERRC_TRANSPORT;
     if (err == ESP_OK) {
-        esp_http_client_fetch_headers(c);
-        code = esp_http_client_get_status_code(c);
-        // Telo ne-2xx odpovedi se necte (jen status code; close ho zahodi).
+        if (esp_http_client_fetch_headers(c) >= 0) {
+            code = esp_http_client_get_status_code(c);
+        }
+        // Ne-2xx: z tela jen pole "error" (docasne vypnute API vs. bezna 4xx).
+        if (code < 200 || code >= 300) {
+            char body[256] = {0};
+            bool body_ok = (code > 0) && read_body(c, body, sizeof(body));
+            ec = response_class(code, body, body_ok);
+        } else {
+            ec = SVC_ERRC_NONE;
+        }
         if (code >= 200 && code < 300) {
             for (;;) {
                 int n = esp_http_client_read(c, io->rbuf, sizeof(io->rbuf));
@@ -579,7 +640,7 @@ esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *stat
     }
     // Error-class dle HTTP statusu (sec 5.1) - vzdy, bez ohledu na 2xx/4xx/5xx.
     if (err_class != NULL) {
-        *err_class = http_err_class(code);
+        *err_class = ec;
     }
     if (code < 200 || code >= 300) {
         ESP_LOGW(TAG, "poll failed (HTTP %d)", code);
