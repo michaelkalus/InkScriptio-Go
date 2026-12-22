@@ -1,4 +1,5 @@
 #include "svc_inkscriptio.h"
+#include "fs_replace.h"
 #include "provider_cfg.h"
 
 #include <stdio.h>
@@ -100,6 +101,12 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
     if (cfg == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
+    // Rozdelana zmena z portalu: dokonci ji driv, nez se soubor precte. Kdyz to
+    // nejde, nevime, ktery server plati -> radeji neposilat nic.
+    if (!fs_replace_recover("/sdcard/server.txt")) {
+        ESP_LOGE(TAG, "server.txt: rozdelanou zmenu nejde doresit - upload vypnut");
+        return ESP_ERR_INVALID_STATE;
+    }
     FILE *f = fopen("/sdcard/server.txt", "r");
     if (f == NULL) {
         return ESP_ERR_NOT_FOUND;
@@ -193,12 +200,18 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
             }
         }
     }
+    // Chyba karty uprostred souboru: zacatek by mohl dat dohromady starou adresu
+    // a cizi token -> neplati nic.
+    if (ferror(f)) {
+        ESP_LOGE(TAG, "server.txt: chyba cteni - upload vypnut");
+        bad = true;
+    }
     fclose(f);
 
-    // Odstran koncove lomitko z base_url.
+    // Odstran koncova lomitka z base_url.
     size_t n = strlen(cfg->base_url);
-    if (n > 0 && cfg->base_url[n - 1] == '/') {
-        cfg->base_url[n - 1] = '\0';
+    while (n > 0 && cfg->base_url[n - 1] == '/') {
+        cfg->base_url[--n] = '\0';
     }
     if (cfg->language[0] == '\0') {
         strlcpy(cfg->language, "cs", sizeof(cfg->language));   // vychozi jazyk

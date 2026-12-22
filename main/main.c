@@ -21,6 +21,8 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
+#include "esp_app_desc.h"
+#include "board_desc.h"
 #include "esp_timer.h"
 #include "esp_system.h"
 #include "nvs.h"
@@ -589,17 +591,36 @@ static void status_task(void *arg)
     }
 }
 
+// Pamet nastaveni (NVS) nejde pouzit. Bez ni by WiFi driver skoncil abortem
+// (restartovaci smycka) a nahravky by nemely cislo. Misto toho ukaz co delat,
+// nech cas na pripojeni k USB (cista instalace) a pak usni. PWR = novy pokus.
+#define NVS_FAILED_SLEEP_MS  (5 * 60 * 1000)
+static void nvs_failed_halt(void)
+{
+    ui_show_info("Chyba pameti",
+                 "Nastaveni nelze precist.\n"
+                 "Nahravky na karte jsou v poradku.\n"
+                 "Postup: inkscriptio.cz/cs/go");
+    vTaskDelay(pdMS_TO_TICKS(NVS_FAILED_SLEEP_MS));
+    hal_power_deep_sleep();   // nevraci se
+}
+
 void app_main(void)
 {
+    ESP_LOGI(TAG, "firmware %s, deska %s", esp_app_get_description()->version,
+             go_board_desc.board);
+
     // Ulozici vrstva (NVS pro konfiguraci)
-    hal_storage_nvs_init();
+    bool nvs_ok = (hal_storage_nvs_init() == ESP_OK);
     // Heslo zarizeni (sit nastaveni + portal): hned po NVS a PRED ADC/I2S/WiFi -
     // pri prvnim spusteni si na chvili zapina vnitrni zdroj entropie.
-    svc_wifi_device_pass_init();
+    if (nvs_ok) {
+        svc_wifi_device_pass_init();
+    }
 
     // Rezim (MEETING/UKOLY) - perzistentni v NVS, vychozi MEETING (chybejici
     // klic i hodnota 0). Prepnuti dvojklikem B - viz on_button().
-    {
+    if (nvs_ok) {
         uint8_t m = 0;
         nvs_handle_t h;
         if (nvs_open("ainoter", NVS_READONLY, &h) == ESP_OK) {
@@ -647,7 +668,10 @@ void app_main(void)
         ESP_LOGE(TAG, "ui_init failed");
     }
     ui_set_mode_label(s_mode == APP_MODE_TASKS ? "UKOLY" : "MEETING");
-    svc_screen_init();
+    svc_screen_init();   // rozsviti displej
+    if (!nvs_ok) {
+        nvs_failed_halt();   // nevraci se
+    }
     svc_batlog_init();
     // Browse UI (T5b) - po ui_init, pred tlacitky. Selhani = jen bez browse.
     if (ui_ok && mode_tasks_init(s_mode) != ESP_OK) {
@@ -695,7 +719,7 @@ void app_main(void)
 
     ESP_LOGI(TAG, "Phase 0 bring-up done");
 
-    // WiFi: /sdcard/wifi.txt -> NVS -> vychozi SSID -> SoftAP portal
+    // WiFi: /sdcard/wifi.txt -> NVS -> SoftAP portal
     svc_wifi_set_restart_gate(restart_gate_acquire, restart_gate_release);
     if (svc_wifi_init() == ESP_OK) {
         svc_wifi_start();

@@ -29,6 +29,7 @@ PORTAL_SRC = ../../components/svc_wifi/portal_html.c test_portal_html.c
 PORTAL_INC = -I../../components/svc_wifi/include
 FSREPL_SRC = ../../components/svc_fsutil/fs_replace.c test_fs_replace.c
 FORMENC_SRC = ../../components/svc_wifi/formenc.c test_formenc.c
+SRVFORM_SRC = ../../components/svc_wifi/server_form.c ../../components/svc_wifi/devcfg.c ../../components/svc_inkscriptio/provider_cfg.c test_server_form.c
 DEVPASS_SRC = ../../components/svc_wifi/devpass.c test_devpass.c
 DEVCFG_SRC = ../../components/svc_wifi/devcfg.c test_devcfg.c
 SCREEN_SRC = ../../components/svc_screen/rec_screen.c test_rec_screen.c
@@ -41,7 +42,7 @@ STORE_INC = -I../../components/svc_store/include
 STNAME_SRC = ../../components/svc_store/store_name.c test_store_name.c
 STINF_SRC = ../../components/svc_store/store_inf.c test_store_inf.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_server_form
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -61,6 +62,8 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_resp_field
 	./test_job_policy
 	./test_devpass
+	./test_server_form
+	python3 test_check_image.py
 	./test_rec_screen
 	./test_batlog_core
 	./test_wav_rescue
@@ -125,6 +128,9 @@ test_fs_replace: $(FSREPL_SRC)
 test_provider_cfg: $(PCFG_SRC)
 	$(CC) $(CFLAGS) $(HERR_INC) -o $@ $(PCFG_SRC)
 
+test_server_form: $(SRVFORM_SRC)
+	$(CC) $(CFLAGS) $(PORTAL_INC) $(HERR_INC) -o $@ $(SRVFORM_SRC)
+
 test_rec_screen: $(SCREEN_SRC)
 	$(CC) $(CFLAGS) -I../../components/svc_screen/include -o $@ $(SCREEN_SRC)
 
@@ -153,4 +159,4 @@ test_devpass: $(DEVPASS_SRC)
 	$(CC) $(CFLAGS) $(PORTAL_INC) -o $@ $(DEVPASS_SRC)
 
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_server_form

@@ -8,7 +8,6 @@ sdkconfig.old
 
 # managed komponenty (stahuji se z registru)
 /managed_components/
-dependencies.lock
 
 # lokalni dokumentace a kontext (mimo git)
 /docs/
@@ -49,3 +48,4 @@ CLAUDE.md
 /test/host/test_store_name
 /test/host/test_store_inf
 /test/host/test_devpass
+/test/host/test_server_form

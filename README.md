@@ -65,8 +65,7 @@ Přihlašovací údaje k WiFi se hledají v tomto pořadí:
 
 1. soubor `/sdcard/wifi.txt`;
 2. údaje uložené v NVS;
-3. výchozí hotspot;
-4. setup režim se SoftAP portálem, jehož název a heslo se zobrazí na displeji.
+3. setup režim se SoftAP portálem, jehož název a heslo se zobrazí na displeji.
 
 ## Vzhled
 
