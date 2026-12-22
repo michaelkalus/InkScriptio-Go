@@ -1,4 +1,5 @@
 #include "svc_wifi.h"
+#include "svc_store.h"
 #include "portal_html.h"
 #include "devcfg.h"
 #include "formenc.h"
@@ -8,8 +9,6 @@
 #include <strings.h>   // strcasecmp, strncasecmp
 #include <stdio.h>
 #include <stdlib.h>
-#include <dirent.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #include <time.h>
 #include "mbedtls/base64.h"
@@ -434,9 +433,9 @@ static bool err_is_duplicate(const char *errpath)
     return n == sizeof(want) - 1 && strcmp(head, want) == 0;
 }
 
-// Polozka seznamu. Limit jmena je stejny jako u /rec (portal_file_allowed: 63 B).
-#define REC_NAME_MAX   63
-#define REC_LIST_MAX   512   // strop poctu polozek na strance (512 * 80 B = 40 KB, PSRAM)
+// Polozka seznamu.
+#define REC_NAME_MAX   23    // jako store_ent_t.name
+#define REC_LIST_MAX   512   // strop poctu polozek na strance (512 * 40 B = 20 KB, PSRAM)
 
 typedef struct {
     time_t   mtime;      // 0 = bez platneho casu
@@ -456,22 +455,6 @@ static int rec_item_cmp(const void *pa, const void *pb)
     return strcasecmp(b->name, a->name);
 }
 
-// name "rec_0001.wav" + ext ".txt" -> existuje /sdcard/rec_0001.txt?
-// base_out (cap > REC_NAME_MAX) dostane jmeno s novou priponou.
-static bool sibling_exists(const char *name, const char *ext, char *base_out, size_t cap)
-{
-    strlcpy(base_out, name, cap);
-    size_t l = strlen(base_out);
-    if (l <= 4) {
-        return false;
-    }
-    strcpy(base_out + l - 4, ext);
-    char path[REC_NAME_MAX + 9];
-    snprintf(path, sizeof(path), "/sdcard/%s", base_out);
-    struct stat st;
-    return stat(path, &st) == 0;
-}
-
 static void send_rec_item(page_t *p, const rec_item_t *it)
 {
     char size[16];
@@ -488,9 +471,8 @@ static void send_rec_item(page_t *p, const rec_item_t *it)
         }
     }
 
-    char sib[REC_NAME_MAX + 1];
     char line[320];
-    // Jmeno proslo portal_file_allowed -> jen [A-Za-z0-9_.-], bezpecne do href i textu.
+    // Jmeno proslo store_name_parse -> jen [A-Za-z0-9_.], bezpecne do href i textu.
     snprintf(line, sizeof(line),
              "<li><span class=n><a href=\"/rec?f=%s\">%s</a><br>"
              "<span class=mut>%s &middot; %s%s</span></span>",
@@ -498,13 +480,14 @@ static void send_rec_item(page_t *p, const rec_item_t *it)
              portal_name_kind(it->name) == PORTAL_KIND_TASK ? "Ukol" : "Schuzka",
              size, date);
     page_send(p, line);
-    if (sibling_exists(it->name, ".txt", sib, sizeof(sib))) {
+    char errpath[STORE_PATH_MAX];
+    if (svc_store_sibling_state(it->name, STORE_TXT) == STORE_PRESENT) {
         snprintf(line, sizeof(line),
-                 "<a class=\"b ok\" href=\"/rec?f=%s\">Prepis</a></li>", sib);
+                 "<a class=\"b ok\" href=\"/rec?f=%.*s.txt\">Prepis</a></li>",
+                 (int)strcspn(it->name, "."), it->name);
         page_send(p, line);
-    } else if (sibling_exists(it->name, ".err", sib, sizeof(sib))) {
-        char errpath[REC_NAME_MAX + 9];
-        snprintf(errpath, sizeof(errpath), "/sdcard/%s", sib);
+    } else if (svc_store_sibling_path(it->name, STORE_ERR, errpath, sizeof(errpath)) &&
+               svc_store_state(errpath) == STORE_PRESENT) {
         if (err_is_duplicate(errpath)) {
             page_send(p, "<span class=\"b ok\">Prepis je na webu</span></li>");
         } else {
@@ -513,6 +496,35 @@ static void send_rec_item(page_t *p, const rec_item_t *it)
     } else {
         page_send(p, "<span class=\"b wait\">Ceka na prepis</span></li>");
     }
+}
+
+typedef struct {
+    rec_item_t *items;
+    int         count;
+    bool        more;    // nevesly se vsechny
+} rec_ctx_t;
+
+static bool rec_collect_cb(const store_ent_t *e, void *ctx)
+{
+    rec_ctx_t *c = ctx;
+    rec_item_t it = { .mtime = e->mtime, .size = e->size };
+    strlcpy(it.name, e->name, sizeof(it.name));
+    if (c->count < REC_LIST_MAX) {
+        c->items[c->count++] = it;
+        return true;
+    }
+    // Plno: nahrad nejstarsi drzenou polozku, je-li nova novejsi.
+    c->more = true;
+    int worst = 0;
+    for (int i = 1; i < REC_LIST_MAX; i++) {
+        if (rec_item_cmp(&c->items[i], &c->items[worst]) > 0) {
+            worst = i;
+        }
+    }
+    if (rec_item_cmp(&it, &c->items[worst]) < 0) {
+        c->items[worst] = it;
+    }
+    return true;
 }
 
 static esp_err_t recordings_get_handler(httpd_req_t *req)
@@ -525,66 +537,26 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
     page_send(&p, "<p><a href=/>&larr; Zpet</a></p>");
 
     // 1) Sber polozek (poradi adresare FAT neni poradi vzniku -> radi se v RAM).
-    //    40 KB jde pres malloc do PSRAM (nad prah SPIRAM_MALLOC_ALWAYSINTERNAL).
+    //    20 KB jde pres malloc do PSRAM (nad prah SPIRAM_MALLOC_ALWAYSINTERNAL).
     //    Projde se cely adresar; kdyz je polozek vic nez strop, drzi se nejnovejsi.
     rec_item_t *items = malloc(REC_LIST_MAX * sizeof(rec_item_t));
-    int count = 0;
-    bool more = false;
-    DIR *d = (items != NULL) ? opendir("/sdcard") : NULL;
-    if (d != NULL) {
-        struct dirent *e;
-        while (!p.failed && (e = readdir(d)) != NULL) {
-            size_t L = strlen(e->d_name);
-            // FAT kratke nazvy jsou velkymi pismeny (REC_0001.WAV) -> case-insensitive.
-            // Jen jmena, ktera /rec opravdu vyda (a ktera jsou bezpecna do href).
-            if (L <= 4 || L > REC_NAME_MAX || strcasecmp(e->d_name + L - 4, ".wav") != 0 ||
-                !portal_file_allowed(e->d_name)) {
-                continue;
-            }
-            rec_item_t it;
-            memcpy(it.name, e->d_name, L + 1);
-            it.mtime = 0;
-            it.size = 0;
-            // stat hned po readdir (FATFS VFS umi vyuzit prave nactenou polozku)
-            char path[REC_NAME_MAX + 9];
-            snprintf(path, sizeof(path), "/sdcard/%s", it.name);
-            struct stat st;
-            if (stat(path, &st) == 0) {
-                if (!S_ISREG(st.st_mode)) {
-                    continue;
-                }
-                // st_size je 32bit se znamenkem, FAT velikost bez znamenka (az 4 GB).
-                it.size = (uint32_t)st.st_size;
-                // Soubor zapsany bez platneho casu ma FAT 1980 -> bez data.
-                time_t mt = st.st_mtime;
-                struct tm tm;
-                if (localtime_r(&mt, &tm) != NULL && tm.tm_year + 1900 >= 2024) {
-                    it.mtime = mt;
-                }
-            }
-            if (count < REC_LIST_MAX) {
-                items[count++] = it;
-                continue;
-            }
-            // Plno: nahrad nejstarsi drzenou polozku, je-li nova novejsi.
-            more = true;
-            int worst = 0;
-            for (int i = 1; i < REC_LIST_MAX; i++) {
-                if (rec_item_cmp(&items[i], &items[worst]) > 0) {
-                    worst = i;
-                }
-            }
-            if (rec_item_cmp(&it, &items[worst]) < 0) {
-                items[worst] = it;
-            }
-        }
-        closedir(d);
+    rec_ctx_t c = { .items = items };
+    bool read_ok = (items != NULL) && svc_store_scan(STORE_WAV, rec_collect_cb, &c);
+    int count = c.count;
+
+    int root = svc_store_root_files();
+    if (root > 0) {
+        char note[200];
+        snprintf(note, sizeof(note),
+                 "<p class=card>V koreni karty je %d starsich souboru. Presunte je v "
+                 "pocitaci skriptem sd-presun.sh.</p>", root);
+        page_send(&p, note);
     }
 
     // 2) Vypis, nejnovejsi nahore.
     if (items == NULL) {
         page_send(&p, "<p class=mut>Malo pameti, zkuste to znovu.</p>");
-    } else if (d == NULL) {
+    } else if (!read_ok) {
         page_send(&p, "<p class=mut>SD karta neni dostupna.</p>");
     } else if (count == 0) {
         page_send(&p, "<p class=mut>Zadne nahravky.</p>");
@@ -597,7 +569,7 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
         page_send(&p, "</ul>");
         char tail[96];
         snprintf(tail, sizeof(tail), "<p class=mut>Celkem: %d%s</p>", count,
-                 more ? " nejnovejsich (starsi se na stranku nevesly)" : "");
+                 c.more ? " nejnovejsich (starsi se na stranku nevesly)" : "");
         page_send(&p, tail);
     }
     free(items);
@@ -622,12 +594,11 @@ static esp_err_t download_get_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
     // Whitelist: jen nahravky/prepisy, ne config tajemstvi.
-    if (!portal_file_allowed(fname)) {
+    char path[STORE_PATH_MAX];
+    if (!portal_file_allowed(fname) || !svc_store_file_path(fname, path, sizeof(path))) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
         return ESP_FAIL;
     }
-    char path[96];
-    snprintf(path, sizeof(path), "/sdcard/%s", fname);
     FILE *f = fopen(path, "rb");
     if (f == NULL) {
         httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "not found");

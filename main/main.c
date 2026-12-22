@@ -37,6 +37,7 @@
 #include "svc_wifi.h"
 #include "svc_inkscriptio.h"
 #include "svc_jobs.h"
+#include "svc_store.h"
 #include "fs_replace.h"
 #include "svc_tasksync.h"
 #include "svc_time.h"
@@ -65,7 +66,7 @@ static volatile bool s_card_bad = false;      // SD karta chybi / nejde cist -> 
 static volatile bool s_low_batt = false;      // posledni nahravku ukoncila slaba baterie
 
 #define REC_MAX_S  (2 * 60 * 60)   // bezpecnostni strop delky nahravky (2 h)
-#define PATH_MAX_LEN  300          // svc_jobs.c konvence (neni ve verejnem headeru)
+#define ROOT_NOTICE_S  20         // jak dlouho po startu hlasit stare soubory v koreni karty
 
 // Jak dlouho po probuzeni tlacitkem se ignoruji kratke stisky A (od startu cipu).
 #define WAKE_CLICK_GUARD_US  (3500 * 1000LL)
@@ -390,17 +391,27 @@ static void rec_task(void *arg)
         // takze rezim se behem nahravani nemeni).
         const char *prefix = (s_mode == APP_MODE_TASKS) ? "task_" : "rec_";
         int idx = svc_jobs_next_index(prefix);   // durable NVS commit per nahravku
-        if (idx < 1) {                            // -1 = preteceni/nvs chyba
-            ESP_LOGE(TAG, "nelze zalozit nahravku (%s) - index/nvs", prefix);
-            ui_set_activity("PLNO");
+        if (idx < 1) {                            // -1 = preteceni/nvs chyba, -2 = karta
+            ESP_LOGE(TAG, "nelze zalozit nahravku (%s) - index/nvs/karta (%d)", prefix, idx);
+            ui_set_activity(idx == -2 ? "CHYBA" : "PLNO");
             rec_clear_if_gen(my_gen);
             rec_iteration_done();
             continue;
         }
-        char path[PATH_MAX_LEN];   // >=300 B (drive 48)
-        snprintf(path, sizeof(path), "%s/%s%04d.wav", HAL_STORAGE_MOUNT_POINT, prefix, idx);
-        svc_jobs_set_active(path);   // worker tento soubor preskoci (nahrava se)
-        if (svc_recorder_start(path) != ESP_OK) {
+        char name[24];
+        char path[STORE_PATH_MAX];
+        snprintf(name, sizeof(name), "%s%04d.wav", prefix, idx);
+        // Existujici soubor se nikdy neprepise (cislo je nove, tohle je pojistka).
+        bool ok = svc_store_sibling_path(name, STORE_WAV, path, sizeof(path)) &&
+                  svc_store_sibling_state(name, STORE_WAV) == STORE_ABSENT &&
+                  svc_store_sibling_state(name, STORE_PART) == STORE_ABSENT;
+        if (ok) {
+            svc_jobs_set_active(path);   // worker tento soubor preskoci (nahrava se)
+            ok = svc_recorder_start(path) == ESP_OK;
+        } else {
+            ESP_LOGE(TAG, "%s: soubor uz existuje nebo karta nejde cist", name);
+        }
+        if (!ok) {
             rec_clear_if_gen(my_gen);
             svc_jobs_set_active(NULL);
             ui_show_recording(false, 0);
@@ -489,9 +500,14 @@ static void status_task(void *arg)
             }
         }
 
+        // Soubory ze starsiho firmwaru: zarizeni s nimi nepracuje, uzivatel je
+        // presune v pocitaci (tools/sd-presun.sh). Trvale to hlasi web portal.
+        bool root_note = svc_store_root_files() > 0 &&
+                         esp_timer_get_time() < ROOT_NOTICE_S * 1000000LL;
         const char *notice = card.state == CARD_MISSING ? "CHYBI KARTA" :
                              card.state == CARD_UNREADABLE ? "KARTA NEJDE CIST" :
-                             s_low_batt ? "SLABA BATERIE" : NULL;
+                             s_low_batt ? "SLABA BATERIE" :
+                             root_note ? "SOUBORY V KORENI" : NULL;
         if (notice != shown && ui_set_notice(notice)) {
             shown = notice;
         }
@@ -548,8 +564,19 @@ void app_main(void)
         svc_wifi_set_web_locked(true);
     }
 
+    // Slozky na karte a nejvyssi cisla nahravek.
+    int root_files = 0;
+    if (hal_storage_sdcard_mounted() && !svc_store_boot(&root_files)) {
+        ESP_LOGE(TAG, "slozky na karte nejsou v poradku - nahravani ohlasi chybu");
+    }
+    if (root_files > 0) {
+        ESP_LOGW(TAG, "v koreni karty je %d starsich souboru - presun: tools/sd-presun.sh", root_files);
+    }
+
     // Nahravky prerusene vypadkem napajeni - pred startem fronty a nahravani.
-    int rescued = wav_rescue_dir(HAL_STORAGE_MOUNT_POINT);
+    char rec_dir[STORE_PATH_MAX];
+    snprintf(rec_dir, sizeof(rec_dir), "%s/%s", HAL_STORAGE_MOUNT_POINT, store_dir(STORE_PART));
+    int rescued = wav_rescue_dir(rec_dir);
     if (rescued > 0) {
         ESP_LOGW(TAG, "zachraneno nahravek po vypadku: %d", rescued);
     }
@@ -602,9 +629,9 @@ void app_main(void)
     svc_tasksync_init();
 
     // Tasky pred (potenc. blokujicim) WiFi startem, aby displej i nahravani jely hned.
-    // rec_task uz nedela HTTP (jen nahrava) -> staci mensi stack; upload dela worker.
+    // rec_task nedela HTTP (upload dela worker); 6 kB kvuli zapisu .inf (svc_store).
     xTaskCreate(status_task, "status", 6144, NULL, 3, NULL);
-    xTaskCreate(rec_task, "rec", 4096, NULL, 4, &s_rec_task);
+    xTaskCreate(rec_task, "rec", 6144, NULL, 4, &s_rec_task);
 
     ESP_LOGI(TAG, "Phase 0 bring-up done");
 

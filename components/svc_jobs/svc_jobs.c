@@ -7,8 +7,7 @@
 #include <strings.h>   // strcasecmp
 #include <stdio.h>
 #include <stdint.h>
-#include <dirent.h>
-#include <sys/stat.h>
+#include <stdlib.h>
 #include <unistd.h>    // unlink
 #include <errno.h>
 #include <time.h>
@@ -28,6 +27,7 @@
 #include "svc_time.h"
 #include "ui.h"
 #include "fsutil.h"
+#include "svc_store.h"
 #include "err_state.h"
 #include "job_view.h"
 #include "job_policy.h"
@@ -50,11 +50,9 @@ static const char *TAG = "svc_jobs";
 #define RETRY_COOLDOWN_S    3600    // strukturovany .err: cooldown pred RETRY (sec 5.x)
 // ---------------------------------------------------------------------
 
-#define PATH_MAX_LEN  300
-
 static bool s_ready = false;
 static TaskHandle_t s_worker = NULL;
-static char s_active[PATH_MAX_LEN] = "";   // prave nahravany soubor (worker preskoci)
+static char s_active[STORE_PATH_MAX] = "";   // prave nahravany soubor (worker preskoci)
 static char s_install_id[33] = "";         // 32 hex + NUL; prazdne = jeste nenacteno
 
 static SemaphoreHandle_t s_lock = NULL;      // chrani s_dispatch_disabled/s_step_busy/s_active
@@ -163,9 +161,15 @@ static const char *seq_key_for(const char *prefix)
     return NULL;
 }
 
+static store_kind_t kind_for(const char *prefix)
+{
+    return (strncasecmp(prefix, "task_", 5) == 0) ? STORE_KIND_TASK : STORE_KIND_REC;
+}
+
 // Dalsi index pro prefix: max(NVS <prefix>seq, sd_max)+1, zapsano do NVS
 // (commit) PRED navratem -> durable per volani, nikdy nerecykluje.
-// -1 pri neznamem prefixu, chybe NVS nebo preteceni (>9999, nezapisuje).
+// -1 pri neznamem prefixu, chybe NVS nebo preteceni (>9999, nezapisuje),
+// -2 kdyz nejde precist karta.
 int svc_jobs_next_index(const char *prefix)
 {
     const char *key = seq_key_for(prefix);
@@ -174,18 +178,12 @@ int svc_jobs_next_index(const char *prefix)
         return -1;
     }
 
-    // sd_max = nejvyssi platny index na SD pro prefix (-1 = zadny)
-    int sd_max = -1;
-    DIR *d = opendir("/sdcard");
-    if (d != NULL) {
-        struct dirent *e;
-        while ((e = readdir(d)) != NULL) {
-            int idx = job_index_parse(e->d_name, prefix);
-            if (idx > sd_max) {
-                sd_max = idx;
-            }
-        }
-        closedir(d);
+    // sd_max = nejvyssi cislo na karte (vsechny slozky, vsechny pripony; -1 = zadne).
+    store_kind_t kind = kind_for(prefix);
+    int sd_max = svc_store_max_index(kind);
+    if (sd_max < -1) {
+        ESP_LOGE(TAG, "next_index: kartu nejde precist");
+        return -2;
     }
 
     uint32_t stored = 0;
@@ -207,6 +205,7 @@ int svc_jobs_next_index(const char *prefix)
         return -1;   // nedurable -> nezakladej soubor
     }
     nvs_close(h);
+    svc_store_note_index(kind, (int)n);
     return (int)n;
 }
 
@@ -267,19 +266,7 @@ static inline int64_t ms_to_us(int ms)
     return (int64_t)ms * 1000;
 }
 
-// ---------------- Pomocne: sidecar cesty ----------------
-
-// name "rec_0034.wav" + ext ".job" -> out "/sdcard/rec_0034.job"
-static void sidecar_path(const char *name, const char *ext, char *out, size_t len)
-{
-    snprintf(out, len, "/sdcard/%s", name);
-    char *dot = strrchr(out, '.');
-    if (dot != NULL) {
-        strlcpy(dot, ext, len - (size_t)(dot - out));
-    } else {
-        strlcat(out, ext, len);
-    }
-}
+// ---------------- Pomocne: provider ----------------
 
 // Sync provider: telo je odeslane (nebo se neodesle) -> WiFi zpet do usporneho
 // rezimu; samotne cekani na prepis uz propustnost nepotrebuje.
@@ -300,52 +287,72 @@ static err_class_t map_svc_err(svc_err_class_t e)
     }
 }
 
-// Ma dany .wav vysledek k preskoceni ve scanu? CISTY PREDIKAT - ZADNA mutace
-// (zadny unlink; mazani stale .err resi step_one). .txt existuje -> true
-// (hotovo, kontroluje se PRVNI). Jinak precte .err (kdyz existuje):
-//   STRUCTURED -> err_disposition(): PARKED/COOLING -> true (nezpracovavat),
-//                 RETRY -> false (zpet do pending, .err zustava),
-//                 ON_WEB -> true (vyrizeno, prepis je na webu).
-//   LEGACY/MALFORMED -> false (konzervativne retry).
-// Zadny .txt/.err -> false (pending).
-static bool has_result(const char *wav_name)
+// Nacteny .err polozky.
+typedef struct {
+    bool               exists;
+    err_parse_result_t pr;
+    err_disposition_t  disp;     // plati jen pro ERR_PARSE_STRUCTURED
+} err_info_t;
+
+// false = kartu nejde cist (nevime, jestli .err je).
+static bool read_err(const char *wav_name, err_info_t *out)
 {
-    char base[PATH_MAX_LEN];
-    snprintf(base, sizeof(base), "/sdcard/%s", wav_name);
-    size_t L = strlen(base);
-    if (L <= 4) {
+    *out = (err_info_t){ .exists = false, .pr = ERR_PARSE_LEGACY, .disp = ERR_DISPOSITION_RETRY };
+    char p[STORE_PATH_MAX];
+    if (!svc_store_sibling_path(wav_name, STORE_ERR, p, sizeof(p))) {
         return false;
     }
-    struct stat st;
-    strcpy(base + L - 4, ".txt");   // ".wav"/".WAV" -> ".txt"
-    if (stat(base, &st) == 0) {
-        return true;
+    store_state_t st = svc_store_state(p);
+    if (st != STORE_PRESENT) {
+        return st == STORE_ABSENT;
     }
-    strcpy(base + L - 4, ".err");
-    FILE *f = fopen(base, "r");
+    FILE *f = fopen(p, "r");
     if (f == NULL) {
-        return false;   // zadny .err -> pending
+        return false;
     }
     char buf[192];
     size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
     buf[rd] = '\0';
+    bool ok = ferror(f) == 0;
     fclose(f);
-
+    if (!ok) {
+        return false;
+    }
     err_class_t cls;
     int64_t ts;
     bool ts_valid;
     int attempts;
     uint32_t origin_fp;
     bool has_origin;
-    err_parse_result_t pr = err_state_parse(buf, &cls, &ts, &ts_valid, &attempts,
-                                            &origin_fp, &has_origin);
-    if (pr != ERR_PARSE_STRUCTURED) {
-        return false;   // LEGACY/MALFORMED -> konzervativne retry
+    out->exists = true;
+    out->pr = err_state_parse(buf, &cls, &ts, &ts_valid, &attempts, &origin_fp, &has_origin);
+    if (out->pr == ERR_PARSE_STRUCTURED) {
+        out->disp = err_disposition(cls, ts, ts_valid, origin_fp, has_origin,
+                                    (int64_t)time(NULL), svc_time_is_valid(),
+                                    RETRY_COOLDOWN_S, svc_inkscriptio_server_fp());
     }
-    err_disposition_t d = err_disposition(cls, ts, ts_valid, origin_fp, has_origin,
-                                          (int64_t)time(NULL), svc_time_is_valid(),
-                                          RETRY_COOLDOWN_S, svc_inkscriptio_server_fp());
-    return d != ERR_DISPOSITION_RETRY;   // PARKED/COOLING -> true, RETRY -> false
+    return true;
+}
+
+// Ma dany .wav vysledek k preskoceni ve scanu? CISTY PREDIKAT - ZADNA mutace
+// (zadny unlink; mazani stale .err resi step_one). .txt existuje -> true
+// (hotovo, kontroluje se PRVNI). Jinak podle .err:
+//   STRUCTURED -> PARKED/COOLING -> true (nezpracovavat),
+//                 RETRY -> false (zpet do pending, .err zustava),
+//                 ON_WEB -> true (vyrizeno, prepis je na webu).
+//   LEGACY/MALFORMED -> false (konzervativne retry).
+// Zadny .txt/.err -> false (pending). Kartu nejde cist -> true (ted nic
+// nedelat, rozhodne pristi scan).
+static bool has_result(const char *wav_name)
+{
+    if (svc_store_sibling_state(wav_name, STORE_TXT) != STORE_ABSENT) {
+        return true;
+    }
+    err_info_t e;
+    if (!read_err(wav_name, &e)) {
+        return true;
+    }
+    return e.exists && e.pr == ERR_PARSE_STRUCTURED && e.disp != ERR_DISPOSITION_RETRY;
 }
 
 // ---------------- Read accessory pro browse UI (T5a) ----------------
@@ -363,41 +370,52 @@ job_ui_state_t svc_jobs_item_state(const char *name)
     if (!job_name_ok(name)) {
         return JOB_UI_PENDING;   // neplatny vstup: konzervativne (zadny stav)
     }
-    char base[PATH_MAX_LEN];
-    snprintf(base, sizeof(base), "/sdcard/%s", name);
-    size_t L = strlen(base);
-    if (L <= 4) {
-        return JOB_UI_PENDING;
-    }
-    struct stat st;
-    strcpy(base + L - 4, ".txt");
-    bool has_txt = (stat(base, &st) == 0);
+    bool has_txt = svc_store_sibling_state(name, STORE_TXT) == STORE_PRESENT;
+    err_info_t e;
+    (void)read_err(name, &e);    // necitelny = jako by nebyl
+    return job_ui_state(has_txt, e.exists, e.pr, e.disp);
+}
 
-    strcpy(base + L - 4, ".err");
-    bool has_err = false;
-    err_parse_result_t pr = ERR_PARSE_LEGACY;
-    err_disposition_t d = ERR_DISPOSITION_RETRY;
-    FILE *f = fopen(base, "r");
-    if (f != NULL) {
-        has_err = true;
-        char buf[192];
-        size_t rd = fread(buf, 1, sizeof(buf) - 1, f);
-        buf[rd] = '\0';
-        fclose(f);
-        err_class_t cls;
-        int64_t ts;
-        bool ts_valid;
-        int attempts;
-        uint32_t origin_fp;
-        bool has_origin;
-        pr = err_state_parse(buf, &cls, &ts, &ts_valid, &attempts, &origin_fp, &has_origin);
-        if (pr == ERR_PARSE_STRUCTURED) {
-            d = err_disposition(cls, ts, ts_valid, origin_fp, has_origin,
-                                (int64_t)time(NULL), svc_time_is_valid(),
-                                RETRY_COOLDOWN_S, svc_inkscriptio_server_fp());
+typedef struct {
+    store_kind_t     kind;
+    svc_jobs_item_t *out;
+    int              cap;
+    int              n;
+} list_ctx_t;
+
+// Prida nahravku; pri plnem seznamu nahradi nejstarsi (drzi cap nejnovejsich).
+static bool list_cb(const store_ent_t *e, void *ctx)
+{
+    list_ctx_t *c = ctx;
+    if (e->id.kind != c->kind) {
+        return true;
+    }
+    int min_i = 0;
+    for (int i = 0; i < c->n; i++) {
+        if (c->out[i].index == e->id.index) {   // prepis k nahravce, ktera uz tu je
+            if (c->out[i].date == 0) {
+                c->out[i].date = e->mtime;
+            }
+            return true;
+        }
+        if (c->out[i].index < c->out[min_i].index) {
+            min_i = i;
         }
     }
-    return job_ui_state(has_txt, has_err, pr, d);
+    svc_jobs_item_t *it;
+    if (c->n < c->cap) {
+        it = &c->out[c->n++];
+    } else if (e->id.index > c->out[min_i].index) {
+        it = &c->out[min_i];
+    } else {
+        return true;
+    }
+    snprintf(it->name, sizeof(it->name), "%.*s.wav",
+             (int)strcspn(e->name, "."), e->name);
+    it->index = e->id.index;
+    it->date = e->mtime;
+    it->date_from_wav = (e->ext == STORE_WAV && e->mtime != 0);
+    return true;
 }
 
 int svc_jobs_list(const char *prefix, svc_jobs_item_t *out, int cap)
@@ -405,36 +423,11 @@ int svc_jobs_list(const char *prefix, svc_jobs_item_t *out, int cap)
     if (prefix == NULL || out == NULL || cap <= 0) {
         return 0;
     }
-    int n = 0;
-    DIR *dir = opendir("/sdcard");
-    if (dir == NULL) {
-        return 0;
-    }
-    struct dirent *e;
-    while ((e = readdir(dir)) != NULL) {
-        int idx = job_index_parse(e->d_name, prefix);   // striktni: prefix+NNNN+.wav
-        if (idx < 0) {
-            continue;
-        }
-        if (n < cap) {
-            strlcpy(out[n].name, e->d_name, sizeof(out[n].name));
-            out[n].index = idx;
-            n++;
-        } else {
-            // fronta plna: nahrad nejmensi index (drzime cap nejnovejsich)
-            int min_i = 0;
-            for (int i = 1; i < n; i++) {
-                if (out[i].index < out[min_i].index) {
-                    min_i = i;
-                }
-            }
-            if (idx > out[min_i].index) {
-                strlcpy(out[min_i].name, e->d_name, sizeof(out[min_i].name));
-                out[min_i].index = idx;
-            }
-        }
-    }
-    closedir(dir);
+    // Sjednoceni nahravek a prepisu: prepis bez zvuku v seznamu zustava.
+    list_ctx_t c = { .kind = kind_for(prefix), .out = out, .cap = cap, .n = 0 };
+    (void)svc_store_scan(STORE_WAV, list_cb, &c);
+    (void)svc_store_scan(STORE_TXT, list_cb, &c);
+    int n = c.n;
 
     // serazeni newest-first (insertion sort, cap<=64)
     for (int i = 1; i < n; i++) {
@@ -446,13 +439,17 @@ int svc_jobs_list(const char *prefix, svc_jobs_item_t *out, int cap)
         }
         out[j + 1] = key;
     }
-    // stav + mtime az po serazeni (min. stat/fopen volani, cap polozek)
+    // stav + datum z .inf az po serazeni (min. pristupu na kartu, cap polozek)
     for (int i = 0; i < n; i++) {
         out[i].state = svc_jobs_item_state(out[i].name);
-        char p[PATH_MAX_LEN];
-        snprintf(p, sizeof(p), "/sdcard/%s", out[i].name);
-        struct stat st;
-        out[i].date = (stat(p, &st) == 0) ? st.st_mtime : 0;
+        char v[24];
+        if (!out[i].date_from_wav &&
+            svc_store_inf_get(out[i].name, "date", v, sizeof(v)) == STORE_INF_OK && v[0] != '\0') {
+            long long t = strtoll(v, NULL, 10);   // unixovy cas (UTC)
+            if (t > 0) {
+                out[i].date = (time_t)t;
+            }
+        }
     }
     return n;
 }
@@ -468,15 +465,12 @@ int svc_jobs_read_txt_chunk(const char *name, size_t offset, char *buf, size_t c
     if (cap > 0) {
         buf[0] = '\0';
     }
-    char base[PATH_MAX_LEN];
-    snprintf(base, sizeof(base), "/sdcard/%s", name);
-    size_t L = strlen(base);
-    if (L <= 4) {
+    char path[STORE_PATH_MAX];
+    if (!svc_store_sibling_path(name, STORE_TXT, path, sizeof(path))) {
         return -1;
     }
-    strcpy(base + L - 4, ".txt");
     errno = 0;
-    FILE *f = fopen(base, "r");
+    FILE *f = fopen(path, "r");
     if (f == NULL) {
         return (errno == ENOENT) ? 0 : -1;   // chybejici .txt = 0, jina chyba = -1
     }
@@ -605,66 +599,51 @@ static void schedule_after(const char *name, int64_t base_now, int ms)
 
 // ---------------- Scan pending (nejstarsich MAX_PENDING) ----------------
 
-// Naplni names[] az MAX_PENDING lexikograficky nejmensimi (=nejstarsimi) basenamy
-// *.wav bez .txt/.err, mimo s_active. total = celkovy pocet pending. Vraci n,
+typedef struct {
+    char (*names)[JOB_NAME_MAX];
+    int  n;
+    int  total;
+    char active[STORE_PATH_MAX];
+} pending_ctx_t;
+
+static bool pending_cb(const store_ent_t *e, void *ctx)
+{
+    pending_ctx_t *c = ctx;
+    char full[STORE_PATH_MAX];
+    if (!svc_store_file_path(e->name, full, sizeof(full)) || strcasecmp(full, c->active) == 0) {
+        return true;   // prave se nahrava
+    }
+    if (has_result(e->name)) {
+        return true;   // uz vyrizeno
+    }
+    c->total++;
+    if (c->n < MAX_PENDING) {
+        strlcpy(c->names[c->n++], e->name, JOB_NAME_MAX);
+        return true;
+    }
+    // tabulka plna -> udrz nejstarsich: nahrad nejvetsi, kdyz je novy mensi
+    int mx = 0;
+    for (int i = 1; i < c->n; i++) {
+        if (strcasecmp(c->names[i], c->names[mx]) > 0) {
+            mx = i;
+        }
+    }
+    if (strcasecmp(e->name, c->names[mx]) < 0) {
+        strlcpy(c->names[mx], e->name, JOB_NAME_MAX);
+    }
+    return true;
+}
+
+// Naplni names[] az MAX_PENDING lexikograficky nejmensimi (=nejstarsimi) jmeny
+// nahravek bez vysledku, mimo s_active. total = celkovy pocet pending. Vraci n,
 // -1 kdyz SD nejde cist.
 static int scan_pending(char names[][JOB_NAME_MAX], int *total)
 {
-    int n = 0;
-    int tot = 0;
-    char active[PATH_MAX_LEN];
-    active_snapshot(active, sizeof(active));
-    DIR *d = opendir("/sdcard");
-    if (d == NULL) {
-        ESP_LOGW(TAG, "scan_pending: opendir(/sdcard) failed");
-        if (total != NULL) {
-            *total = 0;
-        }
-        return -1;
-    }
-    struct dirent *e;
-    while ((e = readdir(d)) != NULL) {
-        size_t L = strlen(e->d_name);
-        if (L <= 4 || strcasecmp(e->d_name + L - 4, ".wav") != 0) {
-            continue;
-        }
-        if (L >= JOB_NAME_MAX) {
-            continue;   // mimo domenu (prilis dlouhe jmeno)
-        }
-        if (job_index_parse(e->d_name, "rec_") < 0 && job_index_parse(e->d_name, "task_") < 0) {
-            ESP_LOGW(TAG, "scan: ignoruji neplatny nazev %s", e->d_name);
-            continue;
-        }
-        char full[PATH_MAX_LEN];
-        snprintf(full, sizeof(full), "/sdcard/%s", e->d_name);
-        if (strcasecmp(full, active) == 0) {
-            continue;   // prave se nahrava
-        }
-        if (has_result(e->d_name)) {
-            continue;   // uz vyrizeno
-        }
-        tot++;
-        if (n < MAX_PENDING) {
-            strlcpy(names[n], e->d_name, JOB_NAME_MAX);
-            n++;
-        } else {
-            // tabulka plna -> udrz nejstarsich: nahrad nejvetsi, kdyz je novy mensi
-            int mx = 0;
-            for (int i = 1; i < n; i++) {
-                if (strcasecmp(names[i], names[mx]) > 0) {
-                    mx = i;
-                }
-            }
-            if (strcasecmp(e->d_name, names[mx]) < 0) {
-                strlcpy(names[mx], e->d_name, JOB_NAME_MAX);
-            }
-        }
-    }
-    closedir(d);
-    if (total != NULL) {
-        *total = tot;
-    }
-    return n;
+    pending_ctx_t c = { .names = names, .n = 0, .total = 0 };
+    active_snapshot(c.active, sizeof(c.active));
+    bool ok = svc_store_scan(STORE_WAV, pending_cb, &c);
+    *total = ok ? c.total : 0;
+    return ok ? c.n : -1;
 }
 
 // ---------------- Terminal .err ----------------
@@ -733,8 +712,7 @@ static void poll_failure(const char *name, const char *jobp, const char *errp,
 // unlinku je nefatalni, vyhodnoti se znovu pri dalsim scanu.
 static void clear_stale_err(const char *name, const char *errp)
 {
-    struct stat st;
-    if (stat(errp, &st) == 0 && unlink(errp) != 0) {
+    if (svc_store_state(errp) == STORE_PRESENT && unlink(errp) != 0) {
         ESP_LOGW(TAG, "%s: stale .err unlink failed (errno=%d) - nechavam", name, errno);
     }
 }
@@ -742,14 +720,21 @@ static void clear_stale_err(const char *name, const char *errp)
 // Vraci true, kdyz sahla na sit (worker pak drzi rozestup mezi dotazy).
 static bool step_one(const char *name)
 {
-    char wav[PATH_MAX_LEN];
-    char jobp[PATH_MAX_LEN];
-    char txtp[PATH_MAX_LEN];
-    char errp[PATH_MAX_LEN];
-    snprintf(wav, sizeof(wav), "/sdcard/%s", name);
-    sidecar_path(name, ".job", jobp, sizeof(jobp));
-    sidecar_path(name, ".txt", txtp, sizeof(txtp));
-    sidecar_path(name, ".err", errp, sizeof(errp));
+    char wav[STORE_PATH_MAX];
+    char jobp[STORE_PATH_MAX];
+    char txtp[STORE_PATH_MAX];
+    char errp[STORE_PATH_MAX];
+    if (!svc_store_sibling_path(name, STORE_WAV, wav, sizeof(wav)) ||
+        !svc_store_sibling_path(name, STORE_JOB, jobp, sizeof(jobp)) ||
+        !svc_store_sibling_path(name, STORE_TXT, txtp, sizeof(txtp)) ||
+        !svc_store_sibling_path(name, STORE_ERR, errp, sizeof(errp))) {
+        return false;   // nenastane (jmena jdou ze svc_store_scan)
+    }
+    // Kartu ted nejde cist: nevime, jestli uz prepis nebo .job neexistuje.
+    if (svc_store_state(txtp) != STORE_ABSENT || svc_store_state(jobp) == STORE_IO_ERROR) {
+        schedule_after(name, now_us(), BACKOFF_BASE_MS);
+        return false;
+    }
 
     due_slot_t *slot = due_find(name);
     if (slot != NULL && slot->dup) {
@@ -809,9 +794,8 @@ static bool step_one(const char *name)
         ui_set_activity("PREPIS");
         svc_wifi_set_high_throughput(true);
         esp_err_t r = svc_inkscriptio_transcribe_sync(wav, txtp, sync_body_sent, &ec);
-        struct stat stt;
         int64_t done = now_us();   // odklad se pocita od konce (cekani je dlouhe)
-        if (r == ESP_OK && stat(txtp, &stt) == 0) {
+        if (r == ESP_OK && svc_store_state(txtp) != STORE_ABSENT) {
             unlink(jobp);
             drop_due(name);
             ESP_LOGI(TAG, "prepis hotov -> %s", txtp);
@@ -906,8 +890,9 @@ static bool step_one(const char *name)
     net_hold_ok(&s_hold, false);
     clear_stale_err(name, errp);
     if (st == SVC_TRANSCRIBE_DONE) {
-        struct stat stt;
-        if (stat(txtp, &stt) == 0) {   // .txt realne existuje (i 0 bajtu = validni)
+        // .txt realne existuje (i 0 bajtu = validni). Zapis prosel, takze chyba
+        // cteni neni duvod pocitat neuspesny pokus - rozhodne az pristi scan.
+        if (svc_store_state(txtp) != STORE_ABSENT) {
             unlink(jobp);
             drop_due(name);
             ESP_LOGI(TAG, "prepis hotov -> %s", txtp);

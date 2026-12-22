@@ -20,7 +20,8 @@ void      svc_jobs_start(void);
 void      svc_jobs_notify(void);
 void      svc_jobs_set_active(const char *wav_path);
 // Vraci dalsi index pro prefix ("rec_"/"task_"). Perzistentni monotonni
-// citac v NVS (nikdy nerecykluje, durable per volani). -1 pri preteceni (>9999).
+// citac v NVS (nikdy nerecykluje, durable per volani). -1 pri preteceni (>9999)
+// nebo chybe NVS, -2 kdyz nejde precist karta.
 int       svc_jobs_next_index(const char *prefix);
 // Stabilni install_id (32 hex + NUL). Init z NVS; chybi -> vygeneruj+uloz.
 const char *svc_jobs_install_id(void);
@@ -32,10 +33,12 @@ typedef struct {
     char           name[64];   // basename .wav (napr. "task_0007.wav")
     int            index;      // NNNN vyparsovany z nazvu
     job_ui_state_t state;      // PENDING/ERROR/DONE/ON_WEB (job_view.h)
-    time_t         date;       // mtime .wav (0 = stat selhal); format resi browse_fmt_date
+    time_t         date;       // cas .wav, jinak date z .inf, jinak cas .txt; 0 = nezname
+    bool           date_from_wav;
 } svc_jobs_item_t;
 
-// Enumeruje validni <prefix>NNNN.wav (prefix "task_"/"rec_"), newest-first
+// Nahravky a prepisy <prefix>NNNN (prefix "task_"/"rec_"), i kdyz existuje jen
+// jedno z toho (name je vzdy <zaklad>.wav), newest-first
 // (nejvyssi index prvni), max cap polozek. Vraci pocet zapsanych do out.
 int svc_jobs_list(const char *prefix, svc_jobs_item_t *out, int cap);
 
