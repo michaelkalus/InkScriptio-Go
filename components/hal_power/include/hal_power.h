@@ -40,6 +40,9 @@ void hal_power_light_sleep_ms(uint32_t ms);
 // (po probuzeni se cip restartuje).
 void hal_power_deep_sleep(void);
 
+// true = tento start je probuzeni z deep sleepu tlacitkem PWR (ne zapnuti/reset).
+bool hal_power_woke_by_button(void);
+
 #ifdef __cplusplus
 }
 #endif

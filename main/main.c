@@ -1,12 +1,14 @@
-// ai-noter-device - Phase 0 bring-up
+// ai-noter-device - firmware main
 //
 // Inicializuje HAL vrstvu (displej/LVGL, I2C, tlacitka, IMU, baterie, SD, audio,
-// WiFi) a spusti status task. Slouzi k overeni hardwaru na realne desce.
-// Rezimy (meeting/notes) pribudou nad touto vrstvou.
+// WiFi), spusti status/rec tasky a rezimy MEETING/UKOLY (prepinani B-double).
+// Browse UI (menu, seznam, detail) obsluhuje task v mode_tasks.
 //
 // Ovladani (Phase 0 test):
-//   - dlouhy stisk A (PWR)  = nahravka 5 s -> /sdcard/rec_NNNN.wav
+//   - dlouhy stisk A (PWR)  = start/stop nahravky (rezim urcuje rec_/task_)
 //   - dlouhy stisk B (PLUS) = deep sleep (probuzeni PWR)
+//   - dvojklik B            = prepnuti MEETING/UKOLY
+//   - klik A / klik B / dvojklik A = browse (menu, seznam, detail; A-double domu)
 //
 // Viz roadmap.md a documentation.md.
 
@@ -19,9 +21,11 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "nvs.h"
 
 #include "app_mode.h"
+#include "mode_tasks.h"
 #include "hal_display.h"
 #include "hal_i2c.h"
 #include "hal_input.h"
@@ -50,6 +54,9 @@ static app_mode_t s_mode = APP_MODE_MEETING;   // nacteno z NVS v app_main; cten
 #define REC_MAX_S  (2 * 60 * 60)   // bezpecnostni strop delky nahravky (2 h)
 #define PATH_MAX_LEN  300          // svc_jobs.c konvence (neni ve verejnem headeru)
 
+// Jak dlouho po probuzeni tlacitkem se ignoruji kratke stisky A (od startu cipu).
+#define WAKE_CLICK_GUARD_US  (3500 * 1000LL)
+
 static const char *btn_name(hal_btn_t b)
 {
     switch (b) {
@@ -75,6 +82,19 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
     (void)ctx;
     ESP_LOGI(TAG, "button %s: %s", btn_name(btn), evt_name(evt));
 
+    // Probuzeni tlacitkem A: jeho pusteni po startu by se jinak vzalo jako
+    // klik a otevrelo MENU. Kratke stisky A se proto chvili po probuzeni
+    // ignoruji (dlouhy stisk = nahravani funguje hned).
+    // Jen JEDNOU: dalsi stisky v tom okne uz jsou umyslne.
+    static bool s_wake_press_done = false;
+    if (btn == HAL_BTN_A && !s_wake_press_done && hal_power_woke_by_button()) {
+        s_wake_press_done = true;
+        if (evt != HAL_BTN_EVT_LONG && esp_timer_get_time() < WAKE_CLICK_GUARD_US) {
+            ESP_LOGI(TAG, "stisk A po probuzeni ignorovan");
+            return;
+        }
+    }
+
     // Dlouhy stisk A = start/stop nahravani (toggle). Rozhodnuti "start vs.
     // usinani" je pod s_rec_lock (Codex kolo 2/3): sleep_task cte s_recording
     // pod stejnym zamkem, takze zadne async okno mezi B-long a A-long.
@@ -97,6 +117,7 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
         }
         if (start) {
             xTaskNotifyGive(s_rec_task);    // rec_task zacne nahravat
+            mode_tasks_post_go_home();      // browse -> HOME (REC indikace na s_main)
         } else if (refused) {
             ESP_LOGW(TAG, "nahravku nelze zacit - zarizeni usina");
         }
@@ -125,13 +146,23 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
         }
         if (ok) {
             s_mode = next;                       // RAM/UI az po uspesnem commitu
-            ui_set_mode_label(next == APP_MODE_TASKS ? "UKOLY" : "MEETING");
+            // Titulek + pripadny seznam aktualizuje browse task (zadne UI z callbacku).
+            if (!mode_tasks_set_mode(next)) {
+                ui_set_mode_label(next == APP_MODE_TASKS ? "UKOLY" : "MEETING");   // browse nebezi
+            }
             ESP_LOGI(TAG, "mode -> %s", next == APP_MODE_TASKS ? "UKOLY" : "MEETING");
         } else {
             ESP_LOGE(TAG, "mode: nvs commit selhal - rezim nezmenen");
             ui_set_activity("MODE ERR");         // nebo obdobna UI indikace
         }
         return;
+    }
+    // A-click, B-click, A-double -> browse navigace (jen zaradi do fronty, T5b).
+    if ((evt == HAL_BTN_EVT_CLICK && (btn == HAL_BTN_A || btn == HAL_BTN_B)) ||
+        (evt == HAL_BTN_EVT_DOUBLE && btn == HAL_BTN_A)) {
+        if (!mode_tasks_post(btn, evt)) {
+            ESP_LOGW(TAG, "browse: event zahozen (fronta plna / task nebezi)");
+        }
     }
 }
 
@@ -202,6 +233,15 @@ static void rec_clear_if_gen(uint32_t gen)
     xSemaphoreGive(s_rec_lock);
 }
 
+// Sleep se nekonal: indikace + nahravky zase smi (pod s_rec_lock).
+static void sleep_abort(void)
+{
+    ui_set_activity("BUSY");
+    xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+    s_sleep_committed = false;
+    xSemaphoreGive(s_rec_lock);
+}
+
 static void sleep_task(void *arg)
 {
     (void)arg;
@@ -222,16 +262,21 @@ static void sleep_task(void *arg)
             continue;   // prave se nahrava -> sleep se rusi
         }
 
-        // Worker quiesce (dojede bezici upload/poll + uklid po nahravce v s_active).
+        // 1) Browse quiesce (T5b): browse task zahodi rozdelanou praci a potvrdi hold.
+        if (!mode_tasks_prepare_sleep(1000)) {
+            ESP_LOGW(TAG, "sleep zruseno - browse nepotvrdil");
+            mode_tasks_resume();
+            sleep_abort();
+            continue;
+        }
+        // 2) Worker quiesce (dojede bezici upload/poll + uklid po nahravce v s_active).
         if (svc_jobs_prepare_sleep(2000)) {
             hal_power_deep_sleep();   // nevraci se (cip se restartuje)
         } else {
             ESP_LOGW(TAG, "sleep zruseno - worker busy");
-            ui_set_activity("BUSY");
             svc_jobs_resume();
-            xSemaphoreTake(s_rec_lock, portMAX_DELAY);
-            s_sleep_committed = false;   // sleep se nekonal -> nahravky zase smi
-            xSemaphoreGive(s_rec_lock);
+            mode_tasks_resume();      // browse zase smi renderovat (pending dojede)
+            sleep_abort();
         }
     }
 }
@@ -347,11 +392,16 @@ void app_main(void)
     hal_storage_sdcard_mount();
 
     // LVGL UI s orientaci dle /sdcard/device.txt (vychozi levak)
-    if (ui_init(read_orientation_left()) != ESP_OK) {
+    bool ui_ok = (ui_init(read_orientation_left()) == ESP_OK);
+    if (!ui_ok) {
         ESP_LOGE(TAG, "ui_init failed");
     }
     ui_set_mode_label(s_mode == APP_MODE_TASKS ? "UKOLY" : "MEETING");
     hal_display_backlight_set(80);
+    // Browse UI (T5b) - po ui_init, pred tlacitky. Selhani = jen bez browse.
+    if (ui_ok && mode_tasks_init(s_mode) != ESP_OK) {
+        ESP_LOGE(TAG, "mode_tasks_init failed - browse vypnuto");
+    }
 
     // Sdilena I2C sbernice + IMU + audio kodeky (vse na I2C)
     if (hal_i2c_init() == ESP_OK) {

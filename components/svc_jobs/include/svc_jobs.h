@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <time.h>
 #include "esp_err.h"
 #include "job_view.h"   // job_ui_state_t
 
@@ -31,6 +32,7 @@ typedef struct {
     char           name[64];   // basename .wav (napr. "task_0007.wav")
     int            index;      // NNNN vyparsovany z nazvu
     job_ui_state_t state;      // PENDING/ERROR/DONE (spec v3 sec.3)
+    time_t         date;       // mtime .wav (0 = stat selhal); format resi browse_fmt_date
 } svc_jobs_item_t;
 
 // Enumeruje validni <prefix>NNNN.wav (prefix "task_"/"rec_"), newest-first

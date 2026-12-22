@@ -29,7 +29,9 @@ static lv_obj_t *s_bat = NULL;
 static void splash_done_cb(lv_timer_t *t)
 {
     (void)t;
-    if (s_main != NULL) {
+    // Jen kdyz je porad aktivni splash - browse mohl mezitim otevrit MENU
+    // (invariant mode_tasks: navigace == displej; T5b kolo 4).
+    if (s_main != NULL && lv_scr_act() == s_splash) {
         lv_scr_load(s_main);
     }
 }
@@ -193,16 +195,17 @@ void ui_set_pending(int n)
     lvgl_port_unlock();
 }
 
-void ui_set_mode_label(const char *txt)
+bool ui_set_mode_label(const char *txt)
 {
     if (s_mode == NULL) {   // UI se neinicializovalo
-        return;
+        return false;
     }
     if (!lvgl_port_lock(50)) {   // timeout - radeji preskoc update nez zaseknout task
-        return;
+        return false;
     }
     lv_label_set_text(s_mode, txt != NULL ? txt : "");
     lvgl_port_unlock();
+    return true;
 }
 
 void ui_show_recording(bool recording, uint32_t seconds)
@@ -223,4 +226,19 @@ void ui_show_recording(bool recording, uint32_t seconds)
         lv_label_set_text(s_rec, "");
     }
     lvgl_port_unlock();
+}
+
+bool ui_home_show(void)
+{
+    if (s_main == NULL) {
+        return false;
+    }
+    if (!lvgl_port_lock(100)) {
+        return false;
+    }
+    if (lv_scr_act() != s_main) {
+        lv_scr_load(s_main);
+    }
+    lvgl_port_unlock();
+    return true;
 }

@@ -433,9 +433,13 @@ int svc_jobs_list(const char *prefix, svc_jobs_item_t *out, int cap)
         }
         out[j + 1] = key;
     }
-    // stav az po serazeni (min. stat/fopen volani, cap polozek)
+    // stav + mtime az po serazeni (min. stat/fopen volani, cap polozek)
     for (int i = 0; i < n; i++) {
         out[i].state = svc_jobs_item_state(out[i].name);
+        char p[PATH_MAX_LEN];
+        snprintf(p, sizeof(p), "/sdcard/%s", out[i].name);
+        struct stat st;
+        out[i].date = (stat(p, &st) == 0) ? st.st_mtime : 0;
     }
     return n;
 }
