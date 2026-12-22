@@ -1086,7 +1086,10 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     // restartovat zarizeni.
     if (s_state != SVC_WIFI_PROVISIONING) {
         if (!auth_ok(req)) {
-            return send_401(req);
+            // Telo se necte: ESP_FAIL zavre spojeni, jinak by server na svem
+            // jedinem tasku cekal na zbytek tela (blokuje ostatni klienty).
+            send_401(req);
+            return ESP_FAIL;
         }
         if (!same_origin(req)) {
             return send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
@@ -1111,6 +1114,11 @@ static esp_err_t save_post_handler(httpd_req_t *req)
         received += r;
     }
     buf[received] = '\0';
+    // Cely formular musi byt platny (zadny NUL uvnitr tela, platne %xx) - jinak
+    // by se napr. heslo za vlozenym NUL tise ulozilo jako prazdne.
+    if (strlen(buf) != (size_t)received || !form_valid(buf, (size_t)received)) {
+        return send_message_page(req, "Neplatny formular. <a href=/>Zpet</a>");
+    }
 
     // Dopij zbytek tela (kdyby bylo delsi nez buffer), at nezustane v socketu
     // a nerozbije parsovani dalsiho requestu tehoz klienta.
@@ -1239,7 +1247,9 @@ static esp_err_t captive_404_handler(httpd_req_t *req, httpd_err_code_t err)
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, "Otevri http://192.168.4.1/", HTTPD_RESP_USE_STRLEN);
+    esp_err_t r = httpd_resp_send(req, "Otevri http://192.168.4.1/", HTTPD_RESP_USE_STRLEN);
+    // Pozadavek s telem (neni to sonda pripojeni): spojeni zavrit, telo necist.
+    return (r == ESP_OK && req->content_len == 0) ? ESP_OK : ESP_FAIL;
 }
 
 // DNS na AP: na kazdy dotaz A odpovi adresou zarizeni (klienti dostanou AP
