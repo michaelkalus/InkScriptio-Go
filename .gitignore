@@ -8,7 +8,6 @@ sdkconfig.old
 
 # managed komponenty (stahuji se z registru)
 /managed_components/
-dependencies.lock
 
 # lokalni dokumentace a kontext (mimo git)
 /docs/

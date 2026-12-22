@@ -1,0 +1,16 @@
+InkScriptio Go firmware. Copyright (c) 2026 Michael Kalus.
+
+You may use these firmware binaries free of charge and redistribute them
+unmodified, together with this notice and THIRD-PARTY-NOTICES.txt.
+Third-party components remain under their own licenses.
+
+THE FIRMWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND. TO THE EXTENT
+PERMITTED BY LAW, THE AUTHOR IS NOT LIABLE FOR ANY DAMAGE ARISING FROM ITS USE.
+
+----------------------------------------------------------------------------
+
+Firmware smite bezplatne pouzivat a nezmeneny dale sirit spolu s timto textem
+a souborem THIRD-PARTY-NOTICES.txt. Casti tretich stran maji vlastni licence.
+
+Firmware je poskytovan tak, jak je, bez jakekoli zaruky. V rozsahu povolenem
+pravem autor neodpovida za skody vznikle jeho pouzitim.
