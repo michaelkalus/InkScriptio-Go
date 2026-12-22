@@ -78,7 +78,7 @@ nav_action_t browse_nav_step(const nav_state_t *cur, nav_input_t in, int list_ro
             return NAV_ACT_SHOW_MENU;
         }
         if (in == NAV_IN_B_CLICK) {
-            cand->info_page = (cur->info_page + 1) % NAV_INFO_PAGES;   // text <-> QR
+            cand->info_page = (cur->info_page + 1) % NAV_INFO_PAGES;   // text -> QR -> (QR) -> text
             return NAV_ACT_SHOW_INFO;
         }
         return NAV_ACT_NONE;

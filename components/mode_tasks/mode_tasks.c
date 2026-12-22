@@ -332,30 +332,36 @@ static ex_res_t act_detail_down(void)
 }
 
 // Obsah obrazovky Portal ze stavu sluzby: text (adresa + prihlaseni, nebo proc
-// portal neni dostupny) a data pro QR kod na druhe strance ("" = QR neni).
+// portal neni dostupny) a QR kody na dalsich strankach (qr_n = kolik jich je).
 // Vlastni heslo se na displeji neukazuje.
+#define INFO_QR_MAX (NAV_INFO_PAGES - 1)
 typedef struct {
     char text[200];
-    char qr[96];
-    const char *qr_title;
+    int  qr_n;
+    char qr[INFO_QR_MAX][96];
+    const char *qr_title[INFO_QR_MAX];
 } info_view_t;
 
 static void info_build(info_view_t *v)
 {
     svc_wifi_portal_info_t pi;
     svc_wifi_portal_info(&pi);
-    v->qr[0] = '\0';
-    v->qr_title = "Portal";
+    v->qr_n = 0;
     switch (pi.mode) {
     case SVC_WIFI_PORTAL_SETUP:
         snprintf(v->text, sizeof(v->text),
-                 "Rezim nastaveni WiFi\n\nSit: %s\nHeslo: %s\n\nPak otevri\nhttp://%s\n\n+/KEY: QR kod",
+                 "Rezim nastaveni WiFi\n\nSit: %s\nHeslo: %s\n\nPak otevri\nhttp://%s\n\n+/KEY: QR kody",
                  SVC_WIFI_AP_SSID, pi.pass, pi.ip);
-        // Standardni zapis site pro fotoaparat telefonu. Nazev site ani heslo
-        // zarizeni neobsahuji znaky, ktere by se musely escapovat ( \ ; , : " ).
+        // 1) pripojeni k siti: standardni zapis pro fotoaparat telefonu. Nazev
+        //    site ani heslo zarizeni neobsahuji znaky k escapovani ( \ ; , : " ).
+        // 2) adresa stranky nastaveni - telefon ji po pripojeni pres QR sam
+        //    neotevre (captive portal se z fotoaparatu nespusti).
         if (pi.pass[0] != '\0') {
-            snprintf(v->qr, sizeof(v->qr), "WIFI:T:WPA;S:%s;P:%s;;", SVC_WIFI_AP_SSID, pi.pass);
-            v->qr_title = "Pripojit k siti";
+            snprintf(v->qr[0], sizeof(v->qr[0]), "WIFI:T:WPA;S:%s;P:%s;;", SVC_WIFI_AP_SSID, pi.pass);
+            v->qr_title[0] = "1. Pripojit k siti";
+            snprintf(v->qr[1], sizeof(v->qr[1]), "http://%s/", pi.ip);
+            v->qr_title[1] = "2. Otevrit nastaveni";
+            v->qr_n = 2;
         }
         break;
     case SVC_WIFI_PORTAL_RUNNING:
@@ -367,8 +373,9 @@ static void info_build(info_view_t *v)
                      "http://%s\n\nJmeno: admin\nHeslo: %s\n\n+/KEY: QR kod", pi.ip, pi.pass);
         }
         // Jen adresa: heslo v odkazu by zustalo v historii prohlizece.
-        snprintf(v->qr, sizeof(v->qr), "http://%s/", pi.ip);
-        v->qr_title = "Otevrit portal";
+        snprintf(v->qr[0], sizeof(v->qr[0]), "http://%s/", pi.ip);
+        v->qr_title[0] = "Otevrit portal";
+        v->qr_n = 1;
         break;
     case SVC_WIFI_PORTAL_OFF:
         snprintf(v->text, sizeof(v->text), "Portal je vypnuty\n(device.txt: web_portal=off)");
@@ -382,22 +389,28 @@ static void info_build(info_view_t *v)
     }
 }
 
+// Stranka, ktera se opravdu ukaze: za poslednim QR kodem je zase text (0).
+static int info_page_fix(const info_view_t *v, int page)
+{
+    return (page >= 1 && page <= v->qr_n) ? page : 0;
+}
+
 // Co ma byt na displeji (pro zjisteni zmeny pri obnove): data QR nebo text.
 static void info_key(const info_view_t *v, int page, char *key, size_t cap)
 {
-    if (page == 1 && v->qr[0] != '\0') {
-        snprintf(key, cap, "QR:%s", v->qr);
+    if (page >= 1) {
+        snprintf(key, cap, "QR%d:%s", page, v->qr[page - 1]);
     } else {
         strlcpy(key, v->text, cap);
     }
 }
 
-// Jeden pokus o vykresleni stranky. Stranka s QR bez dat (portal nebezi) nebo
-// kdyz kod nejde zobrazit (pamet LVGL) ukaze text. false = jen timeout zamku.
+// Jeden pokus o vykresleni stranky (page uz po info_page_fix). Kdyz kod nejde
+// zobrazit (pamet LVGL), ukaze text. false = jen timeout zamku.
 static bool info_render(const info_view_t *v, int page)
 {
-    if (page == 1 && v->qr[0] != '\0') {
-        ui_qr_res_t r = ui_show_qr(v->qr_title, v->qr);
+    if (page >= 1) {
+        ui_qr_res_t r = ui_show_qr(v->qr_title[page - 1], v->qr[page - 1]);
         if (r == UI_QR_OK) {
             return true;
         }
@@ -408,12 +421,14 @@ static bool info_render(const info_view_t *v, int page)
     return ui_show_info("Portal", v->text);
 }
 
-static ex_res_t act_show_info(const nav_state_t *c)
+static ex_res_t act_show_info(nav_state_t *c)
 {
     static info_view_t v;   // jen browse task; mimo stack
     info_build(&v);
-    RENDER_TRY(info_render(&v, c->info_page));
-    info_key(&v, c->info_page, s_info_shown, sizeof(s_info_shown));
+    int page = info_page_fix(&v, c->info_page);
+    RENDER_TRY(info_render(&v, page));
+    c->info_page = page;    // kandidat se commitne s opravdu zobrazenou strankou
+    info_key(&v, page, s_info_shown, sizeof(s_info_shown));
     return EX_OK;
 }
 
@@ -548,8 +563,11 @@ static void task_main(void *arg)
             static info_view_t v;
             char key[sizeof(s_info_shown)];
             info_build(&v);
-            info_key(&v, s_nav.info_page, key, sizeof(key));
-            if (strcmp(key, s_info_shown) != 0 && info_render(&v, s_nav.info_page)) {
+            // stav se mohl zmenit tak, ze zobrazena stranka s QR uz neexistuje
+            int page = info_page_fix(&v, s_nav.info_page);
+            info_key(&v, page, key, sizeof(key));
+            if (strcmp(key, s_info_shown) != 0 && info_render(&v, page)) {
+                s_nav.info_page = page;
                 strlcpy(s_info_shown, key, sizeof(s_info_shown));
             }
         }

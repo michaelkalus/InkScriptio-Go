@@ -54,13 +54,17 @@ static void test_info(void)
     nav_state_t c, i = st(NAV_INFO, NAV_MENU_PORTAL, 3, 2, 9);
     CHECK(browse_nav_step(&i, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.screen == NAV_MENU
           && c.menu_sel == NAV_MENU_PORTAL);
-    // +/KEY prepina stranky: text -> QR -> text
+    // +/KEY prepina stranky: text -> QR 1 -> QR 2 -> text
     CHECK(browse_nav_step(&i, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_INFO && c.screen == NAV_INFO
           && c.info_page == 1);
     nav_state_t q = c;
     CHECK(browse_nav_step(&q, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_INFO && c.screen == NAV_INFO
+          && c.info_page == 2);
+    nav_state_t q2 = c;
+    CHECK(browse_nav_step(&q2, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_INFO && c.screen == NAV_INFO
           && c.info_page == 0);
-    CHECK(NAV_INFO_PAGES == 2);
+    CHECK(NAV_INFO_PAGES == 3);
+    CHECK(browse_nav_step(&q2, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.screen == NAV_MENU);
     // ze stranky s QR: PWR zpet do MENU, dvojklik domu
     CHECK(browse_nav_step(&q, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.screen == NAV_MENU);
     CHECK(browse_nav_step(&q, NAV_IN_A_DOUBLE, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
