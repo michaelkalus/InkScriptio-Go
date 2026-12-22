@@ -28,8 +28,9 @@ static const char *TAG = "svc_inkscriptio";
 #define MULTIPART_BOUNDARY_ID "ainoterBOUNDARY7MA4YWxkTrZu0gW"
 #define HTTP_TIMEOUT_MS     30000
 // Kus WAV ctene ze SD a posilane do TLS pri uploadu. Vetsi kus = mene fread
-// (vicesektorove cteni) a mene volani do TLS vrstvy; buffer v DMA-capable
-// internal RAM (SDMMC cte primo bez bounce), fallback kamkoli.
+// (vicesektorove cteni) a mene volani do TLS vrstvy. Buffer je v PSRAM: 16 kB
+// vnitrni pameti behem uploadu chybelo TLS (handshake selhal), karta cte pres
+// staly mezibuffer v hal_storage.
 #define UPLOAD_CHUNK        (16 * 1024)
 // Poll odpoved se cte po kusech a streamuje (json_stream -> .txt.tmp na SD),
 // v RAM je jen POLL_READ_CHUNK + pevny stav scanneru - delka prepisu neni
@@ -522,10 +523,7 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
         .timeout_ms        = HTTP_TIMEOUT_MS,
         .crt_bundle_attach = esp_crt_bundle_attach,
     };
-    uint8_t *buf = heap_caps_malloc(UPLOAD_CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (buf == NULL) {
-        buf = heap_caps_malloc(UPLOAD_CHUNK, MALLOC_CAP_DEFAULT);
-    }
+    uint8_t *buf = heap_caps_malloc(UPLOAD_CHUNK, MALLOC_CAP_SPIRAM);
     if (buf == NULL) {
         fclose(f);
         return ESP_ERR_NO_MEM;
@@ -905,10 +903,7 @@ esp_err_t svc_inkscriptio_transcribe_sync(const char *wav_path,
     int content_len = pre_len + (int)fsize + epi_len;
 
     poll_io_t *io = calloc(1, sizeof(*io));
-    uint8_t *buf = heap_caps_malloc(UPLOAD_CHUNK, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-    if (buf == NULL) {
-        buf = heap_caps_malloc(UPLOAD_CHUNK, MALLOC_CAP_DEFAULT);
-    }
+    uint8_t *buf = heap_caps_malloc(UPLOAD_CHUNK, MALLOC_CAP_SPIRAM);
     FILE *f = fopen(wav_path, "rb");
     if (io == NULL || buf == NULL || f == NULL) {
         free(io);
