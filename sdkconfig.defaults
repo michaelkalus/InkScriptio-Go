@@ -33,3 +33,9 @@ CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
 CONFIG_LWIP_TCP_WND_DEFAULT=32768
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=25
+
+# mbedTLS alokuje pres bezny malloc (ne jen z interni RAM): prijimaci buffer TLS
+# (16 KB + rezie) je nad hranici SPIRAM_MALLOC_ALWAYSINTERNAL a jde do PSRAM.
+# Jen z interni RAM obcas selhal handshake uploadu (mbedtls_ssl_setup -0x7F00),
+# kdyz interni haldu drzi 16 KB DMA buffer uploadu, LVGL a WiFi.
+CONFIG_MBEDTLS_DEFAULT_MEM_ALLOC=y
