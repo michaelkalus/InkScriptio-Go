@@ -22,7 +22,10 @@ BNAV_SRC = ../../components/mode_tasks/browse_nav.c ../../components/mode_tasks/
 
 BHOLD_SRC = ../../components/mode_tasks/browse_hold.c test_browse_hold.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold
+PORTAL_SRC = ../../components/svc_wifi/portal_html.c test_portal_html.c
+PORTAL_INC = -I../../components/svc_wifi/include
+
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -34,6 +37,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_browse_util
 	./test_browse_nav
 	./test_browse_hold
+	./test_portal_html
 
 test_job_index: $(JOBIDX_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(JOBIDX_SRC)
@@ -68,5 +72,8 @@ test_browse_nav: $(BNAV_SRC)
 test_browse_hold: $(BHOLD_SRC)
 	$(CC) $(CFLAGS) $(BROWSE_INC) -o $@ $(BHOLD_SRC)
 
+test_portal_html: $(PORTAL_SRC)
+	$(CC) $(CFLAGS) $(PORTAL_INC) -o $@ $(PORTAL_SRC)
+
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html

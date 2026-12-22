@@ -33,3 +33,4 @@ CLAUDE.md
 /test/host/test_browse_util
 /test/host/test_browse_nav
 /test/host/test_browse_hold
+/test/host/test_portal_html
