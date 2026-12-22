@@ -4,6 +4,7 @@
 #include "esp_lvgl_port.h"
 #include "lvgl.h"
 #include "esp_log.h"
+#include "esp_lcd_panel_ops.h"
 #include "esp_check.h"
 
 #include "hal_display.h"
@@ -58,6 +59,11 @@ esp_err_t ui_init(bool left_handed)
             // CONFIG_LV_COLOR_16_SWAP (viz sdkconfig.defaults).
         },
     };
+    // Radic ST7789 ma pamet 240x320, panel z ni pokryva 240 radku. V orientaci
+    // pro pravaka je zrcadlena osa s 320 radky, viditelna cast pak zacina az na
+    // pozici 80 - bez posunu je obraz o 80 px vedle a zbytek displeje se neprekresli.
+    esp_lcd_panel_set_gap(hal_display_panel(), left_handed ? 0 : 80, 0);
+
     lv_disp_t *disp = lvgl_port_add_disp(&disp_cfg);
     if (disp == NULL) {
         ESP_LOGE(TAG, "lvgl_port_add_disp failed");
