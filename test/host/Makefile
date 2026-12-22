@@ -35,11 +35,12 @@ BATLOG_SRC = ../../components/svc_batlog/batlog_core.c test_batlog_core.c
 RESCUE_SRC = ../../components/svc_recorder/wav_rescue.c test_wav_rescue.c
 GUARD_SRC = ../../components/svc_batlog/batt_guard.c test_batt_guard.c
 CARD_SRC = ../../components/hal_storage/card_watch.c test_card_watch.c
+MIC_SRC = ../../components/svc_recorder/mic_level.c test_mic_level.c
 STORE_INC = -I../../components/svc_store/include
 STNAME_SRC = ../../components/svc_store/store_name.c test_store_name.c
 STINF_SRC = ../../components/svc_store/store_inf.c test_store_inf.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -63,6 +64,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_wav_rescue
 	./test_batt_guard
 	./test_card_watch
+	./test_mic_level
 	./test_store_name
 	./test_store_inf
 	bash ./test_sd_presun.sh
@@ -136,6 +138,9 @@ test_batt_guard: $(GUARD_SRC)
 test_card_watch: $(CARD_SRC)
 	$(CC) $(CFLAGS) -I../../components/hal_storage/include -o $@ $(CARD_SRC)
 
+test_mic_level: $(MIC_SRC)
+	$(CC) $(CFLAGS) -I../../components/svc_recorder/include -o $@ $(MIC_SRC) -lm
+
 test_store_name: $(STNAME_SRC)
 	$(CC) $(CFLAGS) $(STORE_INC) -o $@ $(STNAME_SRC)
 
@@ -143,4 +148,4 @@ test_store_inf: $(STINF_SRC)
 	$(CC) $(CFLAGS) $(STORE_INC) -o $@ $(STINF_SRC)
 
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level

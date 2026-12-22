@@ -45,6 +45,7 @@
 #include "svc_batlog.h"
 #include "batt_guard.h"
 #include "wav_rescue.h"
+#include "mic_level.h"
 #include "ui.h"
 
 static const char *TAG = "main";
@@ -63,9 +64,11 @@ static uint32_t s_rec_gen = 0;                // generace nahravky; ++ pri kazde
 static app_mode_t s_mode = APP_MODE_MEETING;   // nacteno z NVS v app_main; cteno rec_task (Task 8)
 
 static volatile bool s_card_bad = false;      // SD karta chybi / nejde cist -> nenahravat
+static volatile bool s_btn_noise = false;     // stisk tlacitka pri nahravani - nehodnotit jeho zvuk
 static volatile bool s_low_batt = false;      // posledni nahravku ukoncila slaba baterie
 
 #define REC_MAX_S  (2 * 60 * 60)   // bezpecnostni strop delky nahravky (2 h)
+#define REC_BLOCK_MS  128                // delka bloku ze svc_recorder_write
 #define ROOT_NOTICE_S  20         // jak dlouho po startu hlasit stare soubory v koreni karty
 
 // Jak dlouho po probuzeni tlacitkem se ignoruji kratke stisky A (od startu cipu).
@@ -95,6 +98,7 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
 {
     (void)ctx;
     ESP_LOGI(TAG, "button %s: %s", btn_name(btn), evt_name(evt));
+    s_btn_noise = true;
 
     // Probuzeni tlacitkem A: jeho pusteni po startu by se jinak vzalo jako
     // klik a otevrelo MENU. Kratke stisky A se proto chvili po probuzeni
@@ -358,6 +362,52 @@ static void sleep_task(void *arg)
     }
 }
 
+// Uroven mikrofonu po kazdem zapsanem bloku: varovani a ukazatel na displeji.
+static void rec_mic_update(mic_monitor_t *mon, int *log_ms)
+{
+    int peak, rms;
+    svc_recorder_level(&peak, &rms);
+    static int s_log_peak = MIC_DB_MIN, s_log_rms = MIC_DB_MIN;   // maxima za 10 s
+    s_log_peak = peak > s_log_peak ? peak : s_log_peak;
+    s_log_rms = rms > s_log_rms ? rms : s_log_rms;
+
+    if (s_btn_noise) {
+        s_btn_noise = false;
+        mic_monitor_ignore(mon);
+    }
+    if (mic_monitor_feed(mon, peak, rms, REC_BLOCK_MS)) {
+        ESP_LOGW(TAG, "mic: %d s ticho", MIC_SILENCE_MS / 1000);
+        svc_screen_wake();
+        mode_tasks_post_go_home();      // varovani je na domovske obrazovce
+    }
+    mic_rate_t rate = mic_monitor_rate(mon);
+    static mic_warn_t s_log_warn = MIC_WARN_NONE;
+    static mic_rate_t s_log_rate = MIC_RATE_NONE;
+    if (mon->warn != s_log_warn || rate != s_log_rate) {
+        ESP_LOGI(TAG, "mic: varovani %d, hodnoceni %d", mon->warn, rate);
+        s_log_warn = mon->warn;
+        s_log_rate = rate;
+    }
+    *log_ms += REC_BLOCK_MS;
+    if (*log_ms >= 10000) {
+        ESP_LOGI(TAG, "mic: max za 10 s spicka %d, uroven %d dBFS", s_log_peak, s_log_rms);
+        *log_ms = 0;
+        s_log_peak = MIC_DB_MIN;
+        s_log_rms = MIC_DB_MIN;
+    }
+    if (!svc_screen_is_off()) {
+        if (mon->warn == MIC_WARN_LOUD) {
+            ui_show_mic(peak, mon->hold_db, "MOC NAHLAS", UI_MIC_ERROR);
+        } else if (mon->warn == MIC_WARN_SILENCE) {
+            ui_show_mic(peak, mon->hold_db, "TICHO?", UI_MIC_WARN);
+        } else if (rate == MIC_RATE_WEAK) {
+            ui_show_mic(peak, mon->hold_db, "ZVUK SLABY", UI_MIC_WARN);
+        } else {
+            ui_show_mic(peak, mon->hold_db, rate == MIC_RATE_GOOD ? "ZVUK DOBRY" : NULL, UI_MIC_OK);
+        }
+    }
+}
+
 // Konec jedne iterace rec_task: nahravka (vcetne uklidu) je hotova. Kdyz mezitim
 // prisel dalsi start (s_recording == true), priznak zustava a uvolni ho az dalsi
 // iterace.
@@ -425,11 +475,15 @@ static void rec_task(void *arg)
         svc_screen_rec_start();
         svc_batlog_start(path);
         uint32_t last = 0xFFFFFFFFu;
+        mic_monitor_t mic;
+        mic_monitor_init(&mic);
+        int mic_log_ms = 0;
         while (rec_is_recording()) {
             if (svc_recorder_write() != ESP_OK) {
                 ui_set_activity("CHYBA");
                 break;   // chyba SD/audio -> ukonci nahravku
             }
+            rec_mic_update(&mic, &mic_log_ms);
             svc_screen_tick();
             uint32_t s = svc_recorder_elapsed_s();
             if (s != last) {

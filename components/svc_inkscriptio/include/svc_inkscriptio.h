@@ -71,6 +71,7 @@ bool svc_inkscriptio_keeps_audio(void);
 esp_err_t svc_inkscriptio_ping(svc_err_class_t *err_class);
 
 // Nahrani WAV z SD (multipart POST). Do job_id ulozi vraceny job_id.
+// title: NULL/"" = "<device_id> <nahravka>", napr. "noter-01 rec_0074".
 // extra_tag: kdyz != NULL a neprazdny, prida se navic do tags (napr. "ukol",
 // Task 8); smi byt NULL. err_class: kdyz != NULL, ulozi error-class posledniho
 // HTTP volani (sec 5.1); smi byt NULL kdyz volajici error-class nepotrebuje.

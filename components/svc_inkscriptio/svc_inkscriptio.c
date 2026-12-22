@@ -450,9 +450,16 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
     }
     cJSON_AddBoolToObject(mj, "notify_on_completion", s_cfg.notify_on_completion);
     cJSON_AddBoolToObject(mj, "delete_after_transcription", s_cfg.delete_after);
-    if (title != NULL && title[0] != '\0') {
-        cJSON_AddStringToObject(mj, "title", title);
+    // Bez vlastniho nazvu "<zarizeni> <nahravka>" (noter-01 rec_0074): stejne
+    // oznaceni jako na displeji a je videt, kdo nahravku poslal. Jinak by si server
+    // udelal nazev z casu prijeti. Typ (schuzka/ukol) nese tag.
+    char auto_title[sizeof(s_cfg.device_id) + sizeof(rec_id) + 1];
+    if (title == NULL || title[0] == '\0') {
+        snprintf(auto_title, sizeof(auto_title), "%s%s%s", s_cfg.device_id,
+                 s_cfg.device_id[0] != '\0' ? " " : "", rec_id);
+        title = auto_title;
     }
+    cJSON_AddStringToObject(mj, "title", title);
     // tags: CSV "a,b" -> ["a","b"] (kazdy tag escapovan zvlast)
     cJSON *tags = cJSON_AddArrayToObject(mj, "tags");
     if (tags != NULL) {

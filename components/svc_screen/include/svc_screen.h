@@ -20,6 +20,9 @@ void svc_screen_tick(void);
 // true = stisk jen rozsvitil zhasnuty displej, dal ho nezpracovavat.
 bool svc_screen_button(bool is_stop);
 
+// Upozorneni behem nahravani: rozsvitit na obvyklou dobu.
+void svc_screen_wake(void);
+
 bool svc_screen_is_off(void);
 
 #ifdef __cplusplus
