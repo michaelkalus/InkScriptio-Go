@@ -44,6 +44,12 @@ int main(void)
         CHECK(job_ui_state(false, true, ERR_PARSE_MALFORMED, ALL_DISP[d]) == JOB_UI_PENDING);
     }
 
+    // Vyrizeno na webu: vlastni stav, .txt ma ale prednost.
+    CHECK(job_ui_state(false, true, ERR_PARSE_STRUCTURED, ERR_DISPOSITION_ON_WEB) == JOB_UI_ON_WEB);
+    CHECK(job_ui_state(true, true, ERR_PARSE_STRUCTURED, ERR_DISPOSITION_ON_WEB) == JOB_UI_DONE);
+    CHECK(job_ui_state(false, true, ERR_PARSE_MALFORMED, ERR_DISPOSITION_ON_WEB) == JOB_UI_PENDING);
+    CHECK(job_ui_state(false, false, ERR_PARSE_STRUCTURED, ERR_DISPOSITION_ON_WEB) == JOB_UI_PENDING);
+
     printf("test_job_view: %s\n", fails == 0 ? "OK" : "FAIL");
     return fails == 0 ? 0 : 1;
 }

@@ -53,13 +53,16 @@ esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg);
 // uspesneho init) - pro Plan 2/T3 invalidaci .job/.err pri zmene serveru.
 uint32_t svc_inkscriptio_server_fp(void);
 
-// Overeni konektivity + validity tokenu (GET /api/device/ping).
-esp_err_t svc_inkscriptio_ping(void);
+// Overeni konektivity + validity tokenu (GET /api/v1/me). ESP_OK jen pri 200.
+// err_class: kdyz != NULL, ulozi error-class volani; smi byt NULL.
+esp_err_t svc_inkscriptio_ping(svc_err_class_t *err_class);
 
 // Nahrani WAV z SD (multipart POST). Do job_id ulozi vraceny job_id.
 // extra_tag: kdyz != NULL a neprazdny, prida se navic do tags (napr. "ukol",
 // Task 8); smi byt NULL. err_class: kdyz != NULL, ulozi error-class posledniho
 // HTTP volani (sec 5.1); smi byt NULL kdyz volajici error-class nepotrebuje.
+// SVC_ERRC_DUPLICATE = server nahravku uz ma pod jinym klicem (nebo z doby pred
+// API v1) a jeji stav tomuto klici nevyda -> neopakovat, prepis je na webu.
 esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
                                  const char *extra_tag,
                                  char *job_id, size_t job_id_len,

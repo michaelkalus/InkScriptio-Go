@@ -30,6 +30,7 @@
 #include "fsutil.h"
 #include "err_state.h"
 #include "job_view.h"
+#include "job_policy.h"
 
 static const char *TAG = "svc_jobs";
 
@@ -45,6 +46,7 @@ static const char *TAG = "svc_jobs";
 #define DISPATCH_SPACING_MS 500     // min. rozestup mezi sit. dispatchi (anti-burst)
 #define IDLE_WAIT_MS        60000   // probuzeni kdyz neni prace
 #define WIFI_WAIT_MS        15000   // cekani kdyz je WiFi dole
+#define HOLD_RECHECK_MS     60000   // pri spolecnem cekani (429/API vyp) prehodnotit nejpozdeji za
 #define RETRY_COOLDOWN_S    3600    // strukturovany .err: cooldown pred RETRY (sec 5.x)
 // ---------------------------------------------------------------------
 
@@ -64,8 +66,11 @@ typedef struct {
     char    name[JOB_NAME_MAX];   // basename .wav; prazdne = volny slot
     int64_t due_us;               // uptime us; 0 = due now
     int     poll_iter;
+    bool    dup;                  // server hlasil duplicate, ale .err se nezapsal
 } due_slot_t;
 static due_slot_t s_due[MAX_PENDING];
+
+static net_hold_t s_hold;         // spolecne cekani fronty (jen worker, jen RAM)
 
 // Pracovni pole pro scan/pick (static, mimo 12KB stack workeru)
 static char             s_names[MAX_PENDING][JOB_NAME_MAX];
@@ -292,7 +297,8 @@ static err_class_t map_svc_err(svc_err_class_t e)
 // (zadny unlink; mazani stale .err resi step_one). .txt existuje -> true
 // (hotovo, kontroluje se PRVNI). Jinak precte .err (kdyz existuje):
 //   STRUCTURED -> err_disposition(): PARKED/COOLING -> true (nezpracovavat),
-//                 RETRY -> false (zpet do pending, .err zustava).
+//                 RETRY -> false (zpet do pending, .err zustava),
+//                 ON_WEB -> true (vyrizeno, prepis je na webu).
 //   LEGACY/MALFORMED -> false (konzervativne retry).
 // Zadny .txt/.err -> false (pending).
 static bool has_result(const char *wav_name)
@@ -536,6 +542,7 @@ static due_slot_t *due_get(const char *name)
             strlcpy(s_due[i].name, name, sizeof(s_due[i].name));
             s_due[i].due_us = 0;
             s_due[i].poll_iter = 0;
+            s_due[i].dup = false;
             return &s_due[i];
         }
     }
@@ -588,7 +595,8 @@ static void schedule_after(const char *name, int64_t base_now, int ms)
 // ---------------- Scan pending (nejstarsich MAX_PENDING) ----------------
 
 // Naplni names[] az MAX_PENDING lexikograficky nejmensimi (=nejstarsimi) basenamy
-// *.wav bez .txt/.err, mimo s_active. total = celkovy pocet pending. Vraci n.
+// *.wav bez .txt/.err, mimo s_active. total = celkovy pocet pending. Vraci n,
+// -1 kdyz SD nejde cist.
 static int scan_pending(char names[][JOB_NAME_MAX], int *total)
 {
     int n = 0;
@@ -601,7 +609,7 @@ static int scan_pending(char names[][JOB_NAME_MAX], int *total)
         if (total != NULL) {
             *total = 0;
         }
-        return 0;
+        return -1;
     }
     struct dirent *e;
     while ((e = readdir(d)) != NULL) {
@@ -656,6 +664,7 @@ static void write_err_and_cleanup(const char *name, const char *jobp,
                                   const char *errp, err_class_t cls,
                                   int attempts, int64_t t)
 {
+    bool dup = (cls == ERR_CLASS_DUPLICATE);
     int64_t ts = (int64_t)time(NULL);
     bool tsv = svc_time_is_valid();
     uint32_t ofp = svc_inkscriptio_server_fp();
@@ -665,13 +674,32 @@ static void write_err_and_cleanup(const char *name, const char *jobp,
         unlink(jobp);
         drop_due(name);
         ESP_LOGW(TAG, "err %s class=%s attempts=%d", name, err_class_str(cls), attempts);
-        ui_set_activity("CHYBA");
+        ui_set_activity(dup ? "NA WEBU" : "CHYBA");
         vTaskDelay(pdMS_TO_TICKS(1500));
         ui_set_activity("");
     } else {
         // .err nevznikl -> NEmazat .job -> zkus .err zapsat priste
         schedule_after(name, t, job_backoff_ms(attempts, BACKOFF_BASE_MS, BACKOFF_CAP_MS));
+        due_slot_t *s = due_find(name);
+        if (dup && s != NULL) {
+            s->dup = true;   // priste jen zapsat .err, WAV uz neposilat
+        }
     }
+}
+
+// Docasna prekazka (429 / vypnute API): polozku odloz, na SD nic nemen a pokus
+// nezapocitavej. Prehodnoti se nejpozdeji za HOLD_RECHECK_MS (bez site), aby
+// necekala na stary termin, kdyz se mezitim ukaze, ze API zase bezi.
+static void hold_item(const char *name, bool is_upload)
+{
+    int64_t t = now_us();   // cerstvy cas: upload mohl trvat minuty
+    int64_t until = net_hold_until(&s_hold, is_upload, t);
+    int64_t recheck = t + ms_to_us(HOLD_RECHECK_MS);
+    due_slot_t *s = due_get(name);
+    if (s != NULL) {
+        s->due_us = (until > 0 && until < recheck) ? until : recheck;
+    }
+    ui_set_activity(s_hold.disabled ? "API VYP" : "LIMIT");
 }
 
 // Spolecna vetev selhani pollu (transport/UNKNOWN/.txt chybi): attempts++, cap -> .err.
@@ -689,7 +717,19 @@ static void poll_failure(const char *name, const char *jobp, const char *errp,
 
 // ---------------- Jedna akce (upload NEBO jeden poll) ----------------
 
-static void step_one(const char *name)
+// Uklid stareho .err (polozka presla v has_result() do RETRY). Az kdyz je znamy
+// vysledek pokusu - pri docasne prekazce (hold) se na SD nic nemeni. Selhani
+// unlinku je nefatalni, vyhodnoti se znovu pri dalsim scanu.
+static void clear_stale_err(const char *name, const char *errp)
+{
+    struct stat st;
+    if (stat(errp, &st) == 0 && unlink(errp) != 0) {
+        ESP_LOGW(TAG, "%s: stale .err unlink failed (errno=%d) - nechavam", name, errno);
+    }
+}
+
+// Vraci true, kdyz sahla na sit (worker pak drzi rozestup mezi dotazy).
+static bool step_one(const char *name)
 {
     char wav[PATH_MAX_LEN];
     char jobp[PATH_MAX_LEN];
@@ -700,15 +740,10 @@ static void step_one(const char *name)
     sidecar_path(name, ".txt", txtp, sizeof(txtp));
     sidecar_path(name, ".err", errp, sizeof(errp));
 
-    // Uklid stale .err (mutace zamerne AZ TADY, ne v has_result/scanu): kdyz
-    // polozka presla z has_result() do RETRY, stary .err uz nema platit -
-    // novy pokus ho nahradi bud cerstvym .err, nebo .txt. Selhani unlinku je
-    // non-fatalni (idempotentni - znovu se vyhodnoti pri dalsim scanu).
-    struct stat est;
-    if (stat(errp, &est) == 0) {
-        if (unlink(errp) != 0) {
-            ESP_LOGW(TAG, "%s: stale .err unlink failed (errno=%d) - nechavam", name, errno);
-        }
+    due_slot_t *slot = due_find(name);
+    if (slot != NULL && slot->dup) {
+        write_err_and_cleanup(name, jobp, errp, ERR_CLASS_DUPLICATE, 1, now_us());
+        return false;
     }
 
     char id[128] = "";
@@ -716,19 +751,35 @@ static void step_one(const char *name)
     uint32_t jfp = 0;
     bool jhas = false;
     read_job(jobp, id, sizeof(id), &attempts, &jfp, &jhas);
-    if (id[0] != '\0') {
-        // Config-change re-enable: .job z jineho serveru (origin_fp mismatch)
-        // nebo legacy .job (bez origin_fp) -> zahod a re-uploaduj. Server
-        // dedup device_id+recording_id vrati puvodni job_id (viz Task 4).
-        if (jhas && jfp != svc_inkscriptio_server_fp()) {
-            ESP_LOGW(TAG, "%s: job z jineho serveru (origin_fp mismatch) -> re-upload", name);
-            unlink(jobp);
-            id[0] = '\0';
-        } else if (!jhas) {
-            ESP_LOGW(TAG, "%s: legacy .job bez origin_fp -> re-upload (dedup na serveru)", name);
-            unlink(jobp);
-            id[0] = '\0';
+    // Config-change re-enable: .job z jineho serveru/API (origin_fp mismatch)
+    // nebo legacy .job (bez origin_fp) -> re-upload. Stejnemu klici server podle
+    // device_id+recording_id vrati puvodni job_id, jinemu 409 duplicate.
+    bool stale_fp = !jhas || jfp != svc_inkscriptio_server_fp();
+    bool stale_job = (id[0] != '\0') && stale_fp;
+    if (stale_fp) {
+        attempts = 0;   // pokusy patrily jinemu serveru/API nebo staremu jobu
+    }
+    bool is_upload = (id[0] == '\0') || stale_job;
+
+    // Spolecne cekani - jeste PRED jakoukoli zmenou na SD.
+    if (net_hold_until(&s_hold, is_upload, now_us()) > 0) {
+        hold_item(name, is_upload);
+        return false;
+    }
+    if (is_upload && s_hold.disabled) {
+        // API bylo vypnute: nejdriv levny dotaz, at se zbytecne neposila cely WAV.
+        svc_err_class_t pc = SVC_ERRC_NONE;
+        (void)svc_inkscriptio_ping(&pc);
+        if (!net_hold_probe(&s_hold, pc, now_us())) {
+            hold_item(name, is_upload);
+            return true;
         }
+    }
+
+    if (stale_job) {
+        ESP_LOGW(TAG, "%s: .job %s -> re-upload", name,
+                 jhas ? "z jineho serveru/API (origin_fp)" : "bez origin_fp (legacy)");
+        id[0] = '\0';   // soubor prepise az vysledek uploadu (pri cekani zustane)
     }
 
     int64_t t = now_us();
@@ -747,7 +798,10 @@ static void step_one(const char *name)
         svc_wifi_set_high_throughput(true);
         esp_err_t r = svc_inkscriptio_upload(wav, NULL, type_tag, newid, sizeof(newid), &ec);
         svc_wifi_set_high_throughput(false);
+        t = now_us();   // backoff az od konce uploadu (muze trvat minuty)
         if (r == ESP_OK) {
+            net_hold_ok(&s_hold, true);
+            clear_stale_err(name, errp);
             // upload OK -> RESET attempts (poll faze ma cerstvy CAP)
             if (write_job(jobp, newid, 0) == ESP_OK) {
                 schedule_after(name, t, POLL_BASE_MS);   // pollni brzy
@@ -760,16 +814,31 @@ static void step_one(const char *name)
                 schedule_after(name, t, BACKOFF_BASE_MS);
             }
             ESP_LOGI(TAG, "uploaded %s job=%s", name, newid);
-        } else {
-            attempts++;
-            write_job(jobp, "", attempts);   // best-effort
-            if (job_should_give_up(attempts, JOB_ATTEMPT_CAP)) {
-                write_err_and_cleanup(name, jobp, errp, map_svc_err(ec), attempts, t);
-            } else {
-                schedule_after(name, t, job_backoff_ms(attempts, BACKOFF_BASE_MS, BACKOFF_CAP_MS));
-            }
+            return true;
         }
-        return;
+        switch (job_failure_action(ec, true, attempts + 1, JOB_ATTEMPT_CAP)) {
+            case JOB_ACT_HOLD:
+                net_hold_fail(&s_hold, ec, true, now_us());
+                hold_item(name, true);
+                break;
+            case JOB_ACT_DUPLICATE:
+                net_hold_ok(&s_hold, true);
+                ESP_LOGW(TAG, "%s: server nahravku uz ma pod jinym klicem - prepis je na webu", name);
+                write_err_and_cleanup(name, jobp, errp, ERR_CLASS_DUPLICATE, attempts + 1, t);
+                break;
+            case JOB_ACT_GIVE_UP:
+                attempts++;
+                write_job(jobp, "", attempts);   // best-effort
+                write_err_and_cleanup(name, jobp, errp, map_svc_err(ec), attempts, t);
+                break;
+            default:
+                clear_stale_err(name, errp);
+                attempts++;
+                write_job(jobp, "", attempts);   // best-effort
+                schedule_after(name, t, job_backoff_ms(attempts, BACKOFF_BASE_MS, BACKOFF_CAP_MS));
+                break;
+        }
+        return true;
     }
 
     // ---- POLLING ----
@@ -777,9 +846,17 @@ static void step_one(const char *name)
     svc_transcribe_status_t st = SVC_TRANSCRIBE_UNKNOWN;
     esp_err_t r = svc_inkscriptio_poll(id, &st, txtp, &ec);
     if (r != ESP_OK) {
-        poll_failure(name, jobp, errp, id, attempts, t, map_svc_err(ec));
-        return;
+        if (job_failure_action(ec, false, attempts + 1, JOB_ATTEMPT_CAP) == JOB_ACT_HOLD) {
+            net_hold_fail(&s_hold, ec, false, now_us());
+            hold_item(name, false);
+        } else {
+            clear_stale_err(name, errp);
+            poll_failure(name, jobp, errp, id, attempts, t, map_svc_err(ec));
+        }
+        return true;
     }
+    net_hold_ok(&s_hold, false);
+    clear_stale_err(name, errp);
     if (st == SVC_TRANSCRIBE_DONE) {
         struct stat stt;
         if (stat(txtp, &stt) == 0) {   // .txt realne existuje (i 0 bajtu = validni)
@@ -792,11 +869,11 @@ static void step_one(const char *name)
         } else {
             poll_failure(name, jobp, errp, id, attempts, t, ERR_CLASS_WRITE);
         }
-        return;
+        return true;
     }
     if (st == SVC_TRANSCRIBE_ERROR) {
         write_err_and_cleanup(name, jobp, errp, ERR_CLASS_SERVER, attempts, t);
-        return;
+        return true;
     }
     if (st == SVC_TRANSCRIBE_QUEUED || st == SVC_TRANSCRIBE_PROCESSING) {
         due_slot_t *s = due_get(name);
@@ -805,10 +882,11 @@ static void step_one(const char *name)
             s->due_us = t + ms_to_us(with_jitter(
                 job_poll_cadence_ms(s->poll_iter, POLL_BASE_MS, POLL_CAP_MS)));
         }
-        return;
+        return true;
     }
     // SVC_TRANSCRIBE_UNKNOWN = soft chyba -> pocita do CAP
     poll_failure(name, jobp, errp, id, attempts, t, ERR_CLASS_TRANSPORT);
+    return true;
 }
 
 // ---------------- Worker ----------------
@@ -854,6 +932,11 @@ static void worker_task(void *arg)
 
         int total = 0;
         int n = scan_pending(s_names, &total);
+        if (n < 0) {
+            // SD docasne necitelna: nechat due-table (drzi i nezapsane duplicate)
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS));
+            continue;
+        }
         ui_set_pending(total);
         if (total > MAX_PENDING) {
             if (!warned_overflow) {
@@ -913,9 +996,11 @@ static void worker_task(void *arg)
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WIFI_WAIT_MS));
             continue;
         }
-        step_one(s_names[idx]);
+        bool used_net = step_one(s_names[idx]);
         end_step();
-        last_dispatch = now_us();
+        if (used_net) {
+            last_dispatch = now_us();
+        }
     }
 }
 

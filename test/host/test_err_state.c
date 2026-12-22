@@ -49,6 +49,34 @@ int main(void)
     // now < ts (clock sel zpet po rebootu) -> RETRY, ne COOLING navzdy
     assert(err_disposition(ERR_CLASS_5XX,100000,true,0,false,50,true,3600,0) == ERR_DISPOSITION_RETRY);
 
+    // --- class=duplicate: trvaly stav "prepis je na webu" ---
+    assert(strcmp(err_class_str(ERR_CLASS_DUPLICATE), "duplicate") == 0);
+    assert(err_state_serialize(ERR_CLASS_DUPLICATE, 1000, true, 1, 7u, buf, sizeof(buf)) > 0);
+    assert(strncmp(buf, "class=duplicate\n", 16) == 0);   // na tenhle zacatek spoleha portal
+    assert(err_state_parse(buf, &c, &ts, &tv, &at, &fp, &hf) == ERR_PARSE_STRUCTURED);
+    assert(c == ERR_CLASS_DUPLICATE && at == 1 && fp == 7u);
+    // plati i po zmene server.txt (jiny otisk), po case i bez platneho casu
+    assert(err_disposition(ERR_CLASS_DUPLICATE,100,true,111u,true,100,true,3600,222u) == ERR_DISPOSITION_ON_WEB);
+    assert(err_disposition(ERR_CLASS_DUPLICATE,100,true,222u,true,999999,true,3600,222u) == ERR_DISPOSITION_ON_WEB);
+    assert(err_disposition(ERR_CLASS_DUPLICATE,0,false,0,false,0,false,3600,222u) == ERR_DISPOSITION_ON_WEB);
+
+    // --- .err zapsane starsim firmwarem se ctou beze zmeny ---
+    static const struct { const char *txt; err_class_t cls; } OLD[] = {
+        { "class=transport\nts=1791000000\nts_valid=1\nattempts=20\norigin_fp=453761427\n", ERR_CLASS_TRANSPORT },
+        { "class=tls\nts=1791000000\nts_valid=1\nattempts=20\norigin_fp=453761427\n",       ERR_CLASS_TLS },
+        { "class=4xx\nts=1791000000\nts_valid=1\nattempts=20\norigin_fp=453761427\n",       ERR_CLASS_4XX },
+        { "class=5xx\nts=1791000000\nts_valid=1\nattempts=20\norigin_fp=453761427\n",       ERR_CLASS_5XX },
+        { "class=write\nts=1791000000\nts_valid=1\nattempts=20\norigin_fp=453761427\n",     ERR_CLASS_WRITE },
+        { "class=server\nts=1791000000\nts_valid=1\nattempts=0\norigin_fp=453761427\n",     ERR_CLASS_SERVER },
+    };
+    for (unsigned i = 0; i < sizeof(OLD) / sizeof(OLD[0]); i++) {
+        assert(err_state_parse(OLD[i].txt, &c, &ts, &tv, &at, &fp, &hf) == ERR_PARSE_STRUCTURED);
+        assert(c == OLD[i].cls && ts == 1791000000 && tv && hf && fp == 453761427u);
+    }
+    // odlozene kvuli 404 starych adres: novy otisk (v1|) -> zkusi se znovu
+    assert(err_disposition(ERR_CLASS_4XX,1791000000,true,453761427u,true,1791000001,true,3600,1u) == ERR_DISPOSITION_RETRY);
+    assert(err_state_parse("[upload opakovane selhal]\n", &c, &ts, &tv, &at, &fp, &hf) == ERR_PARSE_LEGACY);
+
     printf("err_state: all asserts passed\n");
     return 0;
 }
