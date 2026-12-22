@@ -878,9 +878,10 @@ typedef struct {
     char     what[4];
 } change_form_t;
 
-// Spolecny vstup zmenovych pozadavku: prihlaseni, puvod, cely formular.
+// Spolecny vstup zmenovych pozadavku: prihlaseni, puvod, zamek hesla (mazani),
+// cely formular.
 // false = odpoved uz odesla (nebo spojeni spadlo), *ret vratit z handleru.
-static bool read_change(httpd_req_t *req, change_form_t *c, esp_err_t *ret)
+static bool read_change(httpd_req_t *req, bool deleting, change_form_t *c, esp_err_t *ret)
 {
     *ret = ESP_FAIL;    // telo nemusi byt prectene -> spojeni zavrit
     if (!svc_wifi_portal_guard(req)) {
@@ -889,6 +890,11 @@ static bool read_change(httpd_req_t *req, change_form_t *c, esp_err_t *ret)
     if (!svc_wifi_portal_same_origin(req)) {
         httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
                             "request refused: open the portal by its IP address (http://<ip>/)");
+        return false;
+    }
+    if (deleting && !svc_wifi_portal_delete_enabled()) {
+        error_page(req, "403 Forbidden", "Mazani je vypnute, dokud plati vychozi heslo portalu. "
+                                         "<a href=/settings>Zmenit heslo</a>");
         return false;
     }
     char ctype[48] = "";
@@ -933,24 +939,19 @@ static esp_err_t to_detail(httpd_req_t *req, const char *wav)
 }
 
 // Neuspech zmeny; CHANGED resi volajici.
-static esp_err_t change_error(httpd_req_t *req, svc_del_result_t r)
+static esp_err_t change_error(httpd_req_t *req, svc_del_result_t r, const char *io_text)
 {
     return error_page(req, r == SVC_DEL_IO ? "500 Internal Server Error" : "409 Conflict",
         r == SVC_DEL_BUSY ? "Zarizeni prave nahrava nebo s nahravkou pracuje, zkuste to za chvili." :
-        r == SVC_DEL_IO   ? "Akce se nedokoncila, zkontrolujte kartu." :
-                            "Tohle ted s nahravkou udelat nejde.");
+        r == SVC_DEL_IO   ? io_text : "Novy prepis teto nahravky ted ziskat nejde.");
 }
 
 static esp_err_t delete_post_handler(httpd_req_t *req)
 {
     change_form_t c;
     esp_err_t ret;
-    if (!read_change(req, &c, &ret)) {
+    if (!read_change(req, true, &c, &ret)) {
         return ret;
-    }
-    if (!svc_wifi_portal_delete_enabled()) {
-        return error_page(req, "403 Forbidden",
-                          "Mazani je vypnute, dokud plati vychozi heslo portalu.");
     }
     const del_opt_t *opt = NULL;
     for (size_t i = 0; i < OPT_COUNT; i++) {
@@ -965,8 +966,11 @@ static esp_err_t delete_post_handler(httpd_req_t *req)
     if (r == SVC_DEL_CHANGED) {
         return send_delete_page(req, c.wav, "Nahravka se mezitim zmenila, nic se nesmazalo.");
     }
+    if (r == SVC_DEL_REFUSED) {     // stranka vypise i duvod
+        return send_delete_page(req, c.wav, "Tuhle nahravku ted smazat nejde.");
+    }
     if (r != SVC_DEL_OK) {
-        return change_error(req, r);
+        return change_error(req, r, "Mazani se nedokoncilo, zkontrolujte kartu.");
     }
     return opt->what == DEL_ALL ? redirect(req, "/recordings") : to_detail(req, c.wav);
 }
@@ -975,11 +979,12 @@ static esp_err_t redo_post_handler(httpd_req_t *req)
 {
     change_form_t c;
     esp_err_t ret;
-    if (!read_change(req, &c, &ret)) {
+    if (!read_change(req, false, &c, &ret)) {
         return ret;
     }
     svc_del_result_t r = svc_jobs_retry_txt(c.wav, c.stamp);
-    return (r == SVC_DEL_OK || r == SVC_DEL_CHANGED) ? to_detail(req, c.wav) : change_error(req, r);
+    return (r == SVC_DEL_OK || r == SVC_DEL_CHANGED) ? to_detail(req, c.wav)
+        : change_error(req, r, "Zmenu se nepodarilo zapsat, zkontrolujte kartu.");
 }
 
 // ---------------- Registrace ----------------
