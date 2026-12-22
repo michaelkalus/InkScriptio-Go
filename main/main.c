@@ -63,6 +63,7 @@ static uint32_t s_rec_gen = 0;                // generace nahravky; ++ pri kazde
 static app_mode_t s_mode = APP_MODE_MEETING;   // nacteno z NVS v app_main; cteno rec_task (Task 8)
 
 static volatile bool s_card_bad = false;      // SD karta chybi / nejde cist -> nenahravat
+static volatile bool s_btn_noise = false;     // stisk tlacitka pri nahravani - nehodnotit jeho zvuk
 static volatile bool s_low_batt = false;      // posledni nahravku ukoncila slaba baterie
 
 #define REC_MAX_S  (2 * 60 * 60)   // bezpecnostni strop delky nahravky (2 h)
@@ -96,6 +97,7 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
 {
     (void)ctx;
     ESP_LOGI(TAG, "button %s: %s", btn_name(btn), evt_name(evt));
+    s_btn_noise = true;
 
     // Probuzeni tlacitkem A: jeho pusteni po startu by se jinak vzalo jako
     // klik a otevrelo MENU. Kratke stisky A se proto chvili po probuzeni
@@ -368,6 +370,10 @@ static void rec_mic_update(mic_monitor_t *mon, int *log_ms)
     s_log_peak = peak > s_log_peak ? peak : s_log_peak;
     s_log_rms = rms > s_log_rms ? rms : s_log_rms;
 
+    if (s_btn_noise) {
+        s_btn_noise = false;
+        mic_monitor_ignore(mon);
+    }
     if (mic_monitor_feed(mon, peak, rms, REC_BLOCK_MS)) {
         ESP_LOGW(TAG, "mic: %d s ticho", MIC_SILENCE_MS / 1000);
         svc_screen_wake();

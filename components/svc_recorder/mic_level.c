@@ -43,6 +43,14 @@ void mic_monitor_init(mic_monitor_t *m)
     memset(m->speech, 1, sizeof(m->speech));
 }
 
+void mic_monitor_ignore(mic_monitor_t *m)
+{
+    for (int i = 1; i <= MIC_IGNORE_BACK; i++) {
+        m->speech[(m->speech_pos + MIC_RATE_BLOCKS - i) % MIC_RATE_BLOCKS] = 1;
+    }
+    m->ignore = MIC_IGNORE_AHEAD;
+}
+
 bool mic_monitor_feed(mic_monitor_t *m, int peak_db, int rms_db, int ms)
 {
     // Znacka spicky
@@ -71,20 +79,24 @@ bool mic_monitor_feed(mic_monitor_t *m, int peak_db, int rms_db, int ms)
         }
     }
 
-    m->speech[m->speech_pos] = rms_db >= MIC_SPEECH_DB ? (int8_t)peak_db : 1;
+    bool speech = rms_db >= MIC_SPEECH_DB && m->ignore == 0;
+    if (m->ignore > 0) {
+        m->ignore--;
+    }
+    m->speech[m->speech_pos] = speech ? (int8_t)peak_db : 1;
     m->speech_pos = (m->speech_pos + 1) % MIC_RATE_BLOCKS;
 
     // Ticho
-    bool was_silent = m->silent_ms >= MIC_SILENCE_MS;
+    bool was_long = m->silent_ms >= MIC_SILENCE_MS;
     if (rms_db >= MIC_SILENCE_DB) {
         m->silent_ms = 0;
-    } else if (!was_silent) {
+    } else if (!was_long) {
         m->silent_ms += ms;
     }
-    bool silent = m->silent_ms >= MIC_SILENCE_MS;
+    bool silent = m->silent_ms >= MIC_SILENCE_SHOW_MS;
 
     m->warn = silent ? MIC_WARN_SILENCE : (m->loud_hold_ms > 0 ? MIC_WARN_LOUD : MIC_WARN_NONE);
-    return silent && !was_silent;
+    return m->silent_ms >= MIC_SILENCE_MS && !was_long;
 }
 
 mic_rate_t mic_monitor_rate(const mic_monitor_t *m)

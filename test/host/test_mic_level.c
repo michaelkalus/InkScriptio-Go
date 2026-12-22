@@ -31,7 +31,8 @@ int main(void)
 
     mic_monitor_t m;
     mic_monitor_init(&m);
-    CHECK(feed(&m, 19000, -58, -60) == 0 && m.warn == MIC_WARN_NONE);
+    CHECK(feed(&m, 5000, -58, -60) == 0 && m.warn == MIC_WARN_NONE);
+    CHECK(feed(&m, 14000, -58, -60) == 0 && m.warn == MIC_WARN_SILENCE);         // napis driv, bez buzeni
     CHECK(feed(&m, 2000, -58, -60) == 1 && m.warn == MIC_WARN_SILENCE);          // prave jednou
     CHECK(feed(&m, 600000, -58, -60) == 0 && m.warn == MIC_WARN_SILENCE);
     CHECK(!mic_monitor_feed(&m, -30, -40, MS) && m.warn == MIC_WARN_NONE);       // zvuk zpet
@@ -69,6 +70,16 @@ int main(void)
     for (int i = 0; i < 48; i++) mic_monitor_feed(&m, i % 8 ? -47 : -40, i % 8 ? -57 : -53, MS);
     CHECK(mic_monitor_rate(&m) == MIC_RATE_WEAK);                                // sepot / z dalky
     feed(&m, 6200, -44, -59); CHECK(mic_monitor_rate(&m) == MIC_RATE_NONE);      // sum mistnosti
+
+    mic_monitor_init(&m);                                                        // stisk pri sepotu
+    for (int i = 0; i < 40; i++) mic_monitor_feed(&m, -46, i % 6 ? -59 : -56, MS);
+    for (int i = 0; i < 4; i++) mic_monitor_feed(&m, -3, -25, MS);
+    CHECK(mic_monitor_rate(&m) == MIC_RATE_GOOD);                                // takhle to klamalo
+    mic_monitor_ignore(&m);
+    mic_monitor_feed(&m, -5, -28, MS); mic_monitor_feed(&m, -5, -28, MS);        // dozvuk stisku
+    CHECK(mic_monitor_rate(&m) != MIC_RATE_GOOD);
+    for (int i = 0; i < 48; i++) mic_monitor_feed(&m, i % 3 ? -45 : -34, -48, MS);
+    CHECK(mic_monitor_rate(&m) == MIC_RATE_GOOD);                                // rec potom plati
 
     printf(fails ? "mic_level: %d FAIL\n" : "mic_level: OK\n", fails);
     return fails ? 1 : 0;
