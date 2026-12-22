@@ -64,6 +64,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_devpass
 	./test_server_form
 	python3 test_check_image.py
+	bash ./test_make_notices.sh
 	./test_rec_screen
 	./test_batlog_core
 	./test_wav_rescue
