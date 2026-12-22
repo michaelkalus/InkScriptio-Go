@@ -222,41 +222,58 @@ void devcfg_web_begin(devcfg_web_t *w)
     memset(w, 0, sizeof(*w));
 }
 
-void devcfg_web_feed(devcfg_web_t *w, const char *chunk, bool complete)
+static void web_line(devcfg_web_t *w)
 {
-    bool has_nl = strchr(chunk, '\n') != NULL;
-    if (w->skipping) {
-        w->skipping = !has_nl && !complete;   // konec dlouheho radku
-        return;
-    }
-    bool is_pass = strncmp(chunk, "web_pass=", 9) == 0;
-    if (!complete) {
-        // prilis dlouhy radek: cely se preskoci
-        w->skipping = true;
+    size_t len = w->len;
+    bool is_pass = len >= 9 && memcmp(w->line, "web_pass=", 9) == 0;
+    if (w->overflow) {
         if (is_pass) {
             w->has_pass = false;
-        }
-        return;
-    }
-    size_t len = strcspn(chunk, "\r\n");
-    if (len >= 11 && strncmp(chunk, "web_portal=", 11) == 0) {
-        w->portal_off = (len == 14 && strncmp(chunk + 11, "off", 3) == 0);
-    } else if (is_pass) {
-        const char *v = chunk + 9;
-        size_t vl = len - 9;
-        bool ok = vl >= 1 && vl <= DEVCFG_PASS_MAX;
-        for (size_t i = 0; ok && i < vl; i++) {
-            unsigned char c = (unsigned char)v[i];
-            if (c < 0x20 || c == 0x7F) {
-                ok = false;
-            }
-        }
-        w->has_pass = ok;
-        if (ok) {
-            memcpy(w->pass, v, vl);
-            w->pass[vl] = '\0';
-        } else {
             w->pass[0] = '\0';
         }
+    } else {
+        if (len > 0 && w->line[len - 1] == '\r') {
+            len--;   // CRLF
+        }
+        if (len >= 11 && memcmp(w->line, "web_portal=", 11) == 0) {
+            w->portal_off = (len == 14 && memcmp(w->line + 11, "off", 3) == 0);
+        } else if (is_pass) {
+            const char *v = w->line + 9;
+            size_t vl = len - 9;
+            bool ok = vl >= 1 && vl <= DEVCFG_PASS_MAX;
+            for (size_t i = 0; ok && i < vl; i++) {
+                unsigned char c = (unsigned char)v[i];
+                if (c < 0x20 || c == 0x7F) {
+                    ok = false;
+                }
+            }
+            w->has_pass = ok;
+            if (ok) {
+                memcpy(w->pass, v, vl);
+            }
+            w->pass[ok ? vl : 0] = '\0';
+        }
+    }
+    w->len = 0;
+    w->overflow = false;
+}
+
+void devcfg_web_feed(devcfg_web_t *w, const char *data, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        if (data[i] == '\n') {
+            web_line(w);
+        } else if (w->len < sizeof(w->line)) {
+            w->line[w->len++] = data[i];
+        } else {
+            w->overflow = true;   // zacatek radku (klic) zustava v line
+        }
+    }
+}
+
+void devcfg_web_end(devcfg_web_t *w)
+{
+    if (w->len > 0 || w->overflow) {
+        web_line(w);
     }
 }

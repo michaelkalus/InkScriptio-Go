@@ -139,99 +139,94 @@ static void test_editable(void)
     assert(strlen("web_pass=") + DEVCFG_PASS_MAX <= DEVCFG_LINE_MAX);
 }
 
-// Projde text stejne jako ctecka: fgets do bufferu `cap`, complete = '\n' nebo EOF.
-static void web_scan(const char *text, size_t text_len, size_t cap, devcfg_web_t *w)
+// Projde text po kusech dane velikosti (jako fread ve ctecce); vysledek nesmi
+// zaviset na tom, kde kus konci.
+static void web_scan(const char *text, size_t text_len, size_t step, devcfg_web_t *w)
 {
-    char buf[256];
-    size_t pos = 0;
-    assert(cap <= sizeof(buf));
     devcfg_web_begin(w);
-    while (pos < text_len) {
-        size_t n = 0;
-        while (n < cap - 1 && pos < text_len) {
-            char c = text[pos++];
-            buf[n++] = c;
-            if (c == '\n') {
-                break;
-            }
-        }
-        buf[n] = '\0';
-        // stejne pravidlo jako ctecka ve svc_wifi: kus je cely radek, kdyz ma
-        // '\n' nebo nezaplnil buffer (konec souboru / NUL uvnitr radku)
-        devcfg_web_feed(w, buf, strchr(buf, '\n') != NULL || strlen(buf) < cap - 1);
+    for (size_t pos = 0; pos < text_len; pos += step) {
+        size_t n = text_len - pos < step ? text_len - pos : step;
+        devcfg_web_feed(w, text + pos, n);
+    }
+    devcfg_web_end(w);
+}
+
+// Kazdy pripad se overi pro nekolik velikosti kusu (1 B, liche, cely soubor).
+static void web_all(const char *text, size_t len, bool exp_off, bool exp_has, const char *exp_pass)
+{
+    static const size_t steps[] = { 1, 2, 3, 7, 64, 128, 4096 };
+    for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+        devcfg_web_t w;
+        web_scan(text, len, steps[i], &w);
+        assert(w.portal_off == exp_off);
+        assert(w.has_pass == exp_has);
+        assert(strcmp(w.pass, exp_has ? exp_pass : "") == 0);
     }
 }
-#define SCAN(txt) web_scan(txt, sizeof(txt) - 1, 128, &w)
+#define WEB(txt, off, has, pass) web_all(txt, sizeof(txt) - 1, off, has, pass)
 
 static void test_web(void)
 {
-    devcfg_web_t w;
-    SCAN("");
-    assert(!w.portal_off && !w.has_pass);
-    SCAN("orientation=left\nmic_gain=20\n");
-    assert(!w.portal_off && !w.has_pass);
-    SCAN("web_pass=tajneheslo\nweb_portal=off\n");
-    assert(w.portal_off && w.has_pass && strcmp(w.pass, "tajneheslo") == 0);
+    WEB("", false, false, "");
+    WEB("orientation=left\nmic_gain=20\n", false, false, "");
+    WEB("web_pass=tajneheslo\nweb_portal=off\n", true, true, "tajneheslo");
     // CRLF, posledni radek bez konce radku, kratke rucni heslo zustava platne
-    SCAN("web_portal=on\r\nweb_pass=abc\r\n");
-    assert(!w.portal_off && w.has_pass && strcmp(w.pass, "abc") == 0);
-    SCAN("web_pass=bez konce radku");
-    assert(w.has_pass && strcmp(w.pass, "bez konce radku") == 0);
+    WEB("web_portal=on\r\nweb_pass=abc\r\n", false, true, "abc");
+    WEB("web_pass=bez konce radku", false, true, "bez konce radku");
+    WEB("web_portal=off", true, false, "");
     // posledni vyskyt plati, i kdyz je neplatny (prazdny) -> heslo zarizeni
-    SCAN("web_pass=prvni123\nweb_pass=druhe456\n");
-    assert(w.has_pass && strcmp(w.pass, "druhe456") == 0);
-    SCAN("web_pass=prvni123\nweb_pass=\n");
-    assert(!w.has_pass && w.pass[0] == '\0');
-    SCAN("web_pass=\r\n");
-    assert(!w.has_pass);
-    // 47 B plati, 48 B ne (zadny orezany prefix)
-    SCAN("web_pass=12345678901234567890123456789012345678901234567\n");
-    assert(w.has_pass && strlen(w.pass) == 47);
-    SCAN("web_pass=123456789012345678901234567890123456789012345678\n");
-    assert(!w.has_pass && w.pass[0] == '\0');
-    // ridici znak v hodnote (tab, CR uprostred = konec hodnoty, DEL)
-    SCAN("web_pass=abc\tdefgh\n");
-    assert(!w.has_pass);
-    SCAN("web_pass=abcdefgh\rXYZ\n");
-    assert(w.has_pass && strcmp(w.pass, "abcdefgh") == 0);
-    SCAN("web_pass=abc\x7f" "defgh\n");
-    assert(!w.has_pass);
-    // NUL na radku ukonci hodnotu (jako driv), dalsi radky se ctou normalne
-    SCAN("web_pass=abc\0defgh\nweb_portal=off\n");
-    assert(w.has_pass && strcmp(w.pass, "abc") == 0 && w.portal_off);
-    SCAN("web_pass=\0abcdefgh\n");
-    assert(!w.has_pass);
-    // prilis dlouhy radek: pokracovani se nevyklada jako klic
+    WEB("web_pass=prvni123\nweb_pass=druhe456\n", false, true, "druhe456");
+    WEB("web_pass=prvni123\nweb_pass=\n", false, false, "");
+    WEB("web_pass=\r\n", false, false, "");
+    // 47 B plati (i s CRLF), 48 B ne (zadny orezany prefix)
+    WEB("web_pass=12345678901234567890123456789012345678901234567\n", false, true,
+        "12345678901234567890123456789012345678901234567");
+    WEB("web_pass=12345678901234567890123456789012345678901234567\r\n", false, true,
+        "12345678901234567890123456789012345678901234567");
+    WEB("web_pass=123456789012345678901234567890123456789012345678\n", false, false, "");
+    // ridici znaky v hodnote: tab, CR uprostred, DEL, NUL -> vlastni heslo neplati
+    WEB("web_pass=abc\tdefgh\n", false, false, "");
+    WEB("web_pass=abcdefgh\rXYZ\n", false, false, "");
+    WEB("web_pass=abc\x7f" "defgh\n", false, false, "");
+    WEB("web_pass=abc\0defgh\nweb_portal=off\n", true, false, "");
+    WEB("web_pass=\0abcdefgh\n", false, false, "");
+    // NUL v jinem radku neovlivni dalsi radky
+    WEB("neco\0neco\nweb_pass=dobreheslo\n", false, true, "dobreheslo");
+    // web_portal: jen presne "off"; klic musi byt na zacatku radku
+    WEB("web_portal=offf\n", false, false, "");
+    WEB("web_portal=off\0\n", false, false, "");
+    WEB("web_portal=off\nweb_portal=on\n", false, false, "");
+    WEB("web_portal=off\r\n", true, false, "");
+    WEB(" web_pass=odsazeno1\n#web_pass=komentar\n", false, false, "");
+    // komentar za hodnotou je soucast hodnoty (jako driv)
+    WEB("web_pass=heslo123 # pozn\n", false, true, "heslo123 # pozn");
+    // prilis dlouhy radek: pokracovani se nikdy nevyklada jako klic - ani kdyz
+    // je v nem NUL, a pro zadnou delku vyplne (hrany bufferu 64 i 128 B)
+    for (int fill = 50; fill <= 140; fill++) {
+        char big[600];
+        size_t n = (size_t)sprintf(big, "web_pass=dobreheslo\n# ");
+        memset(big + n, 'x', (size_t)fill); n += (size_t)fill;
+        big[n - 3] = '\0';
+        n += (size_t)sprintf(big + n, "web_pass=podvrh12");
+        big[n++] = '\n';
+        n += (size_t)sprintf(big + n, "web_portal=off\n");
+        web_all(big, n, true, true, "dobreheslo");
+    }
     {
-        char big[400];
-        size_t n = 0;
-        n += (size_t)sprintf(big + n, "web_pass=dobreheslo\n# ");
-        memset(big + n, 'x', 126); n += 126;                 // presne na hranu bufferu
-        n += (size_t)sprintf(big + n, "web_pass=podvrh12\nweb_portal=off\n");
-        web_scan(big, n, 128, &w);
-        assert(w.has_pass && strcmp(w.pass, "dobreheslo") == 0 && w.portal_off);
+        char big[600];
         // dlouhy radek zacinajici web_pass= -> vlastni heslo neplati
-        n = (size_t)sprintf(big, "web_pass=dobreheslo\nweb_pass=");
+        size_t n = (size_t)sprintf(big, "web_pass=dobreheslo\nweb_pass=");
         memset(big + n, 'y', 200); n += 200;
         big[n++] = '\n';
-        web_scan(big, n, 128, &w);
-        assert(!w.has_pass);
+        web_all(big, n, false, false, "");
         // dlouhy radek bez konce radku na konci souboru
-        n = (size_t)sprintf(big, "web_portal=off\n");
+        n = (size_t)sprintf(big, "web_portal=off\nweb_pass=dobreheslo\n");
         memset(big + n, 'z', 300); n += 300;
-        web_scan(big, n, 128, &w);
-        assert(w.portal_off && !w.has_pass);
+        web_all(big, n, true, true, "dobreheslo");
+        n = (size_t)sprintf(big, "web_pass=dobreheslo\nweb_pass=");
+        memset(big + n, 'z', 300); n += 300;
+        web_all(big, n, false, false, "");
     }
-    // web_portal: jen presne "off" vypina; klic musi byt na zacatku radku
-    SCAN("web_portal=offf\n");
-    assert(!w.portal_off);
-    SCAN("web_portal=off\nweb_portal=on\n");
-    assert(!w.portal_off);
-    SCAN(" web_pass=odsazeno1\n#web_pass=komentar\n");
-    assert(!w.has_pass);
-    // komentar za hodnotou je soucast hodnoty (jako driv)
-    SCAN("web_pass=heslo123 # pozn\n");
-    assert(w.has_pass && strcmp(w.pass, "heslo123 # pozn") == 0);
 }
 
 int main(void)

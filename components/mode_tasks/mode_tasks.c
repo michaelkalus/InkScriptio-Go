@@ -351,7 +351,7 @@ static void info_text(char *buf, size_t cap)
         snprintf(buf, cap, "Portal je vypnuty\n(device.txt: web_portal=off)");
         break;
     case SVC_WIFI_PORTAL_LOCKED:
-        snprintf(buf, cap, "Portal je zamceny:\nnastaveni na karte\nse nepodarilo obnovit.");
+        snprintf(buf, cap, "Portal je zamceny:\nnastaveni na karte\nse nepodarilo nacist.");
         break;
     default:
         snprintf(buf, cap, "Bez site.\nPortal bude dostupny\npo pripojeni k WiFi.");

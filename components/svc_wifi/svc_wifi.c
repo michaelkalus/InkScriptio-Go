@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <time.h>
 #include "mbedtls/base64.h"
+#include "mbedtls/sha256.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
@@ -55,6 +56,7 @@ static bool s_reconnecting = false;  // true = retryujeme ztracene NAVAZANE spoj
 
 // Web portal (STA rezim): zap/vyp + heslo (Basic Auth) z /sdcard/device.txt.
 static bool s_web_enabled = true;
+static bool s_web_cfg_bad = false;  // device.txt se nepodarilo precist cely -> STA portal nespoustet
 static bool s_web_locked = false;   // main: nastaveni neni duveryhodne -> STA portal nespoustet
 static char s_web_pass[DEVCFG_PASS_MAX + 1];   // ucinne heslo portalu (vlastni, jinak heslo zarizeni)
 static bool s_web_custom = false;   // true = plati vlastni heslo z device.txt
@@ -308,10 +310,35 @@ static bool urldecode(char *s)
 
 // ---------------- Web portal: konfigurace + Basic Auth ----------------
 
-static bool rnd_hw(void *buf, size_t n, void *ctx)
+// Zdroj bajtu pro heslo: SHA-256(seed || citac). Seed je nasbirany z HW RNG po
+// dobu DEV_SEED_ROUNDS * DEV_SEED_GAP_MS se zapnutym vnitrnim zdrojem entropie
+// (doporuceni ESP-IDF: softwarovy generator nad seedem z HW RNG). Sber v case
+// misto jednoho cteni: heslo nestoji na jedinem okamziku stavu RNG.
+#define DEV_SEED_ROUNDS  32
+#define DEV_SEED_GAP_MS  2
+typedef struct {
+    uint8_t  seed[DEV_SEED_ROUNDS * 8];
+    uint32_t counter;
+} dev_rnd_t;
+
+static bool rnd_seeded(void *buf, size_t n, void *ctx)
 {
-    (void)ctx;
-    esp_fill_random(buf, n);
+    dev_rnd_t *r = ctx;
+    uint8_t *out = buf;
+    while (n > 0) {
+        uint8_t in[sizeof(r->seed) + sizeof(r->counter)];
+        uint8_t h[32];
+        memcpy(in, r->seed, sizeof(r->seed));
+        memcpy(in + sizeof(r->seed), &r->counter, sizeof(r->counter));
+        r->counter++;
+        if (mbedtls_sha256(in, sizeof(in), h, 0) != 0) {
+            return false;
+        }
+        size_t k = n < sizeof(h) ? n : sizeof(h);
+        memcpy(out, h, k);
+        out += k;
+        n -= k;
+    }
     return true;
 }
 
@@ -334,9 +361,7 @@ static bool dev_pass_load(char *out)
     return true;
 }
 
-// early = volano pri bootu pred WiFi/ADC/I2S: smi se zapnout vnitrni zdroj
-// entropie (bez nej je RNG s vypnutym radiem jen pseudonahodny).
-static void dev_pass_ensure(bool early)
+void svc_wifi_device_pass_init(void)
 {
     if (s_dev_pass[0] != '\0') {
         return;   // uz zname (i kdyz se ho nepodarilo ulozit) - behem behu se nemeni
@@ -346,17 +371,20 @@ static void dev_pass_ensure(bool early)
         memcpy(s_dev_pass, pw, sizeof(pw));
         return;
     }
-    if (early) {
-        bootloader_random_enable();
-    } else {
-        ESP_LOGW(TAG, "heslo zarizeni vznika az za behu (chybi svc_wifi_device_pass_init pri bootu)");
+    // Prvni spusteni (nebo smazana NVS). Heslo vznika JEN tady, pri bootu pred
+    // WiFi/ADC/I2S, kde smi bezet vnitrni zdroj entropie; pozdeji uz nikdy.
+    static dev_rnd_t r;   // 260 B mimo stack app_main
+    memset(&r, 0, sizeof(r));
+    bootloader_random_enable();
+    for (int i = 0; i < DEV_SEED_ROUNDS; i++) {
+        esp_fill_random(r.seed + i * 8, 8);
+        vTaskDelay(pdMS_TO_TICKS(DEV_SEED_GAP_MS));
     }
-    bool ok = devpass_generate(rnd_hw, NULL, pw);
-    if (early) {
-        bootloader_random_disable();
-    }
+    bootloader_random_disable();
+    bool ok = devpass_generate(rnd_seeded, &r, pw);
+    memset(&r, 0, sizeof(r));
     if (!ok) {
-        ESP_LOGE(TAG, "heslo zarizeni se nepodarilo vygenerovat - portal i sit nastaveni zustanou vypnute");
+        ESP_LOGE(TAG, "heslo zarizeni se nepodarilo vygenerovat - sit nastaveni a portal bez vlastniho hesla zustanou vypnute");
         return;
     }
     memcpy(s_dev_pass, pw, sizeof(pw));
@@ -375,11 +403,6 @@ static void dev_pass_ensure(bool early)
     } else {
         ESP_LOGI(TAG, "vygenerovano nove heslo zarizeni (viz displej: MENU > Portal)");
     }
-}
-
-void svc_wifi_device_pass_init(void)
-{
-    dev_pass_ensure(true);
 }
 
 static void web_build_auth(void)
@@ -403,23 +426,29 @@ static void web_build_auth(void)
 // zarizeni. KONVENCE: heslo je tajemstvi -> NIKDY nelogovat plaintextem.
 static void web_load_cfg(void)
 {
-    dev_pass_ensure(false);
     devcfg_web_t w;
     devcfg_web_begin(&w);
+    bool bad = false;
     errno = 0;
     FILE *f = fopen("/sdcard/device.txt", "r");
     if (f != NULL) {
-        char line[128];
-        while (fgets(line, sizeof(line), f) != NULL) {
-            devcfg_web_feed(&w, line,
-                            strchr(line, '\n') != NULL || strlen(line) < sizeof(line) - 1);
+        char buf[128];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+            devcfg_web_feed(&w, buf, n);
         }
-        if (ferror(f)) {
-            ESP_LOGW(TAG, "device.txt: chyba cteni - nastaveni portalu muze byt neuplne");
-        }
+        bad = ferror(f) != 0;
         fclose(f);
+        devcfg_web_end(&w);
     } else if (errno != ENOENT) {
-        ESP_LOGW(TAG, "device.txt nejde otevrit (errno %d) - plati heslo zarizeni", errno);
+        bad = true;
+    }
+    // Soubor, ktery nejde precist cely, muze skryvat web_portal=off nebo vlastni
+    // heslo -> STA portal se nespusti (chybejici soubor je v poradku: vychozi).
+    s_web_cfg_bad = bad;
+    if (bad) {
+        ESP_LOGE(TAG, "device.txt nejde precist cely - web portal zustane zavreny");
+        devcfg_web_begin(&w);
     }
     s_web_enabled = !w.portal_off;
     s_web_custom = w.has_pass;
@@ -888,7 +917,7 @@ void svc_wifi_portal_info(svc_wifi_portal_info_t *out)
         out->mode = SVC_WIFI_PORTAL_NO_NET;
         return;
     }
-    if (s_web_locked) {
+    if (s_web_locked || s_web_cfg_bad) {
         out->mode = SVC_WIFI_PORTAL_LOCKED;
     } else if (!s_web_enabled) {
         out->mode = SVC_WIFI_PORTAL_OFF;
@@ -1474,7 +1503,7 @@ static void start_httpd(void)
 static void start_web_if_enabled(void)
 {
     web_load_cfg();
-    if (s_web_locked) {
+    if (s_web_locked || s_web_cfg_bad) {
         ESP_LOGE(TAG, "web portal zamcen (device.txt neni duveryhodny)");
         return;
     }
@@ -1489,7 +1518,6 @@ esp_err_t svc_wifi_start_portal(void)
 {
     // Sit nastaveni je chranena heslem zarizeni. Bez platneho hesla se AP
     // nespusti (prazdne heslo = otevrena sit, kratsi nez 8 driver odmitne).
-    dev_pass_ensure(false);
     if (!devpass_valid(s_dev_pass)) {
         ESP_LOGE(TAG, "sit nastaveni nejde spustit: chybi heslo zarizeni");
         s_state = SVC_WIFI_DISCONNECTED;
@@ -1498,7 +1526,10 @@ esp_err_t svc_wifi_start_portal(void)
     // V rezimu nastaveni portal nevyzaduje prihlaseni -> bezici STA portal
     // musi skoncit DRIV, nez se stav prepne (jinak by byl chvili otevreny v LAN).
     if (s_httpd != NULL) {
-        httpd_stop(s_httpd);
+        if (httpd_stop(s_httpd) != ESP_OK) {
+            ESP_LOGE(TAG, "sit nastaveni nejde spustit: bezici portal nejde zastavit");
+            return ESP_FAIL;   // stav i server zustavaji, jak byly (dal pod heslem)
+        }
         s_httpd = NULL;
     }
     s_state = SVC_WIFI_PROVISIONING;
@@ -1535,9 +1566,12 @@ esp_err_t svc_wifi_start_portal(void)
     s_started = true;
 
     start_httpd();
-    if (s_httpd != NULL) {
-        httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, captive_404_handler);
+    if (s_httpd == NULL) {
+        // AP bezi, ale stranka nastaveni ne: displej to pozna podle portal_info
+        ESP_LOGE(TAG, "sit nastaveni bezi bez stranky nastaveni (httpd se nespustil)");
+        return ESP_FAIL;
     }
+    httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, captive_404_handler);
     static bool s_dns_started = false;
     if (!s_dns_started) {
         s_dns_started = xTaskCreate(captive_dns_task, "captive_dns", 3072, NULL, 4, NULL) == pdPASS;

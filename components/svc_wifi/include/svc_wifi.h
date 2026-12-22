@@ -68,6 +68,8 @@ esp_err_t svc_wifi_get_ip(char *buf, size_t len);
 // VOLAT PRI BOOTU hned po inicializaci NVS a PRED inicializaci ADC (baterie),
 // I2S (audio) a WiFi - pri generovani docasne zapina vnitrni zdroj entropie
 // (bootloader_random), ktery s nimi koliduje. Opakovane volani nic nedela.
+// Heslo vznika JEN tady: bez tohoto volani se sit nastaveni nespusti a do
+// portalu se da prihlasit jen vlastnim heslem. Prvni spusteni trva o ~70 ms dele.
 void svc_wifi_device_pass_init(void);
 
 // Co ma displej ukazat o portalu (konzistentni kopie, bez zamku: heslo

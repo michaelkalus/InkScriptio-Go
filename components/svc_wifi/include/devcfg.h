@@ -32,26 +32,31 @@ bool devcfg_valid_gain(const char *s);
 // Tataz hodnota v desetinach dB (0-420), nebo -1 kdyz neni platna.
 int devcfg_gain_tenths(const char *s);
 
-// Nastaveni web portalu z device.txt, ctene po kusech z fgets() (cisty automat).
+// Nastaveni web portalu z device.txt, ctene po bajtech (cisty automat, zadna
+// zavislost na fgets ani na velikosti bufferu ctecky).
 // Pravidla (stejna pro prihlaseni i pro displej):
-//  - plati POSLEDNI radek "web_portal=" / "web_pass=";
+//  - radek = bajty do LF; CR na konci radku se zahodi;
+//  - plati POSLEDNI radek "web_portal=" / "web_pass=" (klic presne na zacatku);
 //  - web_pass je vlastni heslo, jen kdyz ma 1-47 B bez ridicich znaku; jinak
-//    (prazdne, delsi, ridici znak) vlastni heslo NEPLATI a
-//    pouzije se heslo zarizeni;
-//  - radek delsi nez buffer ctecky se preskoci CELY (pokracovani se nikdy
-//    nevyklada jako klic); zacina-li "web_pass=", vlastni heslo neplati;
-//  - hodnota konci na prvnim CR/LF, komentar za hodnotou je soucast hodnoty.
+//    (prazdne, delsi, ridici znak vcetne NUL a CR uvnitr) vlastni heslo
+//    NEPLATI a pouzije se heslo zarizeni;
+//  - radek delsi nez DEVCFG_WEB_LINE se ignoruje CELY; zacina-li "web_pass=",
+//    vlastni heslo neplati;
+//  - web_portal vypina jen presna hodnota "off";
+//  - komentar za hodnotou je soucast hodnoty.
+#define DEVCFG_WEB_LINE 64
 typedef struct {
     bool portal_off;
     bool has_pass;
     char pass[DEVCFG_PASS_MAX + 1];
-    bool skipping;   // uvnitr prilis dlouheho radku
+    char line[DEVCFG_WEB_LINE];   // rozpracovany radek (bez LF)
+    size_t len;
+    bool overflow;                // radek je delsi nez line
 } devcfg_web_t;
 void devcfg_web_begin(devcfg_web_t *w);
-// chunk = retezec z fgets(buf, cap); complete = chunk obsahuje '\n' NEBO
-// nezaplnil buffer (strlen < cap - 1: konec souboru, pripadne NUL v radku - ten
-// ukonci hodnotu). Nekompletni kus = zacatek prilis dlouheho radku.
-void devcfg_web_feed(devcfg_web_t *w, const char *chunk, bool complete);
+void devcfg_web_feed(devcfg_web_t *w, const char *data, size_t n);
+// Konec souboru: vyhodnoti posledni radek bez LF.
+void devcfg_web_end(devcfg_web_t *w);
 
 // Ctecky device.txt pri bootu ctou po radcich do 64 B bufferu: delsi radek se
 // rozpadne na kusy a pokracovani muze vypadat jako klic. Web proto upravuje jen
