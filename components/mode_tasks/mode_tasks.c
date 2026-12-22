@@ -331,42 +331,76 @@ static ex_res_t act_detail_down(void)
     return r;
 }
 
-// Text obrazovky Portal ze stavu sluzby (adresa + prihlaseni, nebo proc portal
-// neni dostupny). Vlastni heslo se na displeji neukazuje.
-static void info_text(char *buf, size_t cap)
+// Obsah obrazovky Portal ze stavu sluzby: text (adresa + prihlaseni, nebo proc
+// portal neni dostupny) a data pro QR kod na druhe strance ("" = QR neni).
+// Vlastni heslo se na displeji neukazuje.
+typedef struct {
+    char text[200];
+    char qr[96];
+    const char *qr_title;
+} info_view_t;
+
+static void info_build(info_view_t *v)
 {
     svc_wifi_portal_info_t pi;
     svc_wifi_portal_info(&pi);
+    v->qr[0] = '\0';
+    v->qr_title = "Portal";
     switch (pi.mode) {
     case SVC_WIFI_PORTAL_SETUP:
-        snprintf(buf, cap, "Rezim nastaveni WiFi\n\nSit: %s\nHeslo: %s\n\nPak otevri\nhttp://%s",
+        snprintf(v->text, sizeof(v->text),
+                 "Rezim nastaveni WiFi\n\nSit: %s\nHeslo: %s\n\nPak otevri\nhttp://%s\n\n+/KEY: QR kod",
                  SVC_WIFI_AP_SSID, pi.pass, pi.ip);
+        // Standardni zapis site pro fotoaparat telefonu. Nazev site ani heslo
+        // zarizeni neobsahuji znaky, ktere by se musely escapovat ( \ ; , : " ).
+        if (pi.pass[0] != '\0') {
+            snprintf(v->qr, sizeof(v->qr), "WIFI:T:WPA;S:%s;P:%s;;", SVC_WIFI_AP_SSID, pi.pass);
+            v->qr_title = "Pripojit k siti";
+        }
         break;
     case SVC_WIFI_PORTAL_RUNNING:
         if (pi.custom) {
-            snprintf(buf, cap, "http://%s\n\nJmeno: admin\nHeslo: vlastni\n(nastavene v portalu\nnebo v device.txt)", pi.ip);
+            snprintf(v->text, sizeof(v->text),
+                     "http://%s\n\nJmeno: admin\nHeslo: vlastni\n(nastavene v portalu\nnebo v device.txt)\n\n+/KEY: QR kod", pi.ip);
         } else {
-            snprintf(buf, cap, "http://%s\n\nJmeno: admin\nHeslo: %s", pi.ip, pi.pass);
+            snprintf(v->text, sizeof(v->text),
+                     "http://%s\n\nJmeno: admin\nHeslo: %s\n\n+/KEY: QR kod", pi.ip, pi.pass);
         }
+        // Jen adresa: heslo v odkazu by zustalo v historii prohlizece.
+        snprintf(v->qr, sizeof(v->qr), "http://%s/", pi.ip);
+        v->qr_title = "Otevrit portal";
         break;
     case SVC_WIFI_PORTAL_OFF:
-        snprintf(buf, cap, "Portal je vypnuty\n(device.txt: web_portal=off)");
+        snprintf(v->text, sizeof(v->text), "Portal je vypnuty\n(device.txt: web_portal=off)");
         break;
     case SVC_WIFI_PORTAL_LOCKED:
-        snprintf(buf, cap, "Portal je zamceny:\nnastaveni na karte\nse nepodarilo nacist.");
+        snprintf(v->text, sizeof(v->text), "Portal je zamceny:\nnastaveni na karte\nse nepodarilo nacist.");
         break;
     default:
-        snprintf(buf, cap, "Bez site.\nPortal bude dostupny\npo pripojeni k WiFi.");
+        snprintf(v->text, sizeof(v->text), "Bez site.\nPortal bude dostupny\npo pripojeni k WiFi.");
         break;
     }
 }
 
-static ex_res_t act_show_info(void)
+// Jeden pokus o vykresleni stranky. Stranka s QR bez dat (portal nebezi) ukaze
+// text. *key = co je na displeji (pro zjisteni zmeny pri obnove).
+static bool info_render(const info_view_t *v, int page, char *key, size_t cap)
 {
-    char t[sizeof(s_info_shown)];
-    info_text(t, sizeof(t));
-    RENDER_TRY(ui_show_info("Portal", t));
-    strlcpy(s_info_shown, t, sizeof(s_info_shown));
+    if (page == 1 && v->qr[0] != '\0') {
+        snprintf(key, cap, "QR:%s", v->qr);
+        return ui_show_qr(v->qr_title, v->qr);
+    }
+    strlcpy(key, v->text, cap);
+    return ui_show_info("Portal", v->text);
+}
+
+static ex_res_t act_show_info(const nav_state_t *c)
+{
+    static info_view_t v;   // jen browse task; mimo stack
+    char key[sizeof(s_info_shown)];
+    info_build(&v);
+    RENDER_TRY(info_render(&v, c->info_page, key, sizeof(key)));
+    strlcpy(s_info_shown, key, sizeof(s_info_shown));
     return EX_OK;
 }
 
@@ -391,7 +425,7 @@ static ex_res_t execute(nav_state_t *c, nav_action_t act)
     case NAV_ACT_DETAIL_DOWN:
         return act_detail_down();
     case NAV_ACT_SHOW_INFO:
-        return act_show_info();
+        return act_show_info(c);
     }
     return EX_OK;
 }
@@ -498,10 +532,18 @@ static void task_main(void *arg)
         // 6) obrazovka Portal: prekresli, kdyz se mezitim zmenil stav site
         //    (pripojeni, IP, rezim nastaveni). Neuspech = zkusi se pri dalsim tiku.
         if (s_nav.screen == NAV_INFO && !s_pending.valid && !should_stop()) {
-            char t[sizeof(s_info_shown)];
-            info_text(t, sizeof(t));
-            if (strcmp(t, s_info_shown) != 0 && ui_show_info("Portal", t)) {
-                strlcpy(s_info_shown, t, sizeof(s_info_shown));
+            static info_view_t v;
+            char key[sizeof(s_info_shown)];
+            info_build(&v);
+            // zmena se pozna podle toho, co by se vykreslilo (text / data QR)
+            if (s_nav.info_page == 1 && v.qr[0] != '\0') {
+                snprintf(key, sizeof(key), "QR:%s", v.qr);
+            } else {
+                strlcpy(key, v.text, sizeof(key));
+            }
+            if (strcmp(key, s_info_shown) != 0 &&
+                info_render(&v, s_nav.info_page, key, sizeof(key))) {
+                strlcpy(s_info_shown, key, sizeof(s_info_shown));
             }
         }
     }

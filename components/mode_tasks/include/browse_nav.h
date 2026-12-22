@@ -35,7 +35,10 @@ typedef struct {
     int list_sel;
     int list_first;
     int list_total;
+    int info_page;   // NAV_INFO: 0 = text, 1 = QR kod
 } nav_state_t;
+
+#define NAV_INFO_PAGES 2
 
 #define NAV_MENU_ITEMS      3
 #define NAV_MENU_RECORDINGS 0   // "Nahravky"

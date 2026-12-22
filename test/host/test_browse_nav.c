@@ -7,7 +7,7 @@ static int fails = 0;
 
 static nav_state_t st(nav_screen_t s, int msel, int lsel, int lfirst, int ltotal)
 {
-    nav_state_t n = { s, msel, lsel, lfirst, ltotal };
+    nav_state_t n = { s, msel, lsel, lfirst, ltotal, 0 };
     return n;
 }
 
@@ -34,7 +34,11 @@ static void test_menu(void)
     CHECK(browse_nav_step(&m, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_LOAD_LIST && c.screen == NAV_LIST
           && c.list_sel == 0 && c.list_first == 0);
     CHECK(browse_nav_step(&m1, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_INFO && c.screen == NAV_INFO
-          && c.menu_sel == NAV_MENU_PORTAL);
+          && c.menu_sel == NAV_MENU_PORTAL && c.info_page == 0);
+    // vstup vzdy na textovou stranku, i kdyz minule zustala otevrena stranka s QR
+    nav_state_t m1q = m1;
+    m1q.info_page = 1;
+    CHECK(browse_nav_step(&m1q, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_INFO && c.info_page == 0);
     CHECK(browse_nav_step(&m2, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
     CHECK(browse_nav_step(&m, NAV_IN_A_DOUBLE, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
     CHECK(browse_nav_step(&m, NAV_IN_GO_HOME, 6, &c) == NAV_ACT_SHOW_HOME);
@@ -50,7 +54,17 @@ static void test_info(void)
     nav_state_t c, i = st(NAV_INFO, NAV_MENU_PORTAL, 3, 2, 9);
     CHECK(browse_nav_step(&i, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.screen == NAV_MENU
           && c.menu_sel == NAV_MENU_PORTAL);
-    CHECK(browse_nav_step(&i, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_NONE && c.screen == NAV_INFO);
+    // +/KEY prepina stranky: text -> QR -> text
+    CHECK(browse_nav_step(&i, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_INFO && c.screen == NAV_INFO
+          && c.info_page == 1);
+    nav_state_t q = c;
+    CHECK(browse_nav_step(&q, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_INFO && c.screen == NAV_INFO
+          && c.info_page == 0);
+    CHECK(NAV_INFO_PAGES == 2);
+    // ze stranky s QR: PWR zpet do MENU, dvojklik domu
+    CHECK(browse_nav_step(&q, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.screen == NAV_MENU);
+    CHECK(browse_nav_step(&q, NAV_IN_A_DOUBLE, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
+    CHECK(browse_nav_step(&q, NAV_IN_SET_MODE, 6, &c) == NAV_ACT_LABEL_ONLY && c.info_page == 1);
     CHECK(browse_nav_step(&i, NAV_IN_A_DOUBLE, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
     CHECK(browse_nav_step(&i, NAV_IN_GO_HOME, 6, &c) == NAV_ACT_SHOW_HOME && c.screen == NAV_HOME);
     // zmena rezimu na INFO: jen titulek, obrazovka zustava (zadny seznam se nenacita)

@@ -85,6 +85,9 @@ bool ui_browse_detail_show_end(void);
 // Informacni obrazovka (napr. Portal): titulek bez stavove ikony, text v plne
 // barve od vrchu. Vraci false pri timeoutu zamku (nic se nezmenilo).
 bool ui_show_info(const char *title, const char *text);
+// QR kod pres celou plochu pod titulkem (tmave moduly na bilem podkladu).
+// Vraci false pri timeoutu zamku nebo kdyz se data do kodu nevejdou.
+bool ui_show_qr(const char *title, const char *data);
 // B-click v detailu: posun o obrazovku; AT_BOTTOM = konec aktualni stranky.
 ui_scroll_res_t ui_browse_detail_scroll_down(void);
 

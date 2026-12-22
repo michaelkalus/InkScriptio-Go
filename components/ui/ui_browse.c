@@ -35,6 +35,12 @@ static lv_obj_t *s_empty;
 static lv_obj_t *s_det;
 static lv_obj_t *s_det_text;
 static lv_obj_t *s_det_end;
+static lv_obj_t *s_qr_box;   // bily podklad QR kodu (klidova zona), vznika az pri prvnim pouziti
+static lv_obj_t *s_qr;
+
+// QR: 170 px kod + 10 px bily okraj = 190 px, vejde se pod titulek (212 px).
+#define QR_PX      170
+#define QR_MARGIN  10
 
 static lv_obj_t *plain_box(lv_obj_t *parent)
 {
@@ -130,16 +136,25 @@ static void show_screen(void)
     }
 }
 
+static void hide_qr(void)
+{
+    if (s_qr_box != NULL) {
+        lv_obj_add_flag(s_qr_box, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
 static void show_list_part(void)
 {
     lv_obj_clear_flag(s_list, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_det, LV_OBJ_FLAG_HIDDEN);
+    hide_qr();
 }
 
 static void show_detail_part(void)
 {
     lv_obj_add_flag(s_list, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(s_det, LV_OBJ_FLAG_HIDDEN);
+    hide_qr();
 }
 
 static const char *state_sym(ui_item_state_t s)
@@ -302,6 +317,38 @@ bool ui_show_info(const char *title, const char *text)
     show_screen();
     lvgl_port_unlock();
     return true;
+}
+
+bool ui_show_qr(const char *title, const char *data)
+{
+    if (data == NULL || data[0] == '\0') {
+        return false;
+    }
+    if (!lvgl_port_lock(LOCK_MS)) {
+        return false;
+    }
+    ensure_screen();
+    if (s_qr_box == NULL) {
+        s_qr_box = plain_box(s_scr);
+        lv_obj_set_size(s_qr_box, QR_PX + 2 * QR_MARGIN, QR_PX + 2 * QR_MARGIN);
+        lv_obj_align(s_qr_box, LV_ALIGN_TOP_MID, 0,
+                     TITLE_H + (SCR_H - TITLE_H - QR_PX - 2 * QR_MARGIN) / 2);
+        lv_obj_set_style_bg_color(s_qr_box, lv_color_hex(GO_SPLASH_BG), 0);   // papir
+        lv_obj_set_style_bg_opa(s_qr_box, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(s_qr_box, 4, 0);   // 4 px jako chipy (design system)
+        s_qr = lv_qrcode_create(s_qr_box, QR_PX, lv_color_black(), lv_color_white());
+        lv_obj_center(s_qr);
+    }
+    bool ok = lv_qrcode_update(s_qr, data, strlen(data)) == LV_RES_OK;
+    if (ok) {
+        lv_label_set_text(s_title, title != NULL ? title : "");
+        lv_obj_add_flag(s_list, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(s_det, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(s_qr_box, LV_OBJ_FLAG_HIDDEN);
+        show_screen();
+    }
+    lvgl_port_unlock();
+    return ok;
 }
 
 bool ui_browse_detail_show_end(void)
