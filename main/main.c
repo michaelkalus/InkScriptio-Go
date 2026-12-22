@@ -85,10 +85,14 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
     // Probuzeni tlacitkem A: jeho pusteni po startu by se jinak vzalo jako
     // klik a otevrelo MENU. Kratke stisky A se proto chvili po probuzeni
     // ignoruji (dlouhy stisk = nahravani funguje hned).
-    if (btn == HAL_BTN_A && evt != HAL_BTN_EVT_LONG && hal_power_woke_by_button() &&
-        esp_timer_get_time() < WAKE_CLICK_GUARD_US) {
-        ESP_LOGI(TAG, "stisk A po probuzeni ignorovan");
-        return;
+    // Jen JEDNOU: dalsi stisky v tom okne uz jsou umyslne.
+    static bool s_wake_press_done = false;
+    if (btn == HAL_BTN_A && !s_wake_press_done && hal_power_woke_by_button()) {
+        s_wake_press_done = true;
+        if (evt != HAL_BTN_EVT_LONG && esp_timer_get_time() < WAKE_CLICK_GUARD_US) {
+            ESP_LOGI(TAG, "stisk A po probuzeni ignorovan");
+            return;
+        }
     }
 
     // Dlouhy stisk A = start/stop nahravani (toggle). Rozhodnuti "start vs.
