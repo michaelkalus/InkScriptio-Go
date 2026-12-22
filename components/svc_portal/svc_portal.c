@@ -473,7 +473,7 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
     int root = svc_store_root_files();
     if (root > 0) {
         snprintf(l->line, sizeof(l->line),
-                 "<p class=card>V koreni karty je %d starsich souboru. Presunte je v "
+                 "<p class=card>V koreni SD karty je %d starsich souboru. Presunte je v "
                  "pocitaci skriptem sd-presun.sh.</p>", root);
         page_send(&p, l->line);
     }
@@ -567,7 +567,7 @@ static const char *no_txt_text(const del_view_t *v)
     case JOB_UI_ERROR:  return "Prepis se nepodaril.";
     case JOB_UI_NO_TXT:
         return v->inf_bad ? "Pomocny soubor nahravky je poskozeny, proto se sama neodesle."
-                          : "Prepis byl z karty smazany.";
+                          : "Prepis byl ze zarizeni smazany.";
     default:
         return v->no_server ? "Prepis neni: zarizeni nema nastaveny server."
                             : "Prepis jeste neni hotovy.";
@@ -624,7 +624,7 @@ static esp_err_t detail_get_handler(httpd_req_t *req)
     if (!v.wav && !v.txt) {
         free(d);
         return v.io_error ? error_page(req, "503 Service Unavailable", "SD karta neni dostupna.")
-                          : error_page(req, "404 Not Found", "Tahle nahravka na karte uz neni.");
+                          : error_page(req, "404 Not Found", "Tahle nahravka v zarizeni uz neni.");
     }
     char date[24], size[16], line[320];
     const int bl = base_len(wav);
@@ -641,7 +641,7 @@ static esp_err_t detail_get_handler(httpd_req_t *req)
              v.wav ? size : "bez zvuku", bl, wav);
     page_send(&p, line);
     if (v.io_error) {
-        page_send(&p, "<p class=w>Cast udaju se z karty nepodarilo precist.</p>");
+        page_send(&p, "<p class=w>Cast udaju se z SD karty nepodarilo precist.</p>");
     }
     if (v.wav) {
         snprintf(line, sizeof(line), "<a class='btn q' href=\"/rec?f=%s\">Stahnout WAV</a> ", wav);
@@ -722,7 +722,7 @@ static esp_err_t download_get_handler(httpd_req_t *req)
     esp_err_t r;
     FILE *file = fopen(path, "rb");
     if (file == NULL) {
-        r = error_page(req, "404 Not Found", "Tenhle soubor na karte neni.");
+        r = error_page(req, "404 Not Found", "Tenhle soubor v zarizeni neni.");
     } else {
         char disp[64];
         snprintf(disp, sizeof(disp), "attachment; filename=\"%s\"", name);
@@ -759,7 +759,7 @@ typedef struct {
 } del_opt_t;
 
 static const del_opt_t s_opts[] = {
-    { DEL_ALL, "all", "<b>Vse</b> - na karte nezustane nic" },
+    { DEL_ALL, "all", "<b>Vse</b> - v zarizeni nezustane nic" },
     { DEL_WAV, "wav", "<b>Jen zvuk</b> - prepis zustane" },
     { DEL_TXT, "txt", "<b>Jen prepis</b> - zvuk zustane a sam se znovu neodesle" },
 };
@@ -768,14 +768,14 @@ static const del_opt_t s_opts[] = {
 static const char *blocked_text(const del_view_t *v)
 {
     if (v->io_error) {
-        return "Udaje o nahravce se z karty nepodarilo precist, proto ji ted smazat nejde.";
+        return "Udaje o nahravce se z SD karty nepodarilo precist, proto ji ted smazat nejde.";
     }
     // busy prvni: rozepsany .tmp fronty neni zbytek po vypadku
     if (v->busy) {
         return "Zarizeni prave nahrava nebo s nahravkou pracuje, zkuste to za chvili.";
     }
     if (v->leftover) {
-        return "Vedle nahravky zustal nedokonceny soubor po vypadku. Vlozte kartu do pocitace, "
+        return "Vedle nahravky zustal nedokonceny soubor po vypadku. Vlozte SD kartu do pocitace, "
                "nejdriv na ni spustte kontrolu disku a pak ve slozkach recordings, transcripts "
                "a system smazte soubory teto nahravky koncici na .part nebo .tmp.";
     }
@@ -792,14 +792,14 @@ static void send_server_note(page_t *p, const char *wav, const del_view_t *v)
     }
     if (v->state == JOB_UI_ON_WEB) {    // server ji uz mel, cislo ulohy zarizeni nezna
         page_send(p, "<p class=mut>Nahravka uz je na InkScriptio. "
-                     "Maze se jen z karty, na serveru zustane.</p>");
+                     "Maze se jen ze zarizeni, na serveru zustane.</p>");
         return;
     }
     bool sent = svc_store_inf_get(wav, "job", job, sizeof(job)) == STORE_INF_OK && job[0] != '\0';
     page_send(p, sent ? "<p class=mut>Nahravka se odeslala na InkScriptio. Jestli tam porad je, "
-                        "zarizeni neoveruje. Maze se jen z karty, na serveru zustane.</p>"
+                        "zarizeni neoveruje. Maze se jen ze zarizeni, na serveru zustane.</p>"
                       : "<p class=mut>Zarizeni nevi, jestli je nahravka i na serveru. "
-                        "Maze se jen z karty, pokud na serveru je, zustane tam.</p>");
+                        "Maze se jen ze zarizeni, pokud na serveru je, zustane tam.</p>");
 }
 
 static esp_err_t send_delete_page(httpd_req_t *req, const char *wav, const char *note)
@@ -807,7 +807,7 @@ static esp_err_t send_delete_page(httpd_req_t *req, const char *wav, const char 
     del_view_t v;
     svc_jobs_view(wav, &v);
     if (!v.wav && !v.txt && !v.io_error) {
-        return error_page(req, "404 Not Found", "Tahle nahravka na karte uz neni.");
+        return error_page(req, "404 Not Found", "Tahle nahravka v zarizeni uz neni.");
     }
     char date[24], title[88], line[256];
     const int bl = base_len(wav);
@@ -854,13 +854,13 @@ static esp_err_t send_delete_page(httpd_req_t *req, const char *wav, const char 
         if (del_needs_warning(&v)) {
             page_send(&p, v.wav && v.txt ? "<p class=w>Prepis je prazdny. Smazanim zvuku muzete "
                                            "o nahravku prijit uplne.</p>"
-                        : v.wav ? "<p class=w>Prepis na karte neni. Smazanim zvuku muzete "
+                        : v.wav ? "<p class=w>Prepis v zarizeni neni. Smazanim zvuku muzete "
                                   "o nahravku prijit uplne.</p>"
-                                : "<p class=w>Zvuk uz na karte neni. Smazanim prepisu muzete "
+                                : "<p class=w>Zvuk uz v zarizeni neni. Smazanim prepisu muzete "
                                   "o nahravku prijit uplne.</p>");
         }
         send_server_note(&p, wav, &v);
-        page_send(&p, "<button class=sec>Smazat z karty</button></form>");
+        page_send(&p, "<button class=sec>Smazat ze zarizeni</button></form>");
     }
     return page_end(&p);
 }
@@ -979,7 +979,7 @@ static esp_err_t delete_post_handler(httpd_req_t *req)
         return send_delete_page(req, c.wav, "Tuhle nahravku ted smazat nejde.");
     }
     if (r != SVC_DEL_OK) {
-        return change_error(req, r, "Mazani se nedokoncilo, zkontrolujte kartu.");
+        return change_error(req, r, "Mazani se nedokoncilo, zkontrolujte SD kartu.");
     }
     return opt->what == DEL_ALL ? redirect(req, "/recordings") : to_detail(req, c.wav);
 }
@@ -993,7 +993,7 @@ static esp_err_t redo_post_handler(httpd_req_t *req)
     }
     svc_del_result_t r = svc_jobs_retry_txt(c.wav, c.stamp);
     return (r == SVC_DEL_OK || r == SVC_DEL_CHANGED) ? to_detail(req, c.wav)
-        : change_error(req, r, "Zmenu se nepodarilo zapsat, zkontrolujte kartu.");
+        : change_error(req, r, "Zmenu se nepodarilo zapsat, zkontrolujte SD kartu.");
 }
 
 // ---------------- Registrace ----------------

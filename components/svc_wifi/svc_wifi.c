@@ -799,7 +799,7 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
         page_send(&p, "<div class=card>Soubor device.txt nejde z webu upravit "
                       "(chybi SD karta, soubor je vetsi nez 2 kB, ma radek delsi nez "
                       "60 znaku nebo neni v cistem ASCII/UTF-8 bez BOM). "
-                      "Upravte ho primo na karte.</div>");
+                      "Upravte ho primo na SD karte.</div>");
         free(cfg);
         return page_end(&p);
     }
@@ -842,7 +842,7 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
     page_send(&p, ">Vypnuty</option></select>"
                   "<label class=c><input type=checkbox name=confirm_off value=1> "
                   "Rozumim: vypnuty portal pujde zapnout jen upravou device.txt na "
-                  "karte</label>"
+                  "SD karte</label>"
                   "<button>Ulozit a restartovat</button></form>");
     return page_end(&p);
 }
@@ -897,7 +897,7 @@ static const char *settings_apply(const char *body, size_t len)
     if (a == NULL) {
         err = "Malo pameti, zkuste to znovu.";
     } else if (n < 0 || !devcfg_editable(a, (size_t)n)) {
-        err = "Soubor device.txt nejde z webu upravit. Upravte ho na karte.";
+        err = "Soubor device.txt nejde z webu upravit. Upravte ho na SD karte.";
     }
 
     // 3) Zmenit jen klice, jejichz ucinna hodnota se lisi (ostatni radky beze zmeny).
@@ -930,7 +930,7 @@ static const char *settings_apply(const char *body, size_t len)
         for (int i = 0; err == NULL && i < changes; i++) {
             n = devcfg_set(src, (size_t)n, keys[i], vals[i], dst, DEVICE_TXT_MAX + 1);
             if (n < 0) {
-                err = "Soubor device.txt by byl prilis velky. Upravte ho na karte.";
+                err = "Soubor device.txt by byl prilis velky. Upravte ho na SD karte.";
                 break;
             }
             char *t = src; src = dst; dst = t;
@@ -1123,7 +1123,7 @@ static esp_err_t reconfig_post_handler(httpd_req_t *req)
     ESP_LOGI(TAG, "reconfig requested, clearing WiFi + restart");
     esp_err_t sent = send_message_page(req,
         "Ulozena WiFi smazana, zarizeni se restartuje do rezimu nastaveni. "
-        "Pokud je na karte wifi.txt, pouzije se pri startu znovu.");
+        "Pokud je na SD karte wifi.txt, pouzije se pri startu znovu.");
     schedule_restart();
     return sent;
 }
@@ -1144,7 +1144,7 @@ static esp_err_t wifi_get_handler(httpd_req_t *req)
                   "siti. Kdyz se pripojeni nepovede (spatne heslo, sit mimo dosah), "
                   "spusti rezim nastaveni - sit " SVC_WIFI_AP_SSID ".</p>");
     if (access(SVC_WIFI_CONFIG_FILE, F_OK) == 0) {
-        page_send(&p, "<p class=mut><b>Pozor:</b> na karte je wifi.txt - sit z nej ma "
+        page_send(&p, "<p class=mut><b>Pozor:</b> na SD karte je wifi.txt - sit z nej ma "
                       "pri startu prednost pred siti ulozenou zde.</p>");
     }
     send_wifi_form(&p);
