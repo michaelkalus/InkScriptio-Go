@@ -10,8 +10,8 @@ void card_watch_init(card_watch_t *w, bool mounted)
 
 bool card_watch_step(card_watch_t *w, card_sample_t s)
 {
-    if (s == CARD_SAMPLE_ALIVE) {
-        card_watch_init(w, true);
+    if (s == CARD_SAMPLE_ALIVE && w->state == CARD_OK) {
+        w->absent = 0;
         return false;
     }
     if (s == CARD_SAMPLE_ABSENT) {
@@ -23,7 +23,8 @@ bool card_watch_step(card_watch_t *w, card_sample_t s)
         w->gone = true;
         return false;
     }
-    // CARD_SAMPLE_PRESENT
+    // PRESENT, nebo ALIVE po ztrate: vracena karta muze odpovidat na adresu te
+    // puvodni, ale pripojeni uz neplati -> taky restart.
     if (!w->gone) {
         w->state = CARD_UNREADABLE;
         return false;

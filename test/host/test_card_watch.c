@@ -26,10 +26,12 @@ int main(void)
         CHECK(!card_watch_step(&w, X) && !card_watch_step(&w, X) && !card_watch_step(&w, A));
         CHECK(w.state == CARD_OK);
     }
-    // Plany poplach: puvodni karta se zase ozvala -> bez restartu.
+    // Vracena karta se muze ohlasit jako puvodni (dostala stejnou adresu pri
+    // nedokoncenem osloveni; zkouska na desce 2026-12-22) -> restart i tak.
     card_watch_step(&w, X); card_watch_step(&w, X); card_watch_step(&w, X);
     CHECK(w.state == CARD_MISSING);
-    CHECK(!card_watch_step(&w, A) && w.state == CARD_OK);
+    CHECK(!card_watch_step(&w, A) && w.state == CARD_MISSING);
+    CHECK(card_watch_step(&w, A) && w.state == CARD_MISSING);
 
     // Karta skrta v kontaktech.
     card_watch_init(&w, false);
