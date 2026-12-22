@@ -25,6 +25,15 @@ int main(void)
     uint8_t z[16] = {0};
     install_id_format(z, out);
     assert(strcmp(out, "00000000000000000000000000000000") == 0);
+
+    // rid_format: zaklad jmena + 8 znaku install_id
+    const char *iid = "1a2b3c4d5e6f708192a3b4c5d6e7f809";
+    char o[40];
+    assert(rid_format("rec_0053", iid, o, sizeof(o)) && strcmp(o, "rec_0053-1a2b3c4d") == 0);
+    assert(rid_format("rec_0053", iid, o, 18) && !rid_format("rec_0053", iid, o, 17));
+    assert(!rid_format("rec_0053", "abc", o, sizeof(o)));
+    assert(!rid_format("", iid, o, sizeof(o)));
+    assert(!rid_format("rec_0053", iid, o, 10));
     printf("job_seq: all asserts passed\n");
     return 0;
 }

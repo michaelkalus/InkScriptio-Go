@@ -40,4 +40,12 @@ CLAUDE.md
 /test/host/test_provider_cfg
 /test/host/test_resp_field
 /test/host/test_job_policy
+/test/host/test_rec_screen
+/test/host/test_batlog_core
+/test/host/test_wav_rescue
+/test/host/test_batt_guard
+/test/host/test_card_watch
+/test/host/test_mic_level
+/test/host/test_store_name
+/test/host/test_store_inf
 /test/host/test_devpass

@@ -1,6 +1,8 @@
 #include "hal_storage.h"
 
+#include <stdlib.h>
 #include "esp_vfs_fat.h"
+#include "diskio_sdmmc.h"
 #include "sdmmc_cmd.h"
 #include "driver/sdmmc_host.h"
 #include "nvs_flash.h"
@@ -23,19 +25,8 @@ esp_err_t hal_storage_nvs_init(void)
     return err;
 }
 
-esp_err_t hal_storage_sdcard_mount(void)
+static sdmmc_slot_config_t slot_config(void)
 {
-    if (s_card != NULL) {
-        return ESP_OK;
-    }
-    esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {
-        .format_if_mount_failed = false,
-        .max_files              = 5,
-        .allocation_unit_size   = 16 * 1024,
-    };
-
-    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
-
     sdmmc_slot_config_t slot = {
         .clk   = HAL_STORAGE_PIN_SD_CLK,
         .cmd   = HAL_STORAGE_PIN_SD_CMD,
@@ -48,6 +39,23 @@ esp_err_t hal_storage_sdcard_mount(void)
         .width = 4,
         .flags = SDMMC_SLOT_FLAG_INTERNAL_PULLUP,
     };
+    return slot;
+}
+
+esp_err_t hal_storage_sdcard_mount(void)
+{
+    if (s_card != NULL) {
+        return ESP_OK;
+    }
+    esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {
+        .format_if_mount_failed = false,
+        .max_files              = 8,
+        .allocation_unit_size   = 16 * 1024,
+    };
+
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+
+    sdmmc_slot_config_t slot = slot_config();
 
     esp_err_t err = esp_vfs_fat_sdmmc_mount(HAL_STORAGE_MOUNT_POINT, &host,
                                             &slot, &mount_cfg, &s_card);
@@ -64,6 +72,72 @@ esp_err_t hal_storage_sdcard_mount(void)
 bool hal_storage_sdcard_mounted(void)
 {
     return s_card != NULL;
+}
+
+bool hal_storage_fat_drive(char out[3])
+{
+    BYTE pdrv = (s_card != NULL) ? ff_diskio_get_pdrv_card(s_card) : 0xFF;
+    if (pdrv > 9) {
+        return false;
+    }
+    out[0] = (char)('0' + pdrv);
+    out[1] = ':';
+    out[2] = '\0';
+    return true;
+}
+
+// Chybejici karta je pri opakovanem dotazovani ocekavany stav - neplnit log.
+static void driver_log_level(esp_log_level_t level)
+{
+    static const char *const tags[] = {
+        "sdmmc_common", "sdmmc_init", "sdmmc_cmd", "sdmmc_sd", "sdmmc_io", "sdmmc_req",
+    };
+    for (size_t i = 0; i < sizeof(tags) / sizeof(tags[0]); i++) {
+        esp_log_level_set(tags[i], level);
+    }
+}
+
+// Oslovi kartu v slotu od nuly (do docasne struktury, s_card se nemeni).
+static bool probe_slot(void)
+{
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    // Po neuspesnem mountu je radic vypnuty, jinak ho drzi pripojena karta.
+    bool own_host = (s_card == NULL);
+    if (own_host) {
+        if (sdmmc_host_init() != ESP_OK) {
+            return false;
+        }
+        sdmmc_slot_config_t slot = slot_config();
+        if (sdmmc_host_init_slot(host.slot, &slot) != ESP_OK) {
+            sdmmc_host_deinit();
+            return false;
+        }
+    }
+    // Radic muze byt jeste v rychlem 4bitovem provozu po puvodni karte; nova
+    // karta se identifikuje na 400 kHz po jednom vodici.
+    sdmmc_host_set_bus_width(host.slot, 1);
+    sdmmc_host_set_card_clk(host.slot, SDMMC_FREQ_PROBING);
+    static sdmmc_card_t card;
+    bool ok = sdmmc_card_init(&host, &card) == ESP_OK;
+    free(card.host.dma_aligned_buffer);     // alokuje si ho kazdy sdmmc_card_init
+    card.host.dma_aligned_buffer = NULL;
+    if (own_host) {
+        sdmmc_host_deinit();
+    }
+    return ok;
+}
+
+card_sample_t hal_storage_sdcard_sample(bool probe)
+{
+    card_sample_t s = CARD_SAMPLE_ABSENT;
+    driver_log_level(ESP_LOG_NONE);
+    if (s_card != NULL && sdmmc_get_status(s_card) == ESP_OK) {
+        s = CARD_SAMPLE_ALIVE;
+    } else if (probe && probe_slot()) {
+        s = CARD_SAMPLE_PRESENT;
+    }
+    driver_log_level(CONFIG_LOG_DEFAULT_LEVEL);
+    return s;
 }
 
 uint64_t hal_storage_sdcard_size(void)

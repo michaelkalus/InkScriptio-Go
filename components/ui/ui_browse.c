@@ -148,6 +148,7 @@ static const char *state_sym(ui_item_state_t s)
     case UI_ITEM_DONE:  return LV_SYMBOL_OK;
     case UI_ITEM_ERROR: return LV_SYMBOL_CLOSE;
     case UI_ITEM_ON_WEB: return LV_SYMBOL_UPLOAD;
+    case UI_ITEM_NO_TXT: return "-";
     default:            return LV_SYMBOL_REFRESH;
     }
 }
@@ -158,6 +159,7 @@ static uint32_t state_col(ui_item_state_t s)
     case UI_ITEM_DONE:  return GO_OK;
     case UI_ITEM_ERROR: return GO_REC;
     case UI_ITEM_ON_WEB: return GO_OK;
+    case UI_ITEM_NO_TXT: return GO_MUTED;
     default:            return GO_WAIT;
     }
 }

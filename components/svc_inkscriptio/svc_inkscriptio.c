@@ -273,6 +273,18 @@ uint32_t svc_inkscriptio_server_fp(void)
     return s_server_fp;
 }
 
+uint32_t svc_inkscriptio_srv_fp(void)
+{
+    char kanon[sizeof(s_cfg.base_url) + sizeof(s_cfg.token) + 2];
+    snprintf(kanon, sizeof(kanon), "%s|%s", s_cfg.base_url, s_cfg.token);
+    return fsutil_fnv1a_str(kanon);
+}
+
+bool svc_inkscriptio_keeps_audio(void)
+{
+    return !s_cfg.delete_after;
+}
+
 // ---------------- Pomocne ----------------
 
 static void set_auth_header(esp_http_client_handle_t c)
@@ -377,7 +389,8 @@ esp_err_t svc_inkscriptio_ping(svc_err_class_t *err_class)
 
 // ---------------- Upload ----------------
 
-esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
+esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
+                                 const char *title,
                                  const char *extra_tag,
                                  char *job_id, size_t job_id_len,
                                  svc_err_class_t *err_class)
@@ -401,13 +414,17 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     const char *fname = strrchr(wav_path, '/');
     fname = (fname != NULL) ? fname + 1 : wav_path;
 
-    // recording_id = zaklad nazvu souboru bez pripony (stabilni, unikatni per
-    // device -> server ho muze pouzit jako volitelny idempotency key).
+    // rec_id = oznaceni nahravky pro cloveka (nazev souboru bez pripony).
     char rec_id[40];
     strlcpy(rec_id, fname, sizeof(rec_id));
     char *rdot = strrchr(rec_id, '.');
     if (rdot != NULL) {
         *rdot = '\0';
+    }
+    // recording_id = stabilni klic; server podle device_id + recording_id pozna
+    // opakovane odeslani.
+    if (recording_id == NULL || recording_id[0] == '\0') {
+        recording_id = rec_id;
     }
 
     // meta JSON pres cJSON (spravny escaping vsech retezcu; duration z velikosti
@@ -419,7 +436,7 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
         return ESP_ERR_NO_MEM;
     }
     cJSON_AddStringToObject(mj, "device_id", s_cfg.device_id);
-    cJSON_AddStringToObject(mj, "recording_id", rec_id);
+    cJSON_AddStringToObject(mj, "recording_id", recording_id);
     cJSON_AddNumberToObject(mj, "duration_s", (double)dur);
     cJSON_AddNumberToObject(mj, "sample_rate", 16000);
     cJSON_AddNumberToObject(mj, "channels", 1);
@@ -433,9 +450,16 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     }
     cJSON_AddBoolToObject(mj, "notify_on_completion", s_cfg.notify_on_completion);
     cJSON_AddBoolToObject(mj, "delete_after_transcription", s_cfg.delete_after);
-    if (title != NULL && title[0] != '\0') {
-        cJSON_AddStringToObject(mj, "title", title);
+    // Bez vlastniho nazvu "<zarizeni> <nahravka>" (noter-01 rec_0074): stejne
+    // oznaceni jako na displeji a je videt, kdo nahravku poslal. Jinak by si server
+    // udelal nazev z casu prijeti. Typ (schuzka/ukol) nese tag.
+    char auto_title[sizeof(s_cfg.device_id) + sizeof(rec_id) + 1];
+    if (title == NULL || title[0] == '\0') {
+        snprintf(auto_title, sizeof(auto_title), "%s%s%s", s_cfg.device_id,
+                 s_cfg.device_id[0] != '\0' ? " " : "", rec_id);
+        title = auto_title;
     }
+    cJSON_AddStringToObject(mj, "title", title);
     // tags: CSV "a,b" -> ["a","b"] (kazdy tag escapovan zvlast)
     cJSON *tags = cJSON_AddArrayToObject(mj, "tags");
     if (tags != NULL) {

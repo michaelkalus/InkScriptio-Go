@@ -24,6 +24,10 @@ esp_err_t svc_recorder_write(void);
 // Dopocita velikosti do hlavicky a zavre soubor.
 esp_err_t svc_recorder_stop(void);
 
+// Uroven posledniho zapsaneho bloku v dBFS (viz mic_level.h). Volat ze stejneho
+// tasku jako svc_recorder_write.
+void svc_recorder_level(int *peak_db, int *rms_db);
+
 // Delka aktualni nahravky v sekundach.
 uint32_t svc_recorder_elapsed_s(void);
 
