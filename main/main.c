@@ -520,7 +520,7 @@ void app_main(void)
 
     ESP_LOGI(TAG, "Phase 0 bring-up done");
 
-    // WiFi: /sdcard/wifi.txt -> NVS -> vychozi SSID -> SoftAP portal
+    // WiFi: /sdcard/wifi.txt -> NVS -> SoftAP portal
     svc_wifi_set_restart_gate(restart_gate_acquire, restart_gate_release);
     if (svc_wifi_init() == ESP_OK) {
         svc_wifi_start();

@@ -1586,7 +1586,9 @@ esp_err_t svc_wifi_start(void)
     char ssid[33] = {0};
     char pass[65] = {0};
 
-    // Priorita: 1) /sdcard/wifi.txt  2) NVS  3) vychozi SSID  4) SoftAP portal.
+    // Priorita: 1) /sdcard/wifi.txt  2) NVS  3) SoftAP portal.
+    // Zadna vychozi sit: verejny firmware by se sam pripojil k hotspotu, jehoz
+    // jmeno a heslo si kazdy precte z binarky.
     // 1) Konfiguracni soubor na SD (rucni override / prvni nastaveni)
     if (creds_from_file(ssid, sizeof(ssid), pass, sizeof(pass)) == ESP_OK) {
         ESP_LOGI(TAG, "using credentials from %s", SVC_WIFI_CONFIG_FILE);
@@ -1605,15 +1607,7 @@ esp_err_t svc_wifi_start(void)
         }
     }
 
-    // 3) Vychozi SSID (uzivatel vytvori hotspot dle manualu)
-    ESP_LOGI(TAG, "trying default SSID '%s'", SVC_WIFI_DEFAULT_SSID);
-    if (connect_sta(SVC_WIFI_DEFAULT_SSID, SVC_WIFI_DEFAULT_PASS) == ESP_OK) {
-        creds_save(SVC_WIFI_DEFAULT_SSID, SVC_WIFI_DEFAULT_PASS);
-        start_web_if_enabled();
-        return ESP_OK;
-    }
-
-    // 4) SoftAP provisioning portal
+    // 3) SoftAP provisioning portal
     ESP_LOGW(TAG, "no connection, starting provisioning portal");
     return svc_wifi_start_portal();
 }
