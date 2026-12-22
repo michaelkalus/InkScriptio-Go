@@ -39,6 +39,8 @@
 #include "fs_replace.h"
 #include "svc_tasksync.h"
 #include "svc_time.h"
+#include "svc_screen.h"
+#include "svc_batlog.h"
 #include "ui.h"
 
 static const char *TAG = "main";
@@ -98,6 +100,12 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
             ESP_LOGI(TAG, "stisk A po probuzeni ignorovan");
             return;
         }
+    }
+
+    // Zhasnuty displej (nahravani): stisk ho jen rozsviti. Dlouhy stisk A
+    // (stop nahravky) plati i potme.
+    if (svc_screen_button(btn == HAL_BTN_A && evt == HAL_BTN_EVT_LONG)) {
+        return;
     }
 
     // Dlouhy stisk A = start/stop nahravani (toggle). Rozhodnuti "start vs.
@@ -376,11 +384,14 @@ static void rec_task(void *arg)
             continue;
         }
         ui_show_recording(true, 0);
+        svc_screen_rec_start();
+        svc_batlog_start(path);
         uint32_t last = 0xFFFFFFFFu;
         while (rec_is_recording()) {
             if (svc_recorder_write() != ESP_OK) {
                 break;   // chyba SD/audio -> ukonci nahravku
             }
+            svc_screen_tick();
             uint32_t s = svc_recorder_elapsed_s();
             if (s != last) {
                 last = s;
@@ -390,9 +401,11 @@ static void rec_task(void *arg)
                 rec_clear_if_gen(my_gen);   // bezpecnostni strop delky
             }
         }
+        svc_screen_rec_stop();       // rozsvitit i pri konci kvuli chybe nebo stropu delky
         svc_recorder_stop();
         rec_clear_if_gen(my_gen);
         ui_show_recording(false, 0);
+        svc_batlog_stop();           // az po zvuku, ale pred rec_iteration_done (pak uz lze usnout)
 
         // Nahravka hotova -> predej frontu workeru (upload+prepis bezi na pozadi,
         // takze muzes hned nahravat dal).
@@ -409,6 +422,8 @@ static void status_task(void *arg)
         int pct = hal_power_battery_percent();
         float v = hal_power_battery_voltage();
         bool chg = hal_power_is_charging();
+
+        svc_batlog_sample(v, chg, svc_screen_is_off());
 
         char ip[16] = "-";
         svc_wifi_state_t wst = svc_wifi_state();
@@ -468,7 +483,8 @@ void app_main(void)
         ESP_LOGE(TAG, "ui_init failed");
     }
     ui_set_mode_label(s_mode == APP_MODE_TASKS ? "UKOLY" : "MEETING");
-    hal_display_backlight_set(80);
+    svc_screen_init();
+    svc_batlog_init();
     // Browse UI (T5b) - po ui_init, pred tlacitky. Selhani = jen bez browse.
     if (ui_ok && mode_tasks_init(s_mode) != ESP_OK) {
         ESP_LOGE(TAG, "mode_tasks_init failed - browse vypnuto");
@@ -510,7 +526,7 @@ void app_main(void)
 
     // Tasky pred (potenc. blokujicim) WiFi startem, aby displej i nahravani jely hned.
     // rec_task uz nedela HTTP (jen nahrava) -> staci mensi stack; upload dela worker.
-    xTaskCreate(status_task, "status", 4096, NULL, 3, NULL);
+    xTaskCreate(status_task, "status", 6144, NULL, 3, NULL);
     xTaskCreate(rec_task, "rec", 4096, NULL, 4, &s_rec_task);
 
     ESP_LOGI(TAG, "Phase 0 bring-up done");
