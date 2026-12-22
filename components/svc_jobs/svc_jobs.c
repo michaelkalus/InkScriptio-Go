@@ -447,6 +447,7 @@ static bool list_cb(const store_ent_t *e, void *ctx)
     int min_i = 0;
     for (int i = 0; i < c->n; i++) {
         if (c->out[i].index == e->id.index) {   // prepis k nahravce, ktera uz tu je
+            c->out[i].has_txt = (e->ext == STORE_TXT);
             if (c->out[i].date == 0) {
                 c->out[i].date = e->mtime;
             }
@@ -469,6 +470,7 @@ static bool list_cb(const store_ent_t *e, void *ctx)
     it->index = e->id.index;
     it->date = e->mtime;
     it->date_from_wav = (e->ext == STORE_WAV && e->mtime != 0);
+    it->has_txt = (e->ext == STORE_TXT);
     return true;
 }
 
@@ -495,7 +497,8 @@ int svc_jobs_list(const char *prefix, svc_jobs_item_t *out, int cap)
     }
     // stav + datum z .inf az po serazeni (min. pristupu na kartu, cap polozek)
     for (int i = 0; i < n; i++) {
-        out[i].state = svc_jobs_item_state(out[i].name);
+        // Hledani jednoho souboru prochazi celou slozku -> u hotovych ho vynechat.
+        out[i].state = out[i].has_txt ? JOB_UI_DONE : svc_jobs_item_state(out[i].name);
         char v[24];
         if (!out[i].date_from_wav &&
             svc_store_inf_get(out[i].name, "date", v, sizeof(v)) == STORE_INF_OK && v[0] != '\0') {

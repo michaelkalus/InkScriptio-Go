@@ -39,6 +39,7 @@ typedef struct {
     job_ui_state_t state;      // viz job_view.h
     time_t         date;       // cas .wav, jinak date z .inf, jinak cas .txt; 0 = nezname
     bool           date_from_wav;
+    bool           has_txt;    // prepis je na karte
 } svc_jobs_item_t;
 
 // Nahravky a prepisy <prefix>NNNN (prefix "task_"/"rec_"), i kdyz existuje jen
