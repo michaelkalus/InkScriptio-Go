@@ -52,6 +52,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_resp_field
 	./test_job_policy
 	./test_devpass
+	python3 test_check_image.py
 
 test_job_index: $(JOBIDX_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(JOBIDX_SRC)

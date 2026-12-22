@@ -27,6 +27,7 @@
 #include "esp_random.h"
 #include "bootloader_random.h"
 #include "nvs.h"
+#include "esp_app_desc.h"
 #include "esp_log.h"
 #include "lwip/sockets.h"
 
@@ -1098,7 +1099,10 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
                   "<label class=c><input type=checkbox name=confirm_off value=1> "
                   "Rozumim: vypnuty portal pujde zapnout jen upravou device.txt na "
                   "karte</label>"
-                  "<button>Ulozit a restartovat</button></form>");
+                  "<button>Ulozit a restartovat</button></form>"
+                  "<p class=mut>Verze firmwaru: ");
+    page_send(&p, esp_app_get_description()->version);
+    page_send(&p, "</p>");
     return page_end(&p);
 }
 

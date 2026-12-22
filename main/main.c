@@ -21,6 +21,8 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
+#include "esp_app_desc.h"
+#include "board_desc.h"
 #include "esp_timer.h"
 #include "nvs.h"
 
@@ -448,6 +450,9 @@ static void nvs_failed_halt(void)
 
 void app_main(void)
 {
+    ESP_LOGI(TAG, "firmware %s, deska %s", esp_app_get_description()->version,
+             go_board_desc.board);
+
     // Ulozici vrstva (NVS pro konfiguraci)
     bool nvs_ok = (hal_storage_nvs_init() == ESP_OK);
     // Heslo zarizeni (sit nastaveni + portal): hned po NVS a PRED ADC/I2S/WiFi -
