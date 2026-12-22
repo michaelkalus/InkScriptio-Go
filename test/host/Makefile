@@ -40,8 +40,9 @@ MIC_SRC = ../../components/svc_recorder/mic_level.c test_mic_level.c
 STORE_INC = -I../../components/svc_store/include
 STNAME_SRC = ../../components/svc_store/store_name.c test_store_name.c
 STINF_SRC = ../../components/svc_store/store_inf.c test_store_inf.c
+LEASE_SRC = ../../components/svc_store/rec_lease.c test_rec_lease.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -69,6 +70,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_mic_level
 	./test_store_name
 	./test_store_inf
+	./test_rec_lease
 	bash ./test_sd_presun.sh
 
 test_job_index: $(JOBIDX_SRC)
@@ -152,5 +154,8 @@ test_store_inf: $(STINF_SRC)
 test_devpass: $(DEVPASS_SRC)
 	$(CC) $(CFLAGS) $(PORTAL_INC) -o $@ $(DEVPASS_SRC)
 
+test_rec_lease: $(LEASE_SRC)
+	$(CC) $(CFLAGS) $(STORE_INC) -o $@ $(LEASE_SRC)
+
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_batlog_core test_wav_rescue test_batt_guard test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease

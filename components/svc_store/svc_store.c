@@ -2,14 +2,17 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "freertos/task.h"
 #include "esp_log.h"
 #include "ff.h"
 
 #include "fs_replace.h"
 #include "hal_storage.h"
+#include "rec_lease.h"
 
 static const char *TAG = "svc_store";
 
@@ -21,6 +24,11 @@ static SemaphoreHandle_t s_lock;              // .inf + cisla; vznika v svc_stor
 static char s_inf[STORE_INF_MAX + 1];         // pod s_lock
 static int  s_max[KIND_COUNT] = { MAX_UNKNOWN, MAX_UNKNOWN };   // pod s_lock
 static int  s_root_files;
+static volatile bool s_card_lost;
+
+static StaticSemaphore_t s_lease_lock_buf;
+static SemaphoreHandle_t s_lease_lock;        // jen s_lease, nikdy pres praci s kartou
+static rec_lease_t s_lease;
 
 static bool lock(void)
 {
@@ -140,6 +148,69 @@ store_state_t svc_store_state(const char *path)
     return (r == FR_NO_FILE || r == FR_NO_PATH) ? STORE_ABSENT : STORE_IO_ERROR;
 }
 
+store_state_t svc_store_stat(const char *wav_name, store_ext_t ext,
+                             uint32_t *size, time_t *mtime)
+{
+    char p[STORE_PATH_MAX];
+    char fp[STORE_PATH_MAX];
+    if (!svc_store_sibling_path(wav_name, ext, p, sizeof(p)) || !fat_path(p, fp, sizeof(fp))) {
+        return STORE_IO_ERROR;
+    }
+    FILINFO fi;
+    FRESULT r = f_stat(fp, &fi);
+    if (r != FR_OK) {
+        return (r == FR_NO_FILE || r == FR_NO_PATH) ? STORE_ABSENT : STORE_IO_ERROR;
+    }
+    if (size != NULL) {
+        *size = (uint32_t)fi.fsize;     // FAT32: soubor je vzdy < 4 GB
+    }
+    if (mtime != NULL) {
+        *mtime = fat_time(fi.fdate, fi.ftime);
+    }
+    return STORE_PRESENT;
+}
+
+store_state_t svc_store_leftover(const char *wav_name)
+{
+    static const store_ext_t exts[] = { STORE_PART, STORE_TXT, STORE_JOB, STORE_ERR };
+    for (size_t i = 0; i < sizeof(exts) / sizeof(exts[0]); i++) {
+        char p[STORE_PATH_MAX];
+        if (!svc_store_sibling_path(wav_name, exts[i], p, sizeof(p)) ||
+            (exts[i] != STORE_PART && strlcat(p, ".tmp", sizeof(p)) >= sizeof(p))) {
+            return STORE_IO_ERROR;
+        }
+        store_state_t st = svc_store_state(p);
+        if (st != STORE_ABSENT) {
+            return st;
+        }
+    }
+    return STORE_ABSENT;
+}
+
+bool svc_store_copy_time(const char *wav_name)
+{
+    char p[STORE_PATH_MAX];
+    char wav[STORE_PATH_MAX];
+    char txt[STORE_PATH_MAX];
+    if (!svc_store_sibling_path(wav_name, STORE_WAV, p, sizeof(p)) || !fat_path(p, wav, sizeof(wav)) ||
+        !svc_store_sibling_path(wav_name, STORE_TXT, p, sizeof(p)) || !fat_path(p, txt, sizeof(txt))) {
+        return false;
+    }
+    FILINFO fi;
+    return f_stat(wav, &fi) == FR_OK && fat_time(fi.fdate, fi.ftime) != 0 &&
+           f_utime(txt, &fi) == FR_OK;
+}
+
+void svc_store_card_lost(void)
+{
+    s_card_lost = true;
+}
+
+bool svc_store_card_ok(void)
+{
+    return !s_card_lost;
+}
+
 // ---------------- Cesty ----------------
 
 bool svc_store_file_path(const char *fname, char *out, size_t cap)
@@ -224,6 +295,7 @@ bool svc_store_boot(int *root_files)
 {
     if (s_lock == NULL) {
         s_lock = xSemaphoreCreateMutexStatic(&s_lock_buf);
+        s_lease_lock = xSemaphoreCreateMutexStatic(&s_lease_lock_buf);
     }
     lock();
     bool ok = refresh();
@@ -273,14 +345,17 @@ static store_inf_status_t inf_load(const char *path, size_t *len)
     *len = 0;
     // Rozdelana zmena se doresi driv, nez se obsahu uveri (mohlo by v ni byt txt=off).
     if (!fs_replace_recover(path)) {
-        return STORE_INF_BAD;
+        return STORE_INF_IO_ERROR;
     }
     int n = fs_read_all(path, s_inf, sizeof(s_inf));
     if (n == FS_READ_MISSING) {
         return STORE_INF_MISSING;
     }
     if (n < 0) {
-        return STORE_INF_BAD;
+        // Prilis dlouhy soubor je poskozeny; u ostatniho nevime, co v nem je.
+        struct stat st;
+        return (stat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > STORE_INF_MAX)
+                   ? STORE_INF_BAD : STORE_INF_IO_ERROR;
     }
     *len = (size_t)n;
     return store_inf_check(s_inf, (size_t)n);
@@ -294,7 +369,7 @@ store_inf_status_t svc_store_inf_get(const char *wav_name, const char *key,
     }
     char p[STORE_PATH_MAX];
     if (!svc_store_sibling_path(wav_name, STORE_INF, p, sizeof(p)) || !lock()) {
-        return STORE_INF_BAD;
+        return STORE_INF_IO_ERROR;
     }
     size_t len;
     store_inf_status_t st = inf_load(p, &len);
@@ -312,7 +387,8 @@ bool svc_store_inf_set(const char *wav_name, const char *const kv[][2], size_t n
         return false;
     }
     size_t len;
-    bool ok = inf_load(p, &len) != STORE_INF_BAD;
+    store_inf_status_t st = inf_load(p, &len);
+    bool ok = (st == STORE_INF_OK || st == STORE_INF_MISSING);
     for (size_t i = 0; ok && i < n; i++) {
         int r = store_inf_set(s_inf, len, sizeof(s_inf), kv[i][0], kv[i][1]);
         ok = (r >= 0);
@@ -325,4 +401,94 @@ bool svc_store_inf_set(const char *wav_name, const char *const kv[][2], size_t n
         ESP_LOGW(TAG, "%s: .inf se nepodarilo zapsat", wav_name);
     }
     return ok;
+}
+
+// true = soubor uz na karte neni.
+static bool remove_path(const char *path)
+{
+    char fp[STORE_PATH_MAX];
+    if (!fat_path(path, fp, sizeof(fp))) {
+        return false;
+    }
+    FRESULT r = f_unlink(fp);
+    return r == FR_OK || r == FR_NO_FILE;
+}
+
+bool svc_store_inf_remove(const char *wav_name)
+{
+    char p[STORE_PATH_MAX];
+    char n[STORE_PATH_MAX];
+    if (!svc_store_sibling_path(wav_name, STORE_INF, p, sizeof(p)) ||
+        strlcpy(n, p, sizeof(n)) >= sizeof(n) || strlcat(n, ".new", sizeof(n)) >= sizeof(n) ||
+        !lock()) {
+        return false;
+    }
+    bool ok = remove_path(n) && remove_path(p);
+    unlock();
+    return ok;
+}
+
+// ---------------- Rezervace nahravky ----------------
+
+typedef bool (*lease_op_t)(rec_lease_t *t, store_id_t id);
+
+static bool lease_do(const char *wav_name, lease_op_t op)
+{
+    store_id_t id;
+    store_ext_t ext;
+    if (s_lease_lock == NULL || !store_name_parse(wav_name, &id, &ext)) {
+        return false;
+    }
+    xSemaphoreTake(s_lease_lock, portMAX_DELAY);
+    bool ok = op(&s_lease, id);
+    xSemaphoreGive(s_lease_lock);
+    return ok;
+}
+
+static bool op_unshare(rec_lease_t *t, store_id_t id)
+{
+    rec_lease_unshare(t, id);
+    return true;
+}
+
+static bool op_unclaim(rec_lease_t *t, store_id_t id)
+{
+    rec_lease_unclaim(t, id);
+    return true;
+}
+
+static bool op_ready(rec_lease_t *t, store_id_t id)
+{
+    return rec_lease_claim_ready(t, id);
+}
+
+bool svc_store_use_begin(const char *wav_name)
+{
+    return lease_do(wav_name, rec_lease_share);
+}
+
+void svc_store_use_end(const char *wav_name)
+{
+    (void)lease_do(wav_name, op_unshare);
+}
+
+bool svc_store_excl_begin(const char *wav_name, uint32_t timeout_ms)
+{
+    if (!lease_do(wav_name, rec_lease_claim)) {
+        return false;
+    }
+    TickType_t start = xTaskGetTickCount();
+    while (!lease_do(wav_name, op_ready)) {
+        if (xTaskGetTickCount() - start >= pdMS_TO_TICKS(timeout_ms)) {
+            (void)lease_do(wav_name, op_unclaim);
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return true;
+}
+
+void svc_store_excl_end(const char *wav_name)
+{
+    (void)lease_do(wav_name, op_unclaim);
 }

@@ -540,6 +540,9 @@ static void status_task(void *arg)
             card_state_t before = card.state;
             bool returned = card_watch_step(&card, hal_storage_sdcard_sample(card.state != CARD_OK));
             s_card_bad = (card.state != CARD_OK);
+            if (s_card_bad) {
+                svc_store_card_lost();
+            }
             if (card.state != before) {
                 ESP_LOGW(TAG, "SD karta: %s", card.state == CARD_OK ? "OK" :
                          card.state == CARD_MISSING ? "chybi" : "nejde cist");

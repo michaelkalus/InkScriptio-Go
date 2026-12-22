@@ -140,6 +140,11 @@ card_sample_t hal_storage_sdcard_sample(bool probe)
     return s;
 }
 
+bool hal_storage_sdcard_alive(void)
+{
+    return s_card != NULL && sdmmc_get_status(s_card) == ESP_OK;
+}
+
 uint64_t hal_storage_sdcard_size(void)
 {
     if (s_card == NULL) {

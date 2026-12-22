@@ -21,7 +21,8 @@ extern "C" {
 typedef enum {
     STORE_INF_OK = 0,
     STORE_INF_MISSING,   // soubor neni (tady se nevraci, urcuje svc_store)
-    STORE_INF_BAD,       // poskozeny / necitelny / neznama verze
+    STORE_INF_BAD,       // precteny, ale poskozeny / neznama verze
+    STORE_INF_IO_ERROR,  // nejde precist (nevime, co v nem je; tady se nevraci)
 } store_inf_status_t;
 
 // OK = jen tisknutelne ASCII a konce radku (\n nebo \r\n), kazdy neprazdny

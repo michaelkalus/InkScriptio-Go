@@ -39,6 +39,9 @@ bool hal_storage_fat_drive(char out[3]);
 // nenahrava. Volat z jednoho tasku.
 card_sample_t hal_storage_sdcard_sample(bool probe);
 
+// Odpovida pripojena karta? Jen dotaz na stav, smi se volat z libovolneho tasku.
+bool hal_storage_sdcard_alive(void);
+
 // Kapacita SD v bajtech (0 pokud nenamontovana).
 uint64_t hal_storage_sdcard_size(void);
 

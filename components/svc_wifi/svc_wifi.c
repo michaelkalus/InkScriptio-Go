@@ -617,7 +617,7 @@ static void send_rec_item(page_t *p, const rec_item_t *it)
                  "<a class=\"b ok\" href=\"/rec?f=%.*s.txt\">Prepis</a></li>",
                  (int)strcspn(it->name, "."), it->name);
         page_send(p, line);
-    } else if (inf == STORE_INF_BAD || (inf == STORE_INF_OK && strcmp(txt, "off") == 0)) {
+    } else if (inf == STORE_INF_BAD || inf == STORE_INF_IO_ERROR || (inf == STORE_INF_OK && strcmp(txt, "off") == 0)) {
         // Stejne poradi jako job_ui_state (svc_jobs zavisi na svc_wifi, volat nejde).
         page_send(p, "<span class=\"b mut\">Bez prepisu</span></li>");
     } else if (svc_store_sibling_path(it->name, STORE_ERR, errpath, sizeof(errpath)) &&

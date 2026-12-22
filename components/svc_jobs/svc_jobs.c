@@ -366,13 +366,15 @@ static bool read_err(const char *wav_name, err_info_t *out)
     return true;
 }
 
-// Prepis zamerne smazany (txt=off) / .inf necitelny, takze to nevime.
-static void read_txt_off(const char *wav_name, bool *txt_off, bool *inf_bad)
+// Prepis zamerne smazany (txt=off) / .inf poskozeny, takze to nevime.
+// false = .inf ted nejde precist.
+static bool read_txt_off(const char *wav_name, bool *txt_off, bool *inf_bad)
 {
     char v[8];
     store_inf_status_t st = svc_store_inf_get(wav_name, "txt", v, sizeof(v));
     *inf_bad = (st == STORE_INF_BAD);
     *txt_off = (st == STORE_INF_OK && strcmp(v, "off") == 0);
+    return st != STORE_INF_IO_ERROR;
 }
 
 // Ma dany .wav vysledek k preskoceni ve scanu? CISTY PREDIKAT - ZADNA mutace
@@ -393,7 +395,10 @@ static bool has_result(const char *wav_name, bool *unknown)
         return true;
     }
     bool txt_off, inf_bad;
-    read_txt_off(wav_name, &txt_off, &inf_bad);
+    if (!read_txt_off(wav_name, &txt_off, &inf_bad)) {
+        *unknown = true;
+        return true;
+    }
     if (txt_off || inf_bad) {
         return true;
     }
@@ -423,7 +428,7 @@ job_ui_state_t svc_jobs_item_state(const char *name)
     bool has_txt = svc_store_sibling_state(name, STORE_TXT) == STORE_PRESENT;
     bool txt_off = false, inf_bad = false;
     if (!has_txt) {
-        read_txt_off(name, &txt_off, &inf_bad);
+        inf_bad = !read_txt_off(name, &txt_off, &inf_bad) || inf_bad;   // nevime = neposila se
     }
     err_info_t e;
     (void)read_err(name, &e);    // necitelny = jako by nebyl
@@ -888,7 +893,8 @@ static bool step_one(const char *name)
         // Necitelny .inf ale neznamena "nema": pod jinym oznacenim by server
         // nahravku priste nepoznal -> radeji pockat.
         char rid[64];
-        if (svc_store_inf_get(name, "rid", rid, sizeof(rid)) == STORE_INF_BAD) {
+        store_inf_status_t rst = svc_store_inf_get(name, "rid", rid, sizeof(rid));
+        if (rst == STORE_INF_BAD || rst == STORE_INF_IO_ERROR) {
             schedule_after(name, now_us(), BACKOFF_BASE_MS);
             return false;
         }
