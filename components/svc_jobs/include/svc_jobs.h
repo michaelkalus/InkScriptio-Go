@@ -19,6 +19,10 @@ bool      svc_jobs_ready(void);
 void      svc_jobs_start(void);
 void      svc_jobs_notify(void);
 void      svc_jobs_set_active(const char *wav_path);
+// Nova nahravka ("rec_0053.wav"): zapise do .inf jeji recording_id pro server.
+// Volat po set_active, PRED svc_recorder_start - i nahravka zachranena po
+// vypadku ho pak ma. Selhani jen zaloguje (posle se pod nazvem souboru).
+void      svc_jobs_recording_begin(const char *wav_name);
 // Vraci dalsi index pro prefix ("rec_"/"task_"). Perzistentni monotonni
 // citac v NVS (nikdy nerecykluje, durable per volani). -1 pri preteceni (>9999)
 // nebo chybe NVS, -2 kdyz nejde precist karta.

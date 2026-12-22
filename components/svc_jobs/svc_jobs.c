@@ -149,6 +149,18 @@ void svc_jobs_set_active(const char *wav_path)
     jobs_unlock();
 }
 
+void svc_jobs_recording_begin(const char *wav_name)
+{
+    char base[24];
+    char rid[40];
+    snprintf(base, sizeof(base), "%.*s", (int)strcspn(wav_name, "."), wav_name);
+    if (!rid_format(base, svc_jobs_install_id(), rid, sizeof(rid))) {
+        return;
+    }
+    const char *const kv[][2] = { { "rid", rid } };
+    (void)svc_store_inf_set(wav_name, kv, 1);   // selhani loguje svc_store
+}
+
 // Mapovani prefixu na NVS klic citace. NULL = neznamy prefix.
 static const char *seq_key_for(const char *prefix)
 {
@@ -267,6 +279,26 @@ static inline int64_t ms_to_us(int ms)
 }
 
 // ---------------- Pomocne: provider ----------------
+
+// Kdo prepis vytvoril (az kdyz je .txt ulozeny). Selhani nic nemeni.
+static void note_via(const char *name, const char *via)
+{
+    const char *const kv[][2] = { { "via", via } };
+    (void)svc_store_inf_set(name, kv, 1);
+}
+
+// Server nahravku prijal: cislo ulohy, otisk serveru a jestli si nechava zvuk.
+static void note_accepted(const char *name, const char *job_id)
+{
+    char srv[12];
+    snprintf(srv, sizeof(srv), "%lu", (unsigned long)svc_inkscriptio_srv_fp());
+    const char *const kv[][2] = {
+        { "job", job_id },
+        { "srv", srv },
+        { "keep", svc_inkscriptio_keeps_audio() ? "1" : "0" },
+    };
+    (void)svc_store_inf_set(name, kv, sizeof(kv) / sizeof(kv[0]));
+}
 
 // Sync provider: telo je odeslane (nebo se neodesle) -> WiFi zpet do usporneho
 // rezimu; samotne cekani na prepis uz propustnost nepotrebuje.
@@ -796,6 +828,7 @@ static bool step_one(const char *name)
         esp_err_t r = svc_inkscriptio_transcribe_sync(wav, txtp, sync_body_sent, &ec);
         int64_t done = now_us();   // odklad se pocita od konce (cekani je dlouhe)
         if (r == ESP_OK && svc_store_state(txtp) != STORE_ABSENT) {
+            note_via(name, "openai");
             unlink(jobp);
             drop_due(name);
             ESP_LOGI(TAG, "prepis hotov -> %s", txtp);
@@ -828,12 +861,18 @@ static bool step_one(const char *name)
         // Upload = objemny prenos (radove MB) -> radio bez power save jen po dobu
         // uploadu (modem sleep jinak propustnost nekolikanasobne snizi).
         svc_wifi_set_high_throughput(true);
-        esp_err_t r = svc_inkscriptio_upload(wav, NULL, type_tag, newid, sizeof(newid), &ec);
+        // Starsi nahravky rid nemaji -> posilaji se pod nazvem souboru jako drive.
+        char rid[64];
+        if (svc_store_inf_get(name, "rid", rid, sizeof(rid)) != STORE_INF_OK) {
+            rid[0] = '\0';
+        }
+        esp_err_t r = svc_inkscriptio_upload(wav, rid, NULL, type_tag, newid, sizeof(newid), &ec);
         svc_wifi_set_high_throughput(false);
         t = now_us();   // backoff az od konce uploadu (muze trvat minuty)
         if (r == ESP_OK) {
             net_hold_ok(&s_hold, true);
             clear_stale_err(name, errp);
+            note_accepted(name, newid);   // pred .job: ten po dokonceni zmizi
             // upload OK -> RESET attempts (poll faze ma cerstvy CAP)
             if (write_job(jobp, newid, 0) == ESP_OK) {
                 schedule_after(name, t, POLL_BASE_MS);   // pollni brzy
@@ -893,6 +932,7 @@ static bool step_one(const char *name)
         // .txt realne existuje (i 0 bajtu = validni). Zapis prosel, takze chyba
         // cteni neni duvod pocitat neuspesny pokus - rozhodne az pristi scan.
         if (svc_store_state(txtp) != STORE_ABSENT) {
+            note_via(name, "ink");
             unlink(jobp);
             drop_due(name);
             ESP_LOGI(TAG, "prepis hotov -> %s", txtp);

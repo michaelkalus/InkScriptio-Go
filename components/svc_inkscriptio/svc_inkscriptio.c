@@ -273,6 +273,18 @@ uint32_t svc_inkscriptio_server_fp(void)
     return s_server_fp;
 }
 
+uint32_t svc_inkscriptio_srv_fp(void)
+{
+    char kanon[sizeof(s_cfg.base_url) + sizeof(s_cfg.token) + 2];
+    snprintf(kanon, sizeof(kanon), "%s|%s", s_cfg.base_url, s_cfg.token);
+    return fsutil_fnv1a_str(kanon);
+}
+
+bool svc_inkscriptio_keeps_audio(void)
+{
+    return !s_cfg.delete_after;
+}
+
 // ---------------- Pomocne ----------------
 
 static void set_auth_header(esp_http_client_handle_t c)
@@ -377,7 +389,8 @@ esp_err_t svc_inkscriptio_ping(svc_err_class_t *err_class)
 
 // ---------------- Upload ----------------
 
-esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
+esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
+                                 const char *title,
                                  const char *extra_tag,
                                  char *job_id, size_t job_id_len,
                                  svc_err_class_t *err_class)
@@ -401,13 +414,17 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
     const char *fname = strrchr(wav_path, '/');
     fname = (fname != NULL) ? fname + 1 : wav_path;
 
-    // recording_id = zaklad nazvu souboru bez pripony (stabilni, unikatni per
-    // device -> server ho muze pouzit jako volitelny idempotency key).
-    char rec_id[40];
-    strlcpy(rec_id, fname, sizeof(rec_id));
-    char *rdot = strrchr(rec_id, '.');
-    if (rdot != NULL) {
-        *rdot = '\0';
+    // recording_id = stabilni klic nahravky; server podle device_id + recording_id
+    // pozna opakovane odeslani. Bez zadani zaklad nazvu souboru.
+    char rec_id[64];
+    if (recording_id != NULL && recording_id[0] != '\0') {
+        strlcpy(rec_id, recording_id, sizeof(rec_id));
+    } else {
+        strlcpy(rec_id, fname, sizeof(rec_id));
+        char *rdot = strrchr(rec_id, '.');
+        if (rdot != NULL) {
+            *rdot = '\0';
+        }
     }
 
     // meta JSON pres cJSON (spravny escaping vsech retezcu; duration z velikosti

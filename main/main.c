@@ -407,6 +407,7 @@ static void rec_task(void *arg)
                   svc_store_sibling_state(name, STORE_PART) == STORE_ABSENT;
         if (ok) {
             svc_jobs_set_active(path);   // worker tento soubor preskoci (nahrava se)
+            svc_jobs_recording_begin(name);
             ok = svc_recorder_start(path) == ESP_OK;
         } else {
             ESP_LOGE(TAG, "%s: soubor uz existuje nebo karta nejde cist", name);
