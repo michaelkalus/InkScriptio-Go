@@ -46,6 +46,7 @@
 #include "svc_screen.h"
 #include "svc_batlog.h"
 #include "batt_guard.h"
+#include "batt_pct.h"
 #include "wav_rescue.h"
 #include "mic_level.h"
 #include "ui.h"
@@ -514,13 +515,14 @@ static void status_task(void *arg)
 {
     (void)arg;
     batt_guard_t guard = { 0 };
+    batt_pct_t batt = { 0 };
     card_watch_t card;
     card_watch_init(&card, hal_storage_sdcard_mounted());
     const char *shown = NULL;       // upozorneni, ktere je prave na displeji
     while (true) {
-        int pct = hal_power_battery_percent();
         float v = hal_power_battery_voltage();
         bool chg = hal_power_is_charging();
+        int pct = batt_pct_step(&batt, (int)(v * 1000.0f), chg);
 
         svc_batlog_sample(v, chg, svc_screen_is_off());
 
