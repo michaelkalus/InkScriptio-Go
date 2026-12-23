@@ -17,8 +17,9 @@ static const char *TAG = "svc_screen";
 static SemaphoreHandle_t s_lock = NULL;
 static rec_screen_t s_st;
 
-void svc_screen_init(void)
+void svc_screen_init(int rec_off_s, int idle_off_s)
 {
+    rec_screen_init(&s_st, esp_timer_get_time(), rec_off_s * 1000000LL, idle_off_s * 1000000LL);
     s_lock = xSemaphoreCreateMutex();
     if (s_lock == NULL) {
         ESP_LOGE(TAG, "zamek nelze vytvorit - displej nebude zhasinat");
@@ -32,6 +33,9 @@ void svc_screen_rec_start(void)
         return;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_st.off) {
+        hal_display_backlight_set(BACKLIGHT_ON_PCT);
+    }
     rec_screen_start(&s_st, esp_timer_get_time());
     xSemaphoreGive(s_lock);
 }
@@ -45,18 +49,19 @@ void svc_screen_rec_stop(void)
     if (s_st.off) {
         hal_display_backlight_set(BACKLIGHT_ON_PCT);
     }
-    rec_screen_stop(&s_st);
+    rec_screen_stop(&s_st, esp_timer_get_time());
     xSemaphoreGive(s_lock);
 }
 
-void svc_screen_tick(void)
+void svc_screen_tick(bool hold)
 {
     if (s_lock == NULL) {
         return;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (rec_screen_tick(&s_st, esp_timer_get_time())) {
-        hal_display_backlight_set(0);
+    rec_screen_act_t act = rec_screen_tick(&s_st, esp_timer_get_time(), hold);
+    if (act != REC_SCREEN_KEEP) {
+        hal_display_backlight_set(act == REC_SCREEN_ON ? BACKLIGHT_ON_PCT : 0);
     }
     xSemaphoreGive(s_lock);
 }
