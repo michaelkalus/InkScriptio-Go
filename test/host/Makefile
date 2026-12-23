@@ -1,6 +1,7 @@
 # Host testy ciste logiky (bez ESP-IDF) - gcc
 CC ?= cc
-CFLAGS = -std=c11 -Wall -Wextra -Werror
+# gnu11: s c11 schova glibc na Linuxu POSIX funkce (fileno, fsync)
+CFLAGS = -std=gnu11 -Wall -Wextra -Werror
 INC = -I../../components/svc_jobs/include
 
 JOBIDX_SRC = ../../components/svc_jobs/job_index.c test_job_index.c
