@@ -1,0 +1,58 @@
+# Contributing to InkScriptio Go
+
+Thank you for considering a contribution. Bug reports, documentation fixes and
+code are all welcome.
+
+## Before you start
+
+- **Security issues:** do not open a public issue. Follow the
+  [InkScriptio security policy](https://github.com/michaelkalus/InkScriptio/blob/main/SECURITY.md)
+  and mention InkScriptio Go.
+- **Bugs and ideas:** use the
+  [InkScriptio issues](https://github.com/michaelkalus/InkScriptio/issues) and
+  put "InkScriptio Go" in the title. Include the board model and the firmware
+  version (**MENU → Info**).
+- **Larger changes and new boards:** open an issue first and describe what you
+  want to do.
+- **Never attach** real recordings, transcripts, passwords or tokens.
+
+## Development setup
+
+Install ESP-IDF **v5.5.5** and follow
+[Build from source](README.md#build-from-source). The logic that does not depend
+on hardware has tests that run on your computer, without a board:
+
+```sh
+make -C test/host
+```
+
+## Guidelines
+
+- Keep pull requests focused: one topic per pull request, opened against `dev`.
+- `main` and `mode_*` never access the hardware directly, only through `hal_*`
+  and `svc_*`.
+- Put logic that does not need hardware into separate files and add host tests
+  for it.
+- Take pins and chip settings from the manufacturer's documentation or example
+  code, and say in the pull request where they come from.
+- Source and configuration files contain ASCII characters only. Existing
+  comments and interface texts are in Czech without diacritics; new comments
+  may be in English.
+- Colors on the display come from `components/ui/include/ui_theme.h`.
+- Do not add a required cloud service. The device sends recordings only to the
+  server its owner has set up.
+- Never log passwords or tokens.
+- Only submit code you have the right to share, and name the source and license
+  of anything you did not write.
+
+## Pull request checklist
+
+- [ ] `idf.py build` finishes without errors and warnings
+- [ ] `make -C test/host` passes
+- [ ] Changes to device behavior were tried on a board, or the pull request says
+      they were not
+- [ ] `README.md` and `README.cs.md` updated if needed
+- [ ] No secrets, internal host names or real recordings in the change
+
+By submitting a contribution you agree that it is provided under the project's
+[MIT License](LICENSE).

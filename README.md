@@ -1,84 +1,204 @@
-# InkScriptio Go
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.png">
+    <img src=".github/assets/logo-light.png" alt="InkScriptio Go" width="400">
+  </picture>
+</h1>
 
-Kapesní ESP32-S3 zařízení pro nahrávání schůzek a rychlé zápisky. Nahrávky
-posílá k přepisu a shrnutí do InkScriptio, které běží na vlastním serveru, a ne
-do komerčního cloudového API.
+<p align="center"><strong>English</strong> · <a href="README.cs.md">Čeština</a></p>
 
-## Proč vlastní řešení
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-093c5b" alt="License: MIT"></a>
+  <a href="#hardware"><img src="https://img.shields.io/badge/platform-ESP32--S3-2a6489" alt="Platform: ESP32-S3"></a>
+  <a href="#build-from-source"><img src="https://img.shields.io/badge/ESP--IDF-5.5.5-2a6489" alt="ESP-IDF 5.5.5"></a>
+  <a href="#project-status"><img src="https://img.shields.io/badge/status-early%20development-b45309" alt="Status: early development"></a>
+</p>
 
-- Data i AI zpracování zůstávají pod vlastní kontrolou (self-hosted
-  InkScriptio).
-- Zařízení komunikuje jen s backendem InkScriptio. Případný fallback na cizí
-  přepisovou službu řeší výhradně server a žádný API klíč není uložený
-  v zařízení.
-- Firmware je nezávislá implementace bez převzatého kódu nebo assetů.
+<p align="center"><strong>Open-source pocket AI voice recorder</strong></p>
 
-## Architektura
+<p align="center">
+Capture anywhere. Transcribe your way.<br>
+No mandatory cloud. No mandatory subscription. No vendor lock-in.
+</p>
 
-```
-[InkScriptio Go - ESP32-S3]  <-- WiFi -->  [InkScriptio - self-hosted]
-   displej / tlačítka / mikrofon              přepis + AI shrnutí
-   baterie / napájení / SD karta              device API (token auth)
-```
+<p align="center"><strong>Your device. Your voice. Your data.</strong></p>
 
-Firmware má dva režimy nad společnou HAL vrstvou (displej, tlačítka, napájení,
-WiFi, úložiště):
+<p align="center">
+  <a href="#getting-started">Getting started</a> ·
+  <a href="#controls">Controls</a> ·
+  <a href="#hardware">Hardware</a> ·
+  <a href="#privacy-and-data-flow">Privacy</a> ·
+  <a href="#build-from-source">Build</a> ·
+  <a href="https://github.com/michaelkalus/InkScriptio">InkScriptio server</a>
+</p>
 
-- **Meeting mode**: nahrávání zvuku na SD, upload do InkScriptio a zobrazení
-  stavu přepisu.
-- **Notes/task mode**: lokální poznámky a úkoly.
+---
 
-Kód je rozdělený do komponent ESP-IDF. Každá má jednu zodpovědnost: `hal_*`
-obsluhuje hardware, `svc_*` služby (WiFi, nahrávání, InkScriptio, fronta úloh)
-a `ui` displej přes LVGL. Režimy a `main` nesahají na hardware přímo, jen přes
-`hal_*` a `svc_*`.
+InkScriptio Go is firmware that turns a small ESP32-S3 board with a display into
+a pocket recorder for meetings and voice notes. It records to an SD card, sends
+the recording over Wi-Fi to a server you choose, and brings the transcript back
+to the device. It is the companion of
+[InkScriptio](https://github.com/michaelkalus/InkScriptio), a self-hosted
+transcription server.
+
+## Why InkScriptio Go?
+
+| Build it yourself | Privacy first | Provider freedom |
+|---|---|---|
+| Runs on an off-the-shelf board with a display, microphones and an SD card slot. No custom electronics. | Recordings stay on your SD card and go only to the server you set up. | Use your own InkScriptio server, or another server with an OpenAI-compatible transcription API. |
+
+## Features
+
+| Area | What is included |
+|---|---|
+| Recording | 16 kHz mono WAV on the SD card, 2 hours per recording by default (10 minutes to 4 hours), live microphone level with a warning when the sound is missing or too quiet |
+| Protection against loss | Recording works without Wi-Fi and uploads wait in a queue; an interrupted recording is recovered after restart; a low battery ends the recording properly |
+| Transcription | InkScriptio, or your own server with an OpenAI-compatible API; the transcript is saved next to the recording |
+| On the device | List of recordings with their status, transcript reader, separate modes for meetings and spoken tasks |
+| Web portal | Recordings and transcripts to download, server, Wi-Fi and device settings, protected by a password unique to each device |
+| Battery | The display turns off while recording and when idle; the device goes to sleep by itself |
+
+Tasks are recorded and transcribed. Sending them to a task tracker is not
+included yet.
 
 ## Hardware
 
-Waveshare ESP32-S3-LCD-1.54 (varianta bez dotyku): displej ST7789 240×240,
-kodeky ES8311/ES7210, IMU QMI8658, slot na SD kartu a baterie. Ovládá se dvěma
-tlačítky, PWR a +/KEY.
+**Waveshare ESP32-S3-LCD-1.54**, the variant **without touch**. The touch
+variant is not supported yet.
 
-**Výdrž baterie (orientační, negarantovaná):** při testování zařízení na jedno
-nabití nepřetržitě nahrávalo 8 h 15 min se zhasnutým displejem. Jde o jedno
-měření na jednom kusu; skutečná výdrž závisí na stavu baterie, teplotě,
-používání displeje, WiFi a odesílání nahrávek. Jedna nahrávka má výchozí limit
-2 hodiny, v nastavení ho lze změnit na 10 minut až 4 hodiny.
+| Part | Detail |
+|---|---|
+| Chip | ESP32-S3R8, 8 MB PSRAM, 16 MB flash |
+| Display | 1.54" 240×240, ST7789 |
+| Audio | ES7210 (microphones), ES8311 (output) |
+| Motion sensor | QMI8658 |
+| Storage | microSD card, FAT32 (about 110 MB per hour of audio) |
+| Connectivity | 2.4 GHz Wi-Fi |
 
-## Build
+**Battery life:** in our test the device recorded continuously for 8 h 15 min on
+one charge with the display off. This is a single measurement on one unit, not a
+guarantee. Battery condition, temperature, display use, Wi-Fi and uploads all
+affect the result.
 
-Požadavky: ESP-IDF **v5.5.5**.
+## Getting started
+
+You need the board, a microSD card formatted as FAT32, a USB-C data cable and a
+transcription server. No firmware has been released yet, so for now
+[build it from source](#build-from-source).
+
+1. **Connect to Wi-Fi.** Without a saved network the device starts its own
+   network, `InkScriptio-Go-Setup`, and shows the password and address on the
+   display. Join it, open the address and pick your Wi-Fi. Or put a `wifi.txt`
+   file on the SD card:
+
+   ```ini
+   ssid=YourNetwork
+   pass=YourPassword
+   ```
+
+2. **Open the device portal.** **MENU → Portal** on the device shows the
+   address, user name and password.
+3. **Set up the server.** On the portal's server page enter the address of your
+   InkScriptio server (`https://`) and an API key created there.
+4. **Record.** Hold **PWR** to start and hold it again to stop. The upload and
+   transcription run on their own.
+
+To use another server with an OpenAI-compatible API, choose it on the same page.
+It has been tested with [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+
+InkScriptio accepts uploads up to 200 MB by default, which is about 1 h 49 min
+of audio. For longer recordings raise `API_MAX_UPLOAD_MB` on the server.
+
+## Controls
+
+| Action | Button |
+|---|---|
+| Start / stop recording | hold **PWR** |
+| Open the menu, select, go back from detail | press **PWR** |
+| Home | double-press **PWR** |
+| Next item or page | press **+/KEY** |
+| Switch between meetings and tasks | double-press **+/KEY** |
+| Sleep | hold **+/KEY** |
+| Wake up | press **PWR** |
+
+When the display is off, the first short press only turns it on. Holding **PWR**
+starts or stops recording even in the dark. The device interface is currently in
+Czech.
+
+## Privacy and data flow
+
+```
+InkScriptio Go ──Wi-Fi, HTTPS──▶ InkScriptio (your server)
+ microphone, SD card               transcription, speakers, summary
+        ▲                                     │
+        └──────────── transcript ─────────────┘
+```
+
+- **Only your server gets the audio.** Whether it uses local models or a cloud
+  provider is decided in the settings of that server.
+- **Connections to InkScriptio always use HTTPS.** For another server you can
+  explicitly allow plain HTTP; use it only inside your own network or VPN.
+- **The SD card is not encrypted.** Recordings, transcripts and the server token
+  are readable by anyone who has the card.
+- **The device portal runs over HTTP.** Use it on a network you trust, or turn
+  it off in the settings.
+
+Recording people may require their consent. Check the rules that apply to you.
+
+## Build from source
+
+Requires [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32s3/get-started/index.html)
+**v5.5.5**.
 
 ```sh
 . ~/esp/esp-idf/export.sh
-idf.py set-target esp32s3       # jednorázově, sdkconfig z sdkconfig.defaults
+idf.py set-target esp32s3       # once, creates sdkconfig from sdkconfig.defaults
 idf.py build
 idf.py -p /dev/cu.usbmodemXXXX flash monitor
 ```
 
-Závislosti z ESP Component Registry (LVGL, esp_lvgl_port, button,
-esp_codec_dev) se stáhnou při buildu do `managed_components/`.
-
-Host testy čisté logiky (bez desky):
+Libraries (LVGL, esp_lvgl_port, button, esp_codec_dev) are downloaded during the
+build. Tests of the hardware-independent logic run on your computer:
 
 ```sh
 make -C test/host
 ```
 
-## První připojení k WiFi
+### Code structure
 
-Přihlašovací údaje k WiFi se hledají v tomto pořadí:
+| Part | Responsibility |
+|---|---|
+| `main` | Startup and wiring of the components |
+| `components/hal_*` | Hardware: display, buttons, audio, power, storage |
+| `components/svc_*` | Services: recording, Wi-Fi and portal, upload queue, server client |
+| `components/mode_*`, `components/ui` | Modes and the display interface (LVGL) |
 
-1. soubor `/sdcard/wifi.txt`;
-2. údaje uložené v NVS;
-3. setup režim se SoftAP portálem, jehož název a heslo se zobrazí na displeji.
+`main` and the modes never access the hardware directly, only through `hal_*`
+and `svc_*`. The look of the display and the portal follows the InkScriptio
+design system.
 
-## Vzhled
+## Project status
 
-Displej i webový portál zařízení se řídí design systémem InkScriptio, sekcí
-„InkScriptio Go“. Zdrojem pravdy je `.interface-design/system.md` v repozitáři
-InkScriptio.
+Early development, tested on one board model. Expect rough edges and changes
+between versions. Report problems in the
+[InkScriptio issues](https://github.com/michaelkalus/InkScriptio/issues) and put
+"InkScriptio Go" in the title. Never include passwords or tokens.
 
-## Stav projektu
+## Contributing
 
-Ve vývoji. Pilotní kus bez dotykového displeje.
+Bug reports, ideas and pull requests are welcome. Please read
+[CONTRIBUTING.md](CONTRIBUTING.md) first.
+
+## License
+
+The InkScriptio Go source code is released under the [MIT License](LICENSE).
+Firmware binaries published by the project use the same license, see
+[FIRMWARE-LICENSE.txt](FIRMWARE-LICENSE.txt). Third-party components keep their
+own licenses.
+
+### Name and logo
+
+The MIT License covers the code, not the InkScriptio and InkScriptio Go names
+and logos. You may say that your project is based on InkScriptio Go or works
+with it. If you distribute a modified version or sell a device with it, use your
+own name and logo so that it does not look like an official InkScriptio product.
