@@ -79,9 +79,6 @@ static volatile bool s_sleep_auto = false;    // o uspani zada necinnost, ne tla
 #define REC_BLOCK_MS  128                // delka bloku ze svc_recorder_write
 #define ROOT_NOTICE_S  20         // jak dlouho po startu hlasit stare soubory v koreni karty
 
-// Jak dlouho po probuzeni tlacitkem se ignoruji kratke stisky A (od startu cipu).
-#define WAKE_CLICK_GUARD_US  (3500 * 1000LL)
-
 static const char *btn_name(hal_btn_t b)
 {
     switch (b) {
@@ -120,17 +117,12 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
     s_sleep_auto = false;
     note_activity();
 
-    // Probuzeni tlacitkem A: jeho pusteni po startu by se jinak vzalo jako
-    // klik a otevrelo MENU. Kratke stisky A se proto chvili po probuzeni
-    // ignoruji (dlouhy stisk = nahravani funguje hned).
-    // Jen JEDNOU: dalsi stisky v tom okne uz jsou umyslne.
-    static bool s_wake_press_done = false;
-    if (btn == HAL_BTN_A && !s_wake_press_done && hal_power_woke_by_button()) {
-        s_wake_press_done = true;
-        if (evt != HAL_BTN_EVT_LONG && esp_timer_get_time() < WAKE_CLICK_GUARD_US) {
-            ESP_LOGI(TAG, "stisk A po probuzeni ignorovan");
-            return;
-        }
+    // Nez zmizi uvodni logo, kratke stisky nic nedelaji: zapinaci stisk (i
+    // opakovany, kdyz je displej jeste tmavy) by jinak otevrel MENU misto
+    // domovske obrazovky. Dlouhy stisk = nahravani funguje hned.
+    if (evt != HAL_BTN_EVT_LONG && ui_is_starting()) {
+        ESP_LOGI(TAG, "kratky stisk pri startu ignorovan");
+        return;
     }
 
     // Zhasnuty displej (nahravani): stisk ho jen rozsviti. Dlouhy stisk A
