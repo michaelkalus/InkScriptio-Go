@@ -52,6 +52,7 @@ static const char *TAG = "svc_wifi";
 
 static EventGroupHandle_t s_events = NULL;
 static svc_wifi_state_t s_state = SVC_WIFI_DISCONNECTED;
+static volatile bool s_netif_ready;   // esp_netif + STA/AP rozhrani existuji (nastavi svc_wifi_init)
 static httpd_handle_t s_httpd = NULL;
 static int s_retry = 0;
 static bool s_started = false;   // esp_wifi_start() uz probehl
@@ -224,6 +225,7 @@ esp_err_t svc_wifi_init(void)
 
     esp_netif_create_default_wifi_sta();
     esp_netif_create_default_wifi_ap();
+    s_netif_ready = true;
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
@@ -1961,6 +1963,11 @@ esp_err_t svc_wifi_get_ip(char *buf, size_t len)
 {
     if (buf == NULL || len == 0) {
         return ESP_ERR_INVALID_ARG;
+    }
+    // Status task bezi uz pred svc_wifi_init; dotaz na netif pred esp_netif_init
+    // bere neexistujici semafor lwIP -> assert -> restart pri startu.
+    if (!s_netif_ready) {
+        return ESP_ERR_INVALID_STATE;
     }
     const char *ifkey = (s_state == SVC_WIFI_PROVISIONING) ? "WIFI_AP_DEF" : "WIFI_STA_DEF";
     esp_netif_t *netif = esp_netif_get_handle_from_ifkey(ifkey);
