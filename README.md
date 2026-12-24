@@ -14,7 +14,7 @@
   <a href="#project-status"><img src="https://img.shields.io/badge/status-early%20development-b45309" alt="Status: early development"></a>
 </p>
 
-<p align="center"><strong>Open-source pocket AI voice recorder</strong></p>
+<p align="center"><strong>Open-source pocket AI note taker</strong></p>
 
 <p align="center">
 Capture anywhere. Transcribe your way.<br>
@@ -74,6 +74,11 @@ variant is not supported yet.
 | Motion sensor | QMI8658 |
 | Storage | microSD card, FAT32 (about 110 MB per hour of audio) |
 | Connectivity | 2.4 GHz Wi-Fi |
+
+**What it costs:** the [board with a 1000 mAh battery and without touch](https://www.waveshare.com/esp32-s3-lcd-1.54.htm?sku=33867)
+is $15.99 and a 32 GB microSD card about $10. The card holds over 250 hours of
+recordings. Approximate prices from December 2026, without shipping. The board
+with `-EN` at the end of its name comes without a battery.
 
 **Battery life:** in our test the device recorded continuously for 8 h 15 min on
 one charge with the display off. This is a single measurement on one unit, not a

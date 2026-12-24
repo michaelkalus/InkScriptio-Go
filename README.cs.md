@@ -14,7 +14,7 @@
   <a href="#stav-projektu"><img src="https://img.shields.io/badge/stav-ran%C3%BD%20v%C3%BDvoj-b45309" alt="Stav: raný vývoj"></a>
 </p>
 
-<p align="center"><strong>Open-source kapesní diktafon s AI přepisem</strong></p>
+<p align="center"><strong>Open-source kapesní AI zapisovatel schůzek</strong></p>
 
 <p align="center">
 Nahrávejte kdekoli. Přepisujte po svém.<br>
@@ -73,6 +73,11 @@ zatím podporovaná není.
 | Pohybový senzor | QMI8658 |
 | Úložiště | karta microSD, FAT32 (asi 110 MB na hodinu zvuku) |
 | Připojení | WiFi 2,4 GHz |
+
+**Kolik to stojí:** [deska s baterií 1000 mAh a bez dotyku](https://www.waveshare.com/esp32-s3-lcd-1.54.htm?sku=33867)
+stojí 15,99 USD a karta microSD 32 GB zhruba 10 USD. Na kartu se vejde přes
+250 hodin záznamu. Orientační ceny z prosince 2026 bez dopravy. Deska
+s `-EN` na konci názvu je bez baterie.
 
 **Výdrž baterie:** při našem testu zařízení na jedno nabití nepřetržitě
 nahrávalo 8 h 15 min se zhasnutým displejem. Jde o jedno měření na jednom kusu,
