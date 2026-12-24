@@ -35,9 +35,11 @@ make -C test/host
   for it.
 - Take pins and chip settings from the manufacturer's documentation or example
   code, and say in the pull request where they come from.
-- Source and configuration files contain ASCII characters only. Existing
-  comments and interface texts are in Czech without diacritics; new comments
-  may be in English.
+- Code comments, commit messages and pull requests are in English. Older
+  comments are in Czech; translate them when you change the code around them,
+  not in separate mass edits.
+- Source and configuration files contain ASCII characters only. Texts on the
+  display and in the portal are in Czech without diacritics.
 - Colors on the display come from `components/ui/include/ui_theme.h`.
 - Do not add a required cloud service. The device sends recordings only to the
   server its owner has set up.
