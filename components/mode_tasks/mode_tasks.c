@@ -14,6 +14,7 @@
 #include "freertos/task.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
+#include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "svc_jobs.h"
@@ -84,7 +85,7 @@ static svc_jobs_item_t s_items[BROWSE_LIST_CAP];   // BSS, ne stack (kolo 3)
 static int             s_item_count;
 static ui_row_t        s_rows[UI_LIST_ROWS];
 static char            s_page[PAGE_BYTES];
-static const char *const MENU_ITEMS[NAV_MENU_ITEMS] = { "Nahravky", "Portal", "Zpet" };
+static const char *const MENU_ITEMS[NAV_MENU_ITEMS] = { "Nahravky", "Portal", "Info", "Zpet" };
 #define INFO_REFRESH_MS 2000          // obrazovka Portal sleduje zmenu site
 static char s_info_shown[200];        // naposledy vykresleny text obrazovky Portal
 
@@ -337,16 +338,18 @@ static ex_res_t act_detail_down(void)
 // Vlastni heslo se na displeji neukazuje.
 #define INFO_QR_MAX (NAV_INFO_PAGES - 1)
 typedef struct {
+    const char *title;
     char text[200];
     int  qr_n;
     char qr[INFO_QR_MAX][96];
     const char *qr_title[INFO_QR_MAX];
 } info_view_t;
 
-static void info_build(info_view_t *v)
+static void info_build_portal(info_view_t *v)
 {
     svc_wifi_portal_info_t pi;
     svc_wifi_portal_info(&pi);
+    v->title = "Portal";
     v->qr_n = 0;
     switch (pi.mode) {
     case SVC_WIFI_PORTAL_SETUP:
@@ -390,6 +393,21 @@ static void info_build(info_view_t *v)
     }
 }
 
+// Obsah obrazovky INFO podle polozky menu, ze ktere se prislo.
+static void info_build(info_view_t *v, int menu_sel)
+{
+    if (menu_sel != NAV_MENU_INFO) {
+        info_build_portal(v);
+        return;
+    }
+    v->title = "Info";
+    v->qr_n = 0;
+    // Verejne repo InkScriptio - tam se hlasi i potize s timto zarizenim.
+    snprintf(v->text, sizeof(v->text),
+             "InkScriptio Go\nVerze: %s\n\ngithub.com/\nmichaelkalus/InkScriptio",
+             esp_app_get_description()->version);
+}
+
 // Stranka, ktera se opravdu ukaze: za poslednim QR kodem je zase text (0).
 static int info_page_fix(const info_view_t *v, int page)
 {
@@ -419,13 +437,13 @@ static bool info_render(const info_view_t *v, int page)
             return false;
         }
     }
-    return ui_show_info("Portal", v->text);
+    return ui_show_info(v->title, v->text);
 }
 
 static ex_res_t act_show_info(nav_state_t *c)
 {
     static info_view_t v;   // jen browse task; mimo stack
-    info_build(&v);
+    info_build(&v, c->menu_sel);
     int page = info_page_fix(&v, c->info_page);
     RENDER_TRY(info_render(&v, page));
     c->info_page = page;    // kandidat se commitne s opravdu zobrazenou strankou
@@ -559,12 +577,12 @@ static void task_main(void *arg)
                 run(&s_nav, in);
             }
         }
-        // 6) obrazovka Portal: prekresli, kdyz se mezitim zmenil stav site
+        // 6) obrazovka Portal (Info se nemeni): prekresli, kdyz se mezitim zmenil stav site
         //    (pripojeni, IP, rezim nastaveni). Neuspech = zkusi se pri dalsim tiku.
         if (s_nav.screen == NAV_INFO && !s_pending.valid && !should_stop()) {
             static info_view_t v;
             char key[sizeof(s_info_shown)];
-            info_build(&v);
+            info_build(&v, s_nav.menu_sel);
             // stav se mohl zmenit tak, ze zobrazena stranka s QR uz neexistuje
             int page = info_page_fix(&v, s_nav.info_page);
             info_key(&v, page, key, sizeof(key));

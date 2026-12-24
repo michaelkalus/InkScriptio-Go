@@ -549,7 +549,11 @@ static void page_begin(page_t *p, httpd_req_t *req, const char *title)
 
 static esp_err_t page_end(page_t *p)
 {
-    page_send(p, "</main></body></html>");
+    // Odkaz na verejne repo InkScriptio (repo firmwaru je soukrome).
+    page_send(p, "<footer class=mut>InkScriptio Go ");
+    page_send(p, esp_app_get_description()->version);
+    page_send(p, " &middot; <a href=\"https://github.com/michaelkalus/InkScriptio\">GitHub</a>"
+                 "</footer></main></body></html>");
     if (p->failed) {
         return ESP_FAIL;
     }
@@ -1127,10 +1131,7 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
                   "<label class=c><input type=checkbox name=confirm_off value=1> "
                   "Rozumim: vypnuty portal pujde zapnout jen upravou device.txt na "
                   "karte</label>"
-                  "<button>Ulozit a restartovat</button></form>"
-                  "<p class=mut>Verze firmwaru: ");
-    page_send(&p, esp_app_get_description()->version);
-    page_send(&p, "</p>");
+                  "<button>Ulozit a restartovat</button></form>");
     return page_end(&p);
 }
 
