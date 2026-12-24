@@ -60,12 +60,21 @@ int main(void)
     // dolu hned
     CHECK(feed(&b, 200, 3648, false) == 40);
 
-    // nabijeni: nahoru plynule, nejvys 99; po dobiti 100
-    CHECK(batt_pct_step(&b, 3813, true) == 60);
-    CHECK(feed(&b, 200, 3820, true) == 61);
-    CHECK(feed(&b, 200, 3810, true) == 61);
-    CHECK(feed(&b, 200, 4180, true) == 99);
-    CHECK(batt_pct_step(&b, 4115, false) == 100);
+    // pripojeni kabelu (zmereno: 84 %, pak 4,10-4,12 V): zadny skok na 99
+    b = (batt_pct_t){ 0 };
+    CHECK(batt_pct_step(&b, 3972, false) == 84);
+    CHECK(batt_pct_step(&b, 4100, true) == 85);
+    CHECK(feed(&b, 200, 4110, true) <= 88);
+    int before = b.shown;
+    CHECK(feed(&b, 200, 4000, true) == before);         // pri nabijeni neklesa
+    CHECK(feed(&b, 200, 4300, true) == 99);
+    CHECK(batt_pct_step(&b, 4115, false) == 100);       // dobito
+    // nizsi odhad po pripojeni udaj nesnizi
+    b = (batt_pct_t){ 0 };
+    CHECK(batt_pct_step(&b, 3972, false) == 84 && batt_pct_step(&b, 4050, true) == 84);
+    // start zarizeni uz na kabelu
+    b = (batt_pct_t){ 0 };
+    CHECK(batt_pct_step(&b, 4110, true) == 87);
 
     // vybita baterie ukaze 1, chyba mereni 0, pak se zacina znovu
     CHECK(feed(&b, 200, 3300, false) == 1);
