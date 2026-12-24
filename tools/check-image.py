@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-"""Overi verzi a oznaceni desky v obrazu aplikace (build/ai-noter-device.bin).
+"""Overi celistvost, verzi a oznaceni desky v obrazu aplikace (build/ai-noter-device.bin).
 
 Pevne offsety: esp_app_desc_t na 32, go_board_desc_t (main/board_desc.h) na 288.
 Konec 0 = sedi, 1 = nesedi (duvod na stderr).
 """
 import argparse
+import hashlib
 import struct
 import sys
 
+HASH_FLAG_OFFSET = 23   # hash_appended: posledni 32 B je SHA-256 vseho pred nimi
+HASH_SIZE = 32
 APP_DESC_OFFSET = 32
 APP_DESC_MAGIC = 0xABCD5432
 VERSION_OFFSET = 48
@@ -34,6 +37,9 @@ def problem(data, version, board):
     found = text(data[BOARD_OFFSET + 8:BOARD_OFFSET + 40])
     if found != board:
         return f"deska v obrazu je '{found}', cekana '{board}'"
+    if (data[HASH_FLAG_OFFSET] != 1
+            or hashlib.sha256(data[:-HASH_SIZE]).digest() != data[-HASH_SIZE:]):
+        return "obraz je poskozeny nebo neuplny"
     return None
 
 

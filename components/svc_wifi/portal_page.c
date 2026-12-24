@@ -1,5 +1,6 @@
 #include "portal_page.h"
 #include "portal_html.h"
+#include "esp_app_desc.h"
 
 void page_send(page_t *p, const char *s)
 {
@@ -76,7 +77,11 @@ void page_begin_nav(page_t *p, httpd_req_t *req, const char *title, page_tab_t t
 
 esp_err_t page_end(page_t *p)
 {
-    page_send(p, "</main></body></html>");
+    // Odkaz na verejne repo InkScriptio (repo firmwaru je soukrome).
+    page_send(p, "<footer class=mut>InkScriptio Go ");
+    page_send(p, esp_app_get_description()->version);
+    page_send(p, " &middot; <a href=\"https://github.com/michaelkalus/InkScriptio\">GitHub</a>"
+                 "</footer></main></body></html>");
     if (p->failed) {
         return ESP_FAIL;
     }

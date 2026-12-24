@@ -36,6 +36,8 @@ void mode_tasks_resume(void);
 
 // Commitnuta navigace je MENU/LIST/DETAIL (ne HOME).
 bool mode_tasks_is_browsing(void);
+// Na displeji je obrazovka Portal (adresa, heslo nebo QR kod).
+bool mode_tasks_is_info(void);
 
 #ifdef __cplusplus
 }

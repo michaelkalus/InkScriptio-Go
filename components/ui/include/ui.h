@@ -16,6 +16,9 @@ extern "C" {
 // left_handed = true -> tlacitka vlevo (levak), false -> vpravo (pravak).
 esp_err_t ui_init(bool left_handed);
 
+// true = po startu jeste sviti (nebo prave zhaslo) logo a neni co ovladat.
+bool ui_is_starting(void);
+
 // Aktualizace status radku (thread-safe, bere si LVGL lock).
 // portal=true -> setup rezim: zobrazi SSID/heslo/IP portalu (ap_ssid/ap_pass).
 void ui_set_status(bool connected, bool portal, const char *ip,

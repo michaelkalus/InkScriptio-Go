@@ -16,11 +16,15 @@ static const char *TAG = "ui";
 extern const lv_img_dsc_t ui_logo;   // ui_logo.c (generovano)
 
 #define SPLASH_MS 2200
+// Klik se ohlasi az kratce po pusteni tlacitka, proto start konci o chvili
+// pozdeji nez logo - stisk behem loga se tak jeste pocita ke startu.
+#define START_TAIL_MS 500
 
 #define PRODUCT_NAME "InkScriptio Go"
 
 static lv_obj_t *s_main = NULL;      // status obrazovka
 static lv_obj_t *s_splash = NULL;    // uvodni logo
+static volatile bool s_starting = false;   // viz ui_is_starting()
 static lv_obj_t *s_title = NULL;
 static lv_obj_t *s_rec = NULL;       // REC (nahravani)
 static lv_obj_t *s_trans = NULL;     // stav prepisu (UPLOAD/PREPIS/HOTOVO)
@@ -114,6 +118,17 @@ static const char *battery_symbol(int pct)
     if (pct >= 40) return LV_SYMBOL_BATTERY_2;
     if (pct >= BAT_LOW_PCT) return LV_SYMBOL_BATTERY_1;
     return LV_SYMBOL_BATTERY_EMPTY;
+}
+
+static void start_done_cb(lv_timer_t *t)
+{
+    (void)t;
+    s_starting = false;
+}
+
+bool ui_is_starting(void)
+{
+    return s_starting;
 }
 
 // Po uplynuti splashe prepni na status obrazovku (bezi v LVGL tasku).
@@ -245,6 +260,11 @@ esp_err_t ui_init(bool left_handed)
     lv_scr_load(s_splash);
     lv_timer_t *t = lv_timer_create(splash_done_cb, SPLASH_MS, NULL);
     lv_timer_set_repeat_count(t, 1);
+    lv_timer_t *st = lv_timer_create(start_done_cb, SPLASH_MS + START_TAIL_MS, NULL);
+    if (st != NULL) {
+        lv_timer_set_repeat_count(st, 1);
+        s_starting = true;
+    }
     lvgl_port_unlock();
 
     ESP_LOGI(TAG, "UI init OK (splash %d ms)", SPLASH_MS);

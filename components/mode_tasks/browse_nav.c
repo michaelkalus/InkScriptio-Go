@@ -48,7 +48,7 @@ nav_action_t browse_nav_step(const nav_state_t *cur, nav_input_t in, int list_ro
                 to_list_top(cand);
                 return NAV_ACT_LOAD_LIST;
             }
-            if (cur->menu_sel == NAV_MENU_PORTAL) {
+            if (cur->menu_sel == NAV_MENU_PORTAL || cur->menu_sel == NAV_MENU_INFO) {
                 cand->screen = NAV_INFO;
                 cand->info_page = 0;
                 return NAV_ACT_SHOW_INFO;

@@ -2,6 +2,7 @@
 #include "portal_html.h"
 #include "portal_page.h"
 #include "devcfg.h"
+#include "dev_limits.h"
 #include "formenc.h"
 #include "devpass.h"
 #include "server_form.h"
@@ -29,8 +30,8 @@
 #include "esp_random.h"
 #include "bootloader_random.h"
 #include "nvs.h"
-#include "esp_app_desc.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "lwip/sockets.h"
 
 static const char *TAG = "svc_wifi";
@@ -52,6 +53,7 @@ static const char *TAG = "svc_wifi";
 
 static EventGroupHandle_t s_events = NULL;
 static svc_wifi_state_t s_state = SVC_WIFI_DISCONNECTED;
+static volatile bool s_netif_ready;   // esp_netif + STA/AP rozhrani existuji (nastavi svc_wifi_init)
 static httpd_handle_t s_httpd = NULL;
 static int s_retry = 0;
 static bool s_started = false;   // esp_wifi_start() uz probehl
@@ -224,6 +226,7 @@ esp_err_t svc_wifi_init(void)
 
     esp_netif_create_default_wifi_sta();
     esp_netif_create_default_wifi_ap();
+    s_netif_ready = true;
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
@@ -460,17 +463,35 @@ static void web_load_cfg(void)
     web_build_auth();
 }
 
+// Pouzivani portalu oddaluje automaticke uspani.
+static volatile uint32_t s_last_use_s = 0;
+
+void svc_wifi_portal_used(void)
+{
+    s_last_use_s = (uint32_t)(esp_timer_get_time() / 1000000);
+}
+
+uint32_t svc_wifi_portal_last_use_s(void)
+{
+    return s_last_use_s;
+}
+
 // V provisioning (AP) rezimu bez hesla (prvni setup). V STA vse pod zamkem.
 static bool auth_ok(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
+        svc_wifi_portal_used();
         return true;
     }
     char hdr[128];
     if (httpd_req_get_hdr_value_str(req, "Authorization", hdr, sizeof(hdr)) != ESP_OK) {
         return false;
     }
-    return s_expected_auth[0] != '\0' && strcmp(hdr, s_expected_auth) == 0;
+    bool ok = s_expected_auth[0] != '\0' && strcmp(hdr, s_expected_auth) == 0;
+    if (ok) {
+        svc_wifi_portal_used();
+    }
+    return ok;
 }
 
 static esp_err_t send_401(httpd_req_t *req)
@@ -781,7 +802,7 @@ bool svc_wifi_portal_delete_enabled(void)
 
 #define DEVICE_TXT        "/sdcard/device.txt"
 #define DEVICE_TXT_MAX    2048   // strop vstupu i vystupu
-#define SETTINGS_BODY_MAX 512
+#define SETTINGS_BODY_MAX 768
 
 static esp_err_t settings_get_handler(httpd_req_t *req)
 {
@@ -821,6 +842,10 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
     if (devcfg_get(cfg, (size_t)n, "mic_gain", v, sizeof(v)) && devcfg_valid_gain(v)) {
         strlcpy(gain, v, sizeof(gain));   // jen cislice a tecka -> bezpecne do HTML
     }
+    int limits[LIMIT_COUNT];
+    for (int i = 0; i < LIMIT_COUNT; i++) {
+        limits[i] = dev_limit_get(i, cfg, (size_t)n);
+    }
     free(cfg);
 
     page_send(&p, "<form class=card method=POST action=/settings>"
@@ -835,8 +860,23 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
                   "placeholder=34.5 value=\"");
     page_send(&p, gain);
     page_send(&p, "\"><p class=mut>0 az 42, nejvys jedno desetinne misto. Vyssi = "
-                  "hlasitejsi, ale vic sumu.</p>"
-                  "<label for=n1>Nove heslo portalu (prazdne = beze zmeny)</label>"
+                  "hlasitejsi, ale vic sumu.</p>");
+    for (int i = 0; i < LIMIT_COUNT; i++) {   // texty jsou konstanty z kodu
+        const limit_desc_t *d = &dev_limits[i];
+        char num[96];
+        page_send(&p, "<label for=");
+        page_send(&p, d->key);
+        page_send(&p, ">");
+        page_send(&p, d->label);
+        snprintf(num, sizeof(num), "</label><input id=%s name=%s inputmode=numeric maxlength=4 value=%d>",
+                 d->key, d->key, limits[i]);
+        page_send(&p, num);
+        page_send(&p, "<p class=mut>");
+        page_send(&p, d->hint);
+        snprintf(num, sizeof(num), " Vychozi %d.</p>", d->def);
+        page_send(&p, num);
+    }
+    page_send(&p, "<label for=n1>Nove heslo portalu (prazdne = beze zmeny)</label>"
                   "<input id=n1 name=pass1 type=password autocomplete=new-password "
                   "maxlength=47>"
                   "<label for=n2>Nove heslo znovu</label>"
@@ -853,10 +893,7 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
                   "<label class=c><input type=checkbox name=confirm_off value=1> "
                   "Rozumim: vypnuty portal pujde zapnout jen upravou device.txt na "
                   "SD karte</label>"
-                  "<button>Ulozit a restartovat</button></form>"
-                  "<p class=mut>Verze firmwaru: ");
-    page_send(&p, esp_app_get_description()->version);
-    page_send(&p, "</p>");
+                  "<button>Ulozit a restartovat</button></form>");
     return page_end(&p);
 }
 
@@ -874,6 +911,17 @@ static const char *settings_apply(const char *body, size_t len)
     // 1) Vse zvalidovat driv, nez se na cokoli sahne.
     if (!form_valid(body, len)) {
         return "Neplatny formular.";
+    }
+    int limits[LIMIT_COUNT];
+    char limit_txt[LIMIT_COUNT][12];
+    for (int i = 0; i < LIMIT_COUNT; i++) {
+        char v[8];
+        limits[i] = form_field(body, len, dev_limits[i].key, v, sizeof(v)) > 0
+                        ? dev_limit_parse(i, v) : -1;
+        if (limits[i] < 0) {
+            return dev_limits[i].error;
+        }
+        snprintf(limit_txt[i], sizeof(limit_txt[i]), "%d", limits[i]);
     }
     if (r_o < 0 || !devcfg_valid_orientation(orient) || r_w < 0 || !devcfg_valid_onoff(web) ||
         r_c == FORM_BAD || r_g == FORM_BAD) {
@@ -927,13 +975,19 @@ static const char *settings_apply(const char *body, size_t len)
         if (web_on && !want_web && !(r_c > 0 && strcmp(conf, "1") == 0)) {
             err = "Vypnuti portalu je potreba potvrdit zaskrtnutim.";
         }
-        const char *keys[4];
-        const char *vals[4];
+        const char *keys[4 + LIMIT_COUNT];
+        const char *vals[4 + LIMIT_COUNT];
         if (err == NULL) {
             if (left != want_left) { keys[changes] = "orientation"; vals[changes++] = orient; }
             if (web_on != want_web) { keys[changes] = "web_portal"; vals[changes++] = web; }
             if (r_g > 0 && !gain_same) { keys[changes] = "mic_gain"; vals[changes++] = gain; }
             if (new_pass) { keys[changes] = "web_pass"; vals[changes++] = p1; }
+            for (int i = 0; i < LIMIT_COUNT; i++) {
+                if (dev_limit_get(i, a, (size_t)n) != limits[i]) {
+                    keys[changes] = dev_limits[i].key;
+                    vals[changes++] = limit_txt[i];
+                }
+            }
             if (changes == 0) {
                 err = "Zadna zmena.";
             }
@@ -1694,6 +1748,11 @@ esp_err_t svc_wifi_get_ip(char *buf, size_t len)
 {
     if (buf == NULL || len == 0) {
         return ESP_ERR_INVALID_ARG;
+    }
+    // Status task bezi uz pred svc_wifi_init; dotaz na netif pred esp_netif_init
+    // bere neexistujici semafor lwIP -> assert -> restart pri startu.
+    if (!s_netif_ready) {
+        return ESP_ERR_INVALID_STATE;
     }
     const char *ifkey = (s_state == SVC_WIFI_PROVISIONING) ? "WIFI_AP_DEF" : "WIFI_STA_DEF";
     esp_netif_t *netif = esp_netif_get_handle_from_ifkey(ifkey);

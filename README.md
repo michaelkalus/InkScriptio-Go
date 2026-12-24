@@ -39,6 +39,12 @@ Waveshare ESP32-S3-LCD-1.54 (varianta bez dotyku): displej ST7789 240×240,
 kodeky ES8311/ES7210, IMU QMI8658, slot na SD kartu a baterie. Ovládá se dvěma
 tlačítky, PWR a +/KEY.
 
+**Výdrž baterie (orientační, negarantovaná):** při testování zařízení na jedno
+nabití nepřetržitě nahrávalo 8 h 15 min se zhasnutým displejem. Jde o jedno
+měření na jednom kusu; skutečná výdrž závisí na stavu baterie, teplotě,
+používání displeje, WiFi a odesílání nahrávek. Jedna nahrávka má výchozí limit
+2 hodiny, v nastavení ho lze změnit na 10 minut až 4 hodiny.
+
 ## Build
 
 Požadavky: ESP-IDF **v5.5.5**.

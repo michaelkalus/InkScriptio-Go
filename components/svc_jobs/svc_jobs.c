@@ -48,6 +48,7 @@ static const char *TAG = "svc_jobs";
 #define DISPATCH_SPACING_MS 500     // min. rozestup mezi sit. dispatchi (anti-burst)
 #define DEL_WAIT_MS         2000    // mazani: cekani, az nahravku ostatni pusti
 #define IDLE_WAIT_MS        60000   // probuzeni kdyz neni prace
+#define WAITING_MS          45000   // dalsi krok do teto doby = ceka se na prepis (viz POLL_CAP_MS)
 #define WIFI_WAIT_MS        15000   // cekani kdyz je WiFi dole
 #define HOLD_RECHECK_MS     60000   // pri spolecnem cekani (429/API vyp) prehodnotit nejpozdeji za
 #define RETRY_COOLDOWN_S    3600    // strukturovany .err: cooldown pred RETRY (sec 5.x)
@@ -66,6 +67,7 @@ static bool s_del_busy = false;              // portal prave maze (uspani a rest
 
 static atomic_uint_least32_t s_gen;          // zmena obsahu karty (svc_jobs_gen)
 static uint32_t s_boot_nonce;                // otisky formularu plati jen do restartu
+static volatile bool s_waiting = false;      // viz svc_jobs_is_waiting (pise jen worker)
 
 // RAM due-table (file-scope static; worker je jediny vlastnik, zadny zamek)
 typedef struct {
@@ -1258,6 +1260,7 @@ static void worker_task(void *arg)
         card_error_shown = card_error;
         if (n < 0) {
             // SD docasne necitelna: nechat due-table (drzi i nezapsane duplicate)
+            s_waiting = false;
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS));
             continue;
         }
@@ -1273,6 +1276,7 @@ static void worker_task(void *arg)
         gc_due_table(s_names, n);
 
         if (n == 0) {
+            s_waiting = false;
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_WAIT_MS));
             continue;
         }
@@ -1298,16 +1302,19 @@ static void worker_task(void *arg)
             if (wait_ms > IDLE_WAIT_MS) {
                 wait_ms = IDLE_WAIT_MS;
             }
+            s_waiting = svc_wifi_is_connected() && wait_ms <= WAITING_MS;
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_ms));
             continue;
         }
 
         if (!svc_wifi_is_connected()) {
             ui_set_activity("NET?");
+            s_waiting = false;
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WIFI_WAIT_MS));
             continue;
         }
 
+        s_waiting = true;
         // globalni spacing mezi sitovymi dispatchi (anti-burst po rebootu)
         if (last_dispatch != 0) {
             int64_t spent_ms = (now_us() - last_dispatch) / 1000;
@@ -1389,4 +1396,9 @@ bool svc_jobs_is_idle(void)
     bool r = quiet_locked();
     jobs_unlock();
     return r;
+}
+
+bool svc_jobs_is_waiting(void)
+{
+    return s_waiting;
 }

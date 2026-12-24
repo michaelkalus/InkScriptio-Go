@@ -727,6 +727,7 @@ static esp_err_t download_get_handler(httpd_req_t *req)
         size_t n;
         while (r == ESP_OK && (n = fread(buf, 1, IO_BUF, file)) > 0) {
             r = httpd_resp_send_chunk(req, buf, (ssize_t)n);
+            svc_wifi_portal_used();
         }
         if (r == ESP_OK && ferror(file)) {
             ESP_LOGE(TAG, "%s: chyba cteni pri stahovani", name);

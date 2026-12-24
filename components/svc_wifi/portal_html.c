@@ -211,7 +211,8 @@ const char portal_html_css[] =
     "a.n{color:var(--fg);text-decoration:none;font-weight:600}"
     "a.n .mut{font-weight:400}"
     ".t{white-space:pre-wrap;overflow-wrap:anywhere}"
-    ".w{color:var(--bad)}";
+    ".w{color:var(--bad)}"
+    "footer{margin-top:1.5rem;text-align:center}";
 
 int portal_dns_reply(const uint8_t *q, size_t qlen, const uint8_t ip[4],
                      uint8_t *out, size_t cap)

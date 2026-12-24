@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Test tools/check-image.py: verze a oznaceni desky v obrazu aplikace."""
+import hashlib
 import os
 import struct
 import subprocess
@@ -11,10 +12,13 @@ TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "too
 BOARD = "waveshare-esp32-s3-lcd-1.54"
 
 
-def image(version="1.2.3", board=BOARD, app_magic=0xABCD5432, go_magic=0x4F474B49, layout=1):
+def image(version="1.2.3", board=BOARD, app_magic=0xABCD5432, go_magic=0x4F474B49, layout=1,
+          digest=1):
     app = struct.pack("<I12x32s", app_magic, version.encode()).ljust(256, b"\0")
     desc = struct.pack("<II32s24x", go_magic, layout, board.encode())
-    return b"\xe9".ljust(32, b"\0") + app + desc + b"\xff" * 64
+    header = b"\xe9".ljust(23, b"\0") + bytes([digest]) + b"\0" * 8
+    body = header + app + desc + b"\xff" * 64
+    return body + hashlib.sha256(body).digest()
 
 
 def check(data, version="1.2.3", board=BOARD):
@@ -52,6 +56,17 @@ class CheckImage(unittest.TestCase):
 
     def test_short_file(self):
         self.rejects(check(image()[:351]), "kratky")
+
+    def test_truncated(self):
+        self.rejects(check(image()[:-16]), "poskozeny")
+
+    def test_flipped_byte(self):
+        data = bytearray(image())
+        data[400] ^= 1
+        self.rejects(check(bytes(data)), "poskozeny")
+
+    def test_no_digest(self):
+        self.rejects(check(image(digest=0)), "poskozeny")
 
 
 if __name__ == "__main__":

@@ -23,18 +23,23 @@ static void test_home(void)
 
 static void test_menu(void)
 {
-    // 3 polozky: Nahravky, Portal, Zpet
+    // 4 polozky: Nahravky, Portal, Info, Zpet
     nav_state_t c, m = st(NAV_MENU, NAV_MENU_RECORDINGS, 0, 0, 0);
     nav_state_t m1 = st(NAV_MENU, NAV_MENU_PORTAL, 0, 0, 0);
+    nav_state_t mi = st(NAV_MENU, NAV_MENU_INFO, 0, 0, 0);
     nav_state_t m2 = st(NAV_MENU, NAV_MENU_BACK, 0, 0, 0);
-    CHECK(NAV_MENU_ITEMS == 3 && NAV_MENU_RECORDINGS == 0 && NAV_MENU_PORTAL == 1 && NAV_MENU_BACK == 2);
+    CHECK(NAV_MENU_ITEMS == 4 && NAV_MENU_RECORDINGS == 0 && NAV_MENU_PORTAL == 1
+          && NAV_MENU_INFO == 2 && NAV_MENU_BACK == 3);
     CHECK(browse_nav_step(&m, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.menu_sel == 1);
     CHECK(browse_nav_step(&m1, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.menu_sel == 2);
+    CHECK(browse_nav_step(&mi, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.menu_sel == 3);
     CHECK(browse_nav_step(&m2, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.menu_sel == 0);  // wrap
     CHECK(browse_nav_step(&m, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_LOAD_LIST && c.screen == NAV_LIST
           && c.list_sel == 0 && c.list_first == 0);
     CHECK(browse_nav_step(&m1, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_INFO && c.screen == NAV_INFO
           && c.menu_sel == NAV_MENU_PORTAL && c.info_page == 0);
+    CHECK(browse_nav_step(&mi, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_INFO && c.screen == NAV_INFO
+          && c.menu_sel == NAV_MENU_INFO && c.info_page == 0);
     // vstup vzdy na textovou stranku, i kdyz minule zustala otevrena stranka s QR
     nav_state_t m1q = m1;
     m1q.info_page = 1;
@@ -54,6 +59,10 @@ static void test_info(void)
     nav_state_t c, i = st(NAV_INFO, NAV_MENU_PORTAL, 3, 2, 9);
     CHECK(browse_nav_step(&i, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.screen == NAV_MENU
           && c.menu_sel == NAV_MENU_PORTAL);
+    // Info: PWR zpet na polozku Info
+    nav_state_t ii = st(NAV_INFO, NAV_MENU_INFO, 0, 0, 0);
+    CHECK(browse_nav_step(&ii, NAV_IN_A_CLICK, 6, &c) == NAV_ACT_SHOW_MENU && c.screen == NAV_MENU
+          && c.menu_sel == NAV_MENU_INFO);
     // +/KEY prepina stranky: text -> QR 1 -> QR 2 -> text
     CHECK(browse_nav_step(&i, NAV_IN_B_CLICK, 6, &c) == NAV_ACT_SHOW_INFO && c.screen == NAV_INFO
           && c.info_page == 1);

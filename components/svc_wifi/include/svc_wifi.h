@@ -86,6 +86,12 @@ typedef struct {
 } svc_wifi_portal_info_t;
 void svc_wifi_portal_info(svc_wifi_portal_info_t *out);
 
+// Kdy byl portal naposledy pouzit (sekundy od startu, 0 = nikdy). Pocitaji se jen
+// prihlasene pozadavky a cokoli v rezimu nastaveni.
+uint32_t svc_wifi_portal_last_use_s(void);
+// Zapsat pouziti ted (dlouhe stahovani, aby zarizeni mezitim neusnulo).
+void svc_wifi_portal_used(void);
+
 // true = STA web portal se nespusti (nastaveni z device.txt neni duveryhodne).
 // Volat pred svc_wifi_start(). Setup AP portal tim neni dotcen.
 void svc_wifi_set_web_locked(bool locked);
