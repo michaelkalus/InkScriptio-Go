@@ -69,6 +69,7 @@ static SemaphoreHandle_t   s_ack_sem;       // binarni, browse -> sleep_task
 static browse_hold_t       s_hold;
 static volatile app_mode_t s_mode_req;      // posledni SET_MODE (32bit zapis)
 static volatile bool       s_browsing;
+static volatile bool       s_info;
 
 // Jen mode_tasks task
 static app_mode_t      s_mode;
@@ -465,6 +466,7 @@ static void commit_or_pend(nav_state_t cand, nav_action_t act)
     if (r == EX_OK) {
         s_nav = cand;
         s_browsing = (s_nav.screen != NAV_HOME);
+        s_info = (s_nav.screen == NAV_INFO);
         s_pending.valid = false;
     } else {
         s_pending.valid = true;
@@ -667,4 +669,9 @@ void mode_tasks_resume(void)
 bool mode_tasks_is_browsing(void)
 {
     return s_browsing;
+}
+
+bool mode_tasks_is_info(void)
+{
+    return s_info;
 }

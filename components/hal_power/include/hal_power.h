@@ -23,9 +23,6 @@ esp_err_t hal_power_init(void);
 // Napeti baterie ve voltech (0 pri chybe/neinicializovano).
 float hal_power_battery_voltage(void);
 
-// Odhad stavu nabiti 0-100 % (schodovite prahy).
-int hal_power_battery_percent(void);
-
 // True pokud probiha nabijeni.
 bool hal_power_is_charging(void);
 
@@ -39,9 +36,6 @@ void hal_power_light_sleep_ms(uint32_t ms);
 // Deep sleep - probuzeni stiskem tlacitka PWR (GPIO5). Nevraci se
 // (po probuzeni se cip restartuje).
 void hal_power_deep_sleep(void);
-
-// true = tento start je probuzeni z deep sleepu tlacitkem PWR (ne zapnuti/reset).
-bool hal_power_woke_by_button(void);
 
 #ifdef __cplusplus
 }

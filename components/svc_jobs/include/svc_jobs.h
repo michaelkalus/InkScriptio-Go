@@ -66,6 +66,9 @@ bool svc_jobs_prepare_sleep(uint32_t timeout_ms);
 void svc_jobs_resume(void);
 // Read-only snapshot workeru pro UI indikaci (nerozhoduje o sleepu).
 bool svc_jobs_is_idle(void);
+// true = fronta ma praci, ktera v nejblizsi dobe pokroci (ceka se na prepis nebo
+// na dalsi odeslani). Bez WiFi a pri delsim cekani po chybe false.
+bool svc_jobs_is_waiting(void);
 
 #ifdef __cplusplus
 }

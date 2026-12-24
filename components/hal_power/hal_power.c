@@ -38,11 +38,6 @@ static bool cali_init(adc_unit_t unit, adc_channel_t ch, adc_atten_t atten)
     return true;
 }
 
-bool hal_power_woke_by_button(void)
-{
-    return esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1;
-}
-
 esp_err_t hal_power_init(void)
 {
     // charging status vstup (pull-up, aktivni v nule)
@@ -104,18 +99,6 @@ float hal_power_battery_voltage(void)
     // Fallback bez eFuse kalibrace: 12dB atten ~ 0..3100 mV pres 12-bit ADC.
     float mv_est = (raw * 3100.0f) / 4095.0f;
     return (mv_est / 1000.0f) * BAT_DIVIDER_RATIO;
-}
-
-int hal_power_battery_percent(void)
-{
-    float v = hal_power_battery_voltage();
-    if (v <= 0.0f)   { return 0; }
-    if (v < 3.52f)   { return 1; }
-    if (v < 3.64f)   { return 20; }
-    if (v < 3.76f)   { return 40; }
-    if (v < 3.88f)   { return 60; }
-    if (v < 4.0f)    { return 80; }
-    return 100;
 }
 
 bool hal_power_is_charging(void)
