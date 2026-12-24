@@ -9,6 +9,7 @@
 #include <time.h>
 #include "esp_err.h"
 #include "job_view.h"   // job_ui_state_t
+#include "del_policy.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -55,6 +56,32 @@ job_ui_state_t svc_jobs_item_state(const char *name);
 // Bounded stream .txt pro dane .wav basename: <= cap-1 B od offset, NUL-term.
 // Vraci pocet B (0 = EOF / zadny .txt), -1 chyba. Volajici loopuje offset+=n.
 int svc_jobs_read_txt_chunk(const char *name, size_t offset, char *buf, size_t cap);
+
+// ---------------- Mazani a novy prepis (web portal) ----------------
+
+// Presny stav nahravky pro mazani (cte SD). Necitelne soubory hlasi io_error,
+// nikdy je nevydava za chybejici. false = neplatne jmeno.
+bool svc_jobs_view(const char *wav_name, del_view_t *out);
+
+// Otisk zobrazeneho stavu; plati jen do restartu.
+uint32_t svc_jobs_stamp(const char *wav_name, const del_view_t *v);
+
+typedef enum {
+    SVC_DEL_OK = 0,
+    SVC_DEL_CHANGED,    // nahravka uz neodpovida otisku, nic se nezmenilo
+    SVC_DEL_BUSY,       // nahrava se, uspava se, nebo ji nekdo pouziva
+    SVC_DEL_REFUSED,    // tuhle volbu stav nahravky nedovoluje
+    SVC_DEL_IO,         // karta: nic, nebo jen cast (v poradi del_order)
+} svc_del_result_t;
+
+// Blokuje nejdyl asi 2 s cekanim na ctenare + samotne mazani.
+svc_del_result_t svc_jobs_delete(const char *wav_name, del_what_t what, uint32_t stamp);
+
+// Zamerne smazany prepis (txt=off) se ma ziskat znovu: vrati nahravku do fronty.
+svc_del_result_t svc_jobs_retry_txt(const char *wav_name, uint32_t stamp);
+
+// Zmeni se, kdykoli na karte pribyla nebo ubyla nahravka ci prepis.
+uint32_t svc_jobs_gen(void);
 
 // Race-free deep sleep quiesce WORKERU (spec v3 sec.12). prepare_sleep pod
 // mutexem zakaze novy worker dispatch a pocka (do timeout_ms) az dobehne

@@ -68,7 +68,7 @@ int  svc_store_max_index(store_kind_t kind);
 void svc_store_note_index(store_kind_t kind, int index);
 
 // Hodnota klice z .inf. OK s prazdnym out = soubor je v poradku, klic v nem neni
-// (nebo se nevejde). MISSING = .inf neni. BAD = poskozeny nebo necitelny.
+// (nebo se nevejde). MISSING = .inf neni. BAD = poskozeny, IO_ERROR = nejde precist.
 store_inf_status_t svc_store_inf_get(const char *wav_name, const char *key,
                                      char *out, size_t cap);
 
@@ -76,6 +76,36 @@ store_inf_status_t svc_store_inf_get(const char *wav_name, const char *key,
 // Chybejici .inf zalozi, poskozeny nikdy neprepise. false = nic se nezmenilo.
 // Zasobnik: ~1,5 kB + VFS.
 bool svc_store_inf_set(const char *wav_name, const char *const kv[][2], size_t n);
+
+// Smaze .inf i jeho rozdelanou zmenu (.inf.new prvni, jinak by ho pristi cteni
+// obnovilo). true = na karte nic nezbylo.
+bool svc_store_inf_remove(const char *wav_name);
+
+// Velikost a cas souboru nahravky (size/mtime smi byt NULL, mtime 0 = bez casu).
+store_state_t svc_store_stat(const char *wav_name, store_ext_t ext,
+                             uint32_t *size, time_t *mtime);
+
+// Zbytek po vypadku: PRESENT = vedle nahravky lezi .wav.part nebo .txt/.job/.err
+// s priponou .tmp. Po prerusenem prejmenovani muze s hotovym souborem sdilet
+// data (viz fs_replace.h), takze mazani jednoho by poskodilo druhy.
+store_state_t svc_store_leftover(const char *wav_name);
+
+// Prepis prevezme cas zvuku (po smazani zvuku zustane v seznamu na svem miste).
+bool svc_store_copy_time(const char *wav_name);
+
+// Karta za behu zmizela. Plati do restartu, i kdyby se vratila: pripojeni uz
+// nemusi patrit te same karte, takze se pres nej nesmi mazat.
+void svc_store_card_lost(void);
+bool svc_store_card_ok(void);
+
+// Rezervace nahravky (viz rec_lease.h). Kdo otvira soubory hotove nahravky, drzi
+// sdilenou (use); kdo je maze, vyhradni (excl). Neplati pro prave vznikajici
+// nahravku a zachranu po startu. Nikdy nebrat dve najednou a nevolat pod jinym
+// zamkem. excl_begin ceka na ctenare nejdyl timeout_ms, pak narok zrusi.
+bool svc_store_use_begin(const char *wav_name);
+void svc_store_use_end(const char *wav_name);
+bool svc_store_excl_begin(const char *wav_name, uint32_t timeout_ms);
+void svc_store_excl_end(const char *wav_name);
 
 #ifdef __cplusplus
 }

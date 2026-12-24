@@ -40,6 +40,7 @@
 #include "svc_inkscriptio.h"
 #include "svc_jobs.h"
 #include "svc_store.h"
+#include "svc_portal.h"
 #include "fs_replace.h"
 #include "svc_tasksync.h"
 #include "svc_time.h"
@@ -588,6 +589,9 @@ static void status_task(void *arg)
             card_state_t before = card.state;
             bool returned = card_watch_step(&card, hal_storage_sdcard_sample(card.state != CARD_OK));
             s_card_bad = (card.state != CARD_OK);
+            if (s_card_bad) {
+                svc_store_card_lost();
+            }
             if (card.state != before) {
                 ESP_LOGW(TAG, "SD karta: %s", card.state == CARD_OK ? "OK" :
                          card.state == CARD_MISSING ? "chybi" : "nejde cist");
@@ -790,6 +794,7 @@ void app_main(void)
 
     // WiFi: /sdcard/wifi.txt -> NVS -> SoftAP portal
     svc_wifi_set_restart_gate(restart_gate_acquire, restart_gate_release);
+    svc_portal_init();
     if (svc_wifi_init() == ESP_OK) {
         svc_wifi_start();
         svc_time_init();   // SNTP - synchronizuje cas pro started_at v upload meta

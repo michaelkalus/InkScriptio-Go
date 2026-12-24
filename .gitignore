@@ -51,4 +51,8 @@ CLAUDE.md
 /test/host/test_store_name
 /test/host/test_store_inf
 /test/host/test_devpass
+/test/host/test_rec_lease
+/test/host/test_del_policy
+/test/host/test_rec_text
+/test/host/test_rec_catalog
 /test/host/test_server_form

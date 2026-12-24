@@ -4,33 +4,85 @@
 #include <string.h>
 #include <strings.h>   // strcasecmp, strncasecmp
 
+static const char *entity(char c)
+{
+    switch (c) {
+    case '&':  return "&amp;";
+    case '<':  return "&lt;";
+    case '>':  return "&gt;";
+    case '"':  return "&quot;";
+    case '\'': return "&#39;";
+    default:   return NULL;
+    }
+}
+
+// Zapise znak (nebo jeho entitu) cely, nebo vubec. Misto na NUL zustane.
+static bool put_esc(char *dst, size_t cap, size_t *o, char c)
+{
+    const char *ent = entity(c);
+    size_t n = (ent != NULL) ? strlen(ent) : 1;
+    if (*o + n >= cap) {
+        return false;
+    }
+    memcpy(dst + *o, (ent != NULL) ? ent : &c, n);
+    *o += n;
+    return true;
+}
+
 size_t portal_html_escape(const char *src, char *dst, size_t cap)
 {
     if (dst == NULL || cap == 0) {
         return 0;
     }
     size_t o = 0;
-    if (src != NULL) {
-        for (const char *p = src; *p != '\0'; p++) {
-            const char *ent = NULL;
-            switch (*p) {
-            case '&':  ent = "&amp;";  break;
-            case '<':  ent = "&lt;";   break;
-            case '>':  ent = "&gt;";   break;
-            case '"':  ent = "&quot;"; break;
-            case '\'': ent = "&#39;";  break;
-            default: break;
-            }
-            size_t n = (ent != NULL) ? strlen(ent) : 1;
-            if (o + n >= cap) {   // nevejde se cele (+ NUL) -> konec
-                break;
-            }
-            if (ent != NULL) {
-                memcpy(dst + o, ent, n);
-            } else {
-                dst[o] = *p;
-            }
-            o += n;
+    for (const char *p = src; p != NULL && *p != '\0' && put_esc(dst, cap, &o, *p); p++) {
+    }
+    dst[o] = '\0';
+    return o;
+}
+
+size_t portal_html_escape_n(const char *src, size_t n, size_t *used, char *dst, size_t cap)
+{
+    *used = 0;
+    if (dst == NULL || cap == 0) {
+        return 0;
+    }
+    size_t o = 0;
+    while (*used < n) {
+        char c = src[*used];
+        if (((unsigned char)c < ' ' && c != '\n' && c != '\t') || c == 0x7F) {
+            c = ' ';
+        }
+        if (!put_esc(dst, cap, &o, c)) {
+            break;
+        }
+        (*used)++;
+    }
+    dst[o] = '\0';
+    return o;
+}
+
+size_t portal_url_encode(const char *src, char *dst, size_t cap)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    if (dst == NULL || cap == 0) {
+        return 0;
+    }
+    size_t o = 0;
+    for (const char *p = src; *p != '\0'; p++) {
+        unsigned char c = (unsigned char)*p;
+        bool plain = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                     (c >= '0' && c <= '9') || strchr("-_.~", c) != NULL;
+        if (o + (plain ? 1 : 3) >= cap) {
+            dst[0] = '\0';
+            return 0;
+        }
+        if (plain) {
+            dst[o++] = (char)c;
+        } else {
+            dst[o++] = '%';
+            dst[o++] = hex[c >> 4];
+            dst[o++] = hex[c & 15];
         }
     }
     dst[o] = '\0';
@@ -124,7 +176,7 @@ const char portal_html_css[] =
     ".wait{color:var(--wait);background:var(--waitb)}"
     "summary{font-weight:600}"
     "label{display:block;margin:.75rem 0 .25rem}"
-    "input:not([type=checkbox]){width:100%;height:2.25rem;font:inherit;"
+    "input:not([type=checkbox]):not([type=radio]){width:100%;height:2.25rem;font:inherit;"
     "padding:0 .75rem;border:1px solid var(--ctl);border-radius:4px;"
     "background:var(--card);color:var(--fg)}"
     "input{accent-color:var(--acc)}"
@@ -144,6 +196,22 @@ const char portal_html_css[] =
     "button.net.on::before{content:'\\2713\\a0';color:var(--acc)}"
     "h2{font-size:1rem;font-weight:600;margin:0 0 .5rem}"
     "form h2~h2{margin-top:1.5rem}"
+    // nahravky: navigace, hledani, filtr a strankovani, radek seznamu, prepis
+    "nav,.p{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem 1rem}"
+    "nav{border-bottom:1px solid var(--line);padding:0 0 .75rem}"
+    "nav b{margin-right:auto;font-weight:600}"
+    "nav a,.p a{text-decoration:none}"
+    "nav a:not(.on){color:var(--mut)}"
+    ".on{color:var(--fg);font-weight:600}"
+    ".p{margin:0 0 1rem}"
+    ".p .mut{margin:0 auto}"
+    ".s{display:flex;gap:.5rem;margin:0 0 .75rem}"
+    ".s input{flex:1;min-width:0}"
+    ".s button{margin:0}"
+    "a.n{color:var(--fg);text-decoration:none;font-weight:600}"
+    "a.n .mut{font-weight:400}"
+    ".t{white-space:pre-wrap;overflow-wrap:anywhere}"
+    ".w{color:var(--bad)}"
     "footer{margin-top:1.5rem;text-align:center}";
 
 int portal_dns_reply(const uint8_t *q, size_t qlen, const uint8_t ip[4],

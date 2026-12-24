@@ -8,6 +8,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "esp_err.h"
+#include "esp_http_server.h"
 
 // Konfiguracni soubor na SD karte (prepise credentials z NVS).
 #define SVC_WIFI_CONFIG_FILE   "/sdcard/wifi.txt"
@@ -74,6 +75,7 @@ typedef enum {
     SVC_WIFI_PORTAL_RUNNING,      // portal bezi v domaci siti
     SVC_WIFI_PORTAL_OFF,          // device.txt: web_portal=off
     SVC_WIFI_PORTAL_LOCKED,       // nastaveni neni duveryhodne (viz set_web_locked)
+    SVC_WIFI_PORTAL_ERROR,        // web server se nepodarilo spustit
 } svc_wifi_portal_mode_t;
 
 typedef struct {
@@ -87,6 +89,8 @@ void svc_wifi_portal_info(svc_wifi_portal_info_t *out);
 // Kdy byl portal naposledy pouzit (sekundy od startu, 0 = nikdy). Pocitaji se jen
 // prihlasene pozadavky a cokoli v rezimu nastaveni.
 uint32_t svc_wifi_portal_last_use_s(void);
+// Zapsat pouziti ted (dlouhe stahovani, aby zarizeni mezitim neusnulo).
+void svc_wifi_portal_used(void);
 
 // true = STA web portal se nespusti (nastaveni z device.txt neni duveryhodne).
 // Volat pred svc_wifi_start(). Setup AP portal tim neni dotcen.
@@ -98,6 +102,21 @@ void svc_wifi_set_web_locked(bool locked);
 // Po true drzi portal rezervaci az do restartu, nebo ji vrati pres release.
 // Volat pred svc_wifi_start(). Bez registrace portal restartuje bez cekani.
 void svc_wifi_set_restart_gate(bool (*acquire)(void), void (*release)(void));
+
+// Dalsi stranky portalu: reg zaregistruje svoje adresy na prave spusteny server
+// (chyba = portal se nespusti). Volat pred svc_wifi_start().
+void svc_wifi_set_portal_ext(esp_err_t (*reg)(httpd_handle_t));
+
+// Pro handlery techto stranek. guard: false = pozadavek uz dostal odpoved 401
+// (heslo) nebo 403 (rezim nastaveni, kde portal heslo nema) - handler vrati ESP_OK.
+bool svc_wifi_portal_guard(httpd_req_t *req);
+// Zmenovy pozadavek prisel z vlastni stranky portalu (Origin/Referer).
+// Volat pred prvnim odeslanym kusem odpovedi.
+bool svc_wifi_portal_same_origin(httpd_req_t *req);
+// Mazani jen s heslem, ktere nezna kazdy (ne prazdne ani drivejsi vychozi).
+bool svc_wifi_portal_delete_enabled(void);
+// Na karte neni server.txt: portal nabidne jeho nastaveni.
+bool svc_wifi_portal_server_missing(void);
 
 #ifdef __cplusplus
 }

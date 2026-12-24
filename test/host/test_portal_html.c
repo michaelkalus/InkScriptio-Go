@@ -43,6 +43,46 @@ static void test_escape_bounds(void)
     assert(strcmp(g, "abc") == 0 && g[4] == 'Z');
 }
 
+// Delkou omezeny vstup po kusech: NUL a ridici znaky -> mezera, \n a \t zustanou.
+static void test_escape_n(void)
+{
+    char b[64];
+    size_t used = 99;
+    assert(portal_html_escape_n("<script>", 8, &used, b, sizeof(b)) == 14 && used == 8);
+    assert(strcmp(b, "&lt;script&gt;") == 0);
+    assert(portal_html_escape_n("a\0b\x01\r\n\tc\x7F", 9, &used, b, sizeof(b)) == 9 && used == 9);
+    assert(memcmp(b, "a b  \n\tc ", 10) == 0);
+    assert(portal_html_escape_n("P\xC5\x99", 3, &used, b, sizeof(b)) == 3 && strcmp(b, "P\xC5\x99") == 0);
+    assert(portal_html_escape_n("", 0, &used, b, sizeof(b)) == 0 && used == 0 && b[0] == '\0');
+
+    // maly vystup: entita se nerozsekne, volajici pokracuje od used
+    const char *src = "ab<<\"&x";
+    char all[64] = "";
+    size_t off = 0, n = strlen(src);
+    while (off < n) {
+        char s[8];
+        size_t w = portal_html_escape_n(src + off, n - off, &used, s, sizeof(s));
+        assert(used > 0 && w < sizeof(s) && strlen(s) == w);
+        strcat(all, s);
+        off += used;
+    }
+    assert(strcmp(all, "ab&lt;&lt;&quot;&amp;x") == 0);
+    // nevejde se ani jeden znak -> used 0, zadny zapis za cap
+    assert(portal_html_escape_n("<", 1, &used, b, 4) == 0 && used == 0);
+}
+
+static void test_url_encode(void)
+{
+    char b[64];
+    assert(portal_url_encode("a&b\"c d%e", b, sizeof(b)) == 17);
+    assert(strcmp(b, "a%26b%22c%20d%25e") == 0);
+    assert(portal_url_encode("P\xC5\x99+", b, sizeof(b)) == 10 && strcmp(b, "P%C5%99%2B") == 0);
+    assert(portal_url_encode("Az09-_.~", b, sizeof(b)) == 8 && strcmp(b, "Az09-_.~") == 0);
+    // nevejde se cele -> prazdny retezec (useknuty odkaz by hledal neco jineho)
+    assert(portal_url_encode("a b", b, 5) == 0 && b[0] == '\0');
+    assert(portal_url_encode("a b", b, 6) == 5);
+}
+
 static void test_size(void)
 {
     char b[16];
@@ -110,7 +150,7 @@ static void test_css(void)
     assert(strstr(portal_html_css, "@import") == NULL);
     assert(strstr(portal_html_css, "http") == NULL);
     assert(strchr(portal_html_css, '<') == NULL);
-    assert(strlen(portal_html_css) < 2560);
+    assert(strlen(portal_html_css) < 4096);
     // Portal je vzdy svetly jako webova aplikace InkScriptio (ta tmavy rezim nema).
     assert(strstr(portal_html_css, "prefers-color-scheme") == NULL);
     assert(strstr(portal_html_css, "color-scheme:light;") != NULL);
@@ -162,6 +202,8 @@ int main(void)
     test_escape_bounds();
     test_size();
     test_allowed();
+    test_escape_n();
+    test_url_encode();
     test_css();
     printf("test_portal_html OK (css %u B)\n", (unsigned)strlen(portal_html_css));
     return 0;

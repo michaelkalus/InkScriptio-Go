@@ -7,6 +7,7 @@
 #include <strings.h>   // strcasecmp
 #include <stdio.h>
 #include <stdint.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <unistd.h>    // unlink
 #include <errno.h>
@@ -28,6 +29,7 @@
 #include "ui.h"
 #include "fsutil.h"
 #include "svc_store.h"
+#include "hal_storage.h"
 #include "err_state.h"
 #include "job_view.h"
 #include "job_policy.h"
@@ -44,6 +46,7 @@ static const char *TAG = "svc_jobs";
 #define POLL_CAP_MS         30000   // poll kadence strop
 #define JITTER_PCT          25      // +-25 %
 #define DISPATCH_SPACING_MS 500     // min. rozestup mezi sit. dispatchi (anti-burst)
+#define DEL_WAIT_MS         2000    // mazani: cekani, az nahravku ostatni pusti
 #define IDLE_WAIT_MS        60000   // probuzeni kdyz neni prace
 #define WAITING_MS          45000   // dalsi krok do teto doby = ceka se na prepis (viz POLL_CAP_MS)
 #define WIFI_WAIT_MS        15000   // cekani kdyz je WiFi dole
@@ -56,9 +59,14 @@ static TaskHandle_t s_worker = NULL;
 static char s_active[STORE_PATH_MAX] = "";   // prave nahravany soubor (worker preskoci)
 static char s_install_id[33] = "";         // 32 hex + NUL; prazdne = jeste nenacteno
 
-static SemaphoreHandle_t s_lock = NULL;      // chrani s_dispatch_disabled/s_step_busy/s_active
+static SemaphoreHandle_t s_lock = NULL;      // chrani s_dispatch_disabled/s_step_*/s_del_busy/s_active
 static bool s_dispatch_disabled = false;     // prepare_sleep zakazal novy worker krok
 static bool s_step_busy = false;             // worker je uprostred step_one
+static char s_step_name[JOB_NAME_MAX] = "";  // na ktere nahravce
+static bool s_del_busy = false;              // portal prave maze (uspani a restart pockaji)
+
+static atomic_uint_least32_t s_gen;          // zmena obsahu karty (svc_jobs_gen)
+static uint32_t s_boot_nonce;                // otisky formularu plati jen do restartu
 static volatile bool s_waiting = false;      // viz svc_jobs_is_waiting (pise jen worker)
 
 // RAM due-table (file-scope static; worker je jediny vlastnik, zadny zamek)
@@ -86,6 +94,8 @@ esp_err_t svc_jobs_init(void)
             ESP_LOGE(TAG, "mutex alloc selhal - quiesce degradovan (sleep se zablokuje pokud bezi worker)");
         }
     }
+
+    s_boot_nonce = esp_random();
 
     // Baseline install_id musi existovat po kazdem bootu bez ohledu na to,
     // jestli je server nakonfigurovan (nize muze funkce skoncit predcasne).
@@ -120,11 +130,12 @@ static inline void jobs_lock(void)   { if (s_lock != NULL) xSemaphoreTake(s_lock
 static inline void jobs_unlock(void) { if (s_lock != NULL) xSemaphoreGive(s_lock); }
 
 // Snapshoty pod zamkem (spec v3 sec.12: ZADNE nezamcene cteni s_active).
-// quiet_locked = worker v klidu (JEN pod drzenym zamkem): zadny bezici krok a
+// quiet_locked = worker v klidu (JEN pod drzenym zamkem): zadny bezici krok,
+// zadne mazani a
 // zadna aktivni nahravka (s_active dojede uklid po skonceni nahravky).
 static inline bool quiet_locked(void)
 {
-    return !s_step_busy && s_active[0] == '\0';
+    return !s_step_busy && !s_del_busy && s_active[0] == '\0';
 }
 static bool active_is_empty(void)
 {
@@ -147,8 +158,14 @@ void svc_jobs_set_active(const char *wav_path)
         strlcpy(s_active, wav_path, sizeof(s_active));
     } else {
         s_active[0] = '\0';
+        atomic_fetch_add(&s_gen, 1);
     }
     jobs_unlock();
+}
+
+uint32_t svc_jobs_gen(void)
+{
+    return atomic_load(&s_gen);
 }
 
 void svc_jobs_recording_begin(const char *wav_name)
@@ -368,13 +385,15 @@ static bool read_err(const char *wav_name, err_info_t *out)
     return true;
 }
 
-// Prepis zamerne smazany (txt=off) / .inf necitelny, takze to nevime.
-static void read_txt_off(const char *wav_name, bool *txt_off, bool *inf_bad)
+// Prepis zamerne smazany (txt=off) / .inf poskozeny, takze to nevime.
+// false = .inf ted nejde precist.
+static bool read_txt_off(const char *wav_name, bool *txt_off, bool *inf_bad)
 {
     char v[8];
     store_inf_status_t st = svc_store_inf_get(wav_name, "txt", v, sizeof(v));
     *inf_bad = (st == STORE_INF_BAD);
     *txt_off = (st == STORE_INF_OK && strcmp(v, "off") == 0);
+    return st != STORE_INF_IO_ERROR;
 }
 
 // Ma dany .wav vysledek k preskoceni ve scanu? CISTY PREDIKAT - ZADNA mutace
@@ -395,7 +414,10 @@ static bool has_result(const char *wav_name, bool *unknown)
         return true;
     }
     bool txt_off, inf_bad;
-    read_txt_off(wav_name, &txt_off, &inf_bad);
+    if (!read_txt_off(wav_name, &txt_off, &inf_bad)) {
+        *unknown = true;
+        return true;
+    }
     if (txt_off || inf_bad) {
         return true;
     }
@@ -425,7 +447,7 @@ job_ui_state_t svc_jobs_item_state(const char *name)
     bool has_txt = svc_store_sibling_state(name, STORE_TXT) == STORE_PRESENT;
     bool txt_off = false, inf_bad = false;
     if (!has_txt) {
-        read_txt_off(name, &txt_off, &inf_bad);
+        inf_bad = !read_txt_off(name, &txt_off, &inf_bad) || inf_bad;   // nevime = neposila se
     }
     err_info_t e;
     (void)read_err(name, &e);    // necitelny = jako by nebyl
@@ -513,11 +535,8 @@ int svc_jobs_list(const char *prefix, svc_jobs_item_t *out, int cap)
     return n;
 }
 
-int svc_jobs_read_txt_chunk(const char *name, size_t offset, char *buf, size_t cap)
+static int read_txt_chunk(const char *name, size_t offset, char *buf, size_t cap)
 {
-    if (!job_name_ok(name) || buf == NULL || cap == 0) {
-        return -1;
-    }
     if (offset > (size_t)LONG_MAX) {
         return -1;   // fseek bere long -> chran pred pretecenim castu
     }
@@ -545,6 +564,16 @@ int svc_jobs_read_txt_chunk(const char *name, size_t offset, char *buf, size_t c
     buf[rd] = '\0';
     fclose(f);
     return (int)rd;   // 0 = EOF / za koncem souboru
+}
+
+int svc_jobs_read_txt_chunk(const char *name, size_t offset, char *buf, size_t cap)
+{
+    if (!job_name_ok(name) || buf == NULL || cap == 0 || !svc_store_use_begin(name)) {
+        return -1;   // neplatny vstup, nebo se nahravka prave maze
+    }
+    int r = read_txt_chunk(name, offset, buf, cap);
+    svc_store_use_end(name);
+    return r;
 }
 
 // ---------------- Pomocne: .job I/O ----------------
@@ -890,7 +919,8 @@ static bool step_one(const char *name)
         // Necitelny .inf ale neznamena "nema": pod jinym oznacenim by server
         // nahravku priste nepoznal -> radeji pockat.
         char rid[64];
-        if (svc_store_inf_get(name, "rid", rid, sizeof(rid)) == STORE_INF_BAD) {
+        store_inf_status_t rst = svc_store_inf_get(name, "rid", rid, sizeof(rid));
+        if (rst == STORE_INF_BAD || rst == STORE_INF_IO_ERROR) {
             schedule_after(name, now_us(), BACKOFF_BASE_MS);
             return false;
         }
@@ -999,16 +1029,192 @@ static bool step_one(const char *name)
     return true;
 }
 
+// Krok pod rezervaci nahravky. Od vyberu (scan) mohlo ubehnout nekolik sekund a
+// nahravka mohla byt mezitim smazana nebo dostat txt=off -> pred jakymkoli
+// zapisem nebo siti se overi znovu.
+static bool run_step(const char *name)
+{
+    if (!svc_store_use_begin(name)) {   // prave se maze
+        schedule_after(name, now_us(), BACKOFF_BASE_MS);
+        return false;
+    }
+    bool used_net = false;
+    bool unknown = false;
+    store_state_t wav = svc_store_sibling_state(name, STORE_WAV);
+    if (wav == STORE_PRESENT && !has_result(name, &unknown)) {
+        used_net = step_one(name);
+        if (svc_store_sibling_state(name, STORE_TXT) == STORE_PRESENT) {
+            atomic_fetch_add(&s_gen, 1);
+        }
+    } else if (wav == STORE_IO_ERROR || unknown) {
+        schedule_after(name, now_us(), BACKOFF_BASE_MS);
+    } else {
+        drop_due(name);
+    }
+    svc_store_use_end(name);
+    return used_net;
+}
+
+// ---------------- Mazani a novy prepis ----------------
+
+bool svc_jobs_view(const char *wav_name, del_view_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    if (!job_name_ok(wav_name)) {
+        return false;
+    }
+    time_t wt = 0, tt = 0;
+    store_state_t w = svc_store_stat(wav_name, STORE_WAV, &out->wav_size, &wt);
+    store_state_t t = svc_store_stat(wav_name, STORE_TXT, &out->txt_size, &tt);
+    store_state_t l = svc_store_leftover(wav_name);
+    out->wav = (w == STORE_PRESENT);
+    out->txt = (t == STORE_PRESENT);
+    out->wav_time = (uint32_t)wt;
+    out->txt_time = (uint32_t)tt;
+    out->leftover = (l == STORE_PRESENT);
+
+    bool txt_off;
+    err_info_t e;
+    bool inf_ok = read_txt_off(wav_name, &txt_off, &out->inf_bad);
+    bool err_ok = read_err(wav_name, &e);
+    out->io_error = w == STORE_IO_ERROR || t == STORE_IO_ERROR || l == STORE_IO_ERROR ||
+                    !inf_ok || !err_ok;
+    out->state = job_ui_state(out->txt, txt_off, out->inf_bad || !inf_ok, e.exists, e.pr, e.disp);
+
+    char via[12];
+    out->openai = svc_store_inf_get(wav_name, "via", via, sizeof(via)) == STORE_INF_OK &&
+                  strcmp(via, "openai") == 0;
+    out->no_server = !s_ready;
+    jobs_lock();
+    out->busy = s_active[0] != '\0' || (s_step_busy && strcasecmp(s_step_name, wav_name) == 0);
+    jobs_unlock();
+    return true;
+}
+
+uint32_t svc_jobs_stamp(const char *wav_name, const del_view_t *v)
+{
+    store_id_t id;
+    store_ext_t ext;
+    return store_name_parse(wav_name, &id, &ext) ? del_stamp(v, id, s_boot_nonce) : 0;
+}
+
+// Zmena souboru nahravky; vola se s vyhradni rezervaci a overenym stavem.
+typedef svc_del_result_t (*change_fn_t)(const char *name, const del_view_t *v, int arg);
+
+// Jedine misto, kde se zamky pro zmenu berou i vraceji.
+static svc_del_result_t change(const char *name, uint32_t stamp, change_fn_t fn, int arg)
+{
+    if (!job_name_ok(name) || s_lock == NULL) {
+        return SVC_DEL_REFUSED;
+    }
+    jobs_lock();
+    bool free_now = !s_dispatch_disabled && !s_del_busy && s_active[0] == '\0';
+    if (free_now) {
+        s_del_busy = true;
+    }
+    jobs_unlock();
+    if (!free_now) {
+        return SVC_DEL_BUSY;
+    }
+
+    svc_del_result_t r = SVC_DEL_BUSY;
+    if (svc_store_excl_begin(name, DEL_WAIT_MS)) {
+        del_view_t v;
+        if (!svc_store_card_ok() || !hal_storage_sdcard_alive() ||
+            !svc_jobs_view(name, &v) || v.io_error) {
+            r = SVC_DEL_IO;
+        } else if (svc_jobs_stamp(name, &v) != stamp) {
+            r = SVC_DEL_CHANGED;
+        } else {
+            v.busy = false;     // vyhradni rezervace = uz s ni nikdo nepracuje
+            r = fn(name, &v, arg);
+            atomic_fetch_add(&s_gen, 1);
+        }
+        svc_store_excl_end(name);
+    }
+    jobs_lock();
+    s_del_busy = false;
+    jobs_unlock();
+    svc_jobs_notify();
+    return r;
+}
+
+static bool remove_file(const char *name, store_ext_t ext)
+{
+    char p[STORE_PATH_MAX];
+    if (ext == STORE_INF) {
+        return svc_store_inf_remove(name);
+    }
+    return svc_store_sibling_path(name, ext, p, sizeof(p)) &&
+           (unlink(p) == 0 || errno == ENOENT);
+}
+
+static svc_del_result_t do_delete(const char *name, const del_view_t *v, int what)
+{
+    store_ext_t order[5];
+    int n = del_order((del_what_t)what, order);
+    if (n == 0 || (del_allowed(v) & (unsigned)what) == 0) {
+        return SVC_DEL_REFUSED;
+    }
+    if (what == DEL_TXT) {
+        // Bez znacky by si fronta prepis stahla znovu.
+        const char *const kv[][2] = { { "txt", "off" } };
+        if (!svc_store_inf_set(name, kv, 1)) {
+            return SVC_DEL_IO;
+        }
+    } else if (what == DEL_WAV) {
+        // Udaje o zvuku pro seznam; kdyz to nejde (plna karta), maze se i tak.
+        char date[16], size[16];
+        snprintf(date, sizeof(date), "%lu", (unsigned long)v->wav_time);
+        snprintf(size, sizeof(size), "%lu", (unsigned long)v->wav_size);
+        const char *const kv[][2] = { { "size", size }, { "date", date } };
+        if (!svc_store_inf_set(name, kv, v->wav_time != 0 ? 2 : 1) ||
+            !svc_store_copy_time(name)) {
+            ESP_LOGW(TAG, "%s: datum nahravky se nepodarilo prevzit", name);
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        if (!remove_file(name, order[i])) {
+            ESP_LOGE(TAG, "%s: mazani skoncilo u kroku %d/%d (errno=%d)", name, i + 1, n, errno);
+            return SVC_DEL_IO;
+        }
+    }
+    ESP_LOGI(TAG, "smazano %s (%s)", name, what == DEL_ALL ? "vse" :
+             what == DEL_WAV ? "zvuk" : "prepis");
+    return SVC_DEL_OK;
+}
+
+svc_del_result_t svc_jobs_delete(const char *wav_name, del_what_t what, uint32_t stamp)
+{
+    return change(wav_name, stamp, do_delete, (int)what);
+}
+
+static svc_del_result_t do_retry(const char *name, const del_view_t *v, int arg)
+{
+    (void)arg;
+    if (!v->wav || v->txt || v->leftover || v->inf_bad || v->state != JOB_UI_NO_TXT) {
+        return SVC_DEL_REFUSED;
+    }
+    const char *const kv[][2] = { { "txt", NULL } };
+    return svc_store_inf_set(name, kv, 1) ? SVC_DEL_OK : SVC_DEL_IO;
+}
+
+svc_del_result_t svc_jobs_retry_txt(const char *wav_name, uint32_t stamp)
+{
+    return change(wav_name, stamp, do_retry, 0);
+}
+
 // ---------------- Worker ----------------
 
 // Atomicky: smi worker zacit dalsi krok? true -> nastavi s_step_busy a je nutne
 // pozdeji zavolat end_step(). false -> dispatch zakazan (prepare_sleep) nebo bezi nahravka.
-static bool try_begin_step(void)
+static bool try_begin_step(const char *name)
 {
     bool ok = false;
     jobs_lock();
     if (!s_dispatch_disabled && s_active[0] == '\0') {
         s_step_busy = true;
+        strlcpy(s_step_name, name, sizeof(s_step_name));
         ok = true;
     }
     jobs_unlock();
@@ -1019,6 +1225,7 @@ static void end_step(void)
 {
     jobs_lock();
     s_step_busy = false;
+    s_step_name[0] = '\0';
     jobs_unlock();
 }
 
@@ -1115,12 +1322,12 @@ static void worker_task(void *arg)
                 vTaskDelay(pdMS_TO_TICKS(DISPATCH_SPACING_MS - (int)spent_ms));
             }
         }
-        if (!try_begin_step()) {
+        if (!try_begin_step(s_names[idx])) {
             // dispatch zakazan (prepare_sleep) nebo bezi nahravka -> pockej
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WIFI_WAIT_MS));
             continue;
         }
-        bool used_net = step_one(s_names[idx]);
+        bool used_net = run_step(s_names[idx]);
         end_step();
         if (used_net) {
             last_dispatch = now_us();
