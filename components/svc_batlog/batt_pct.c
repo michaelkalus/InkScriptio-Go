@@ -26,16 +26,18 @@ int batt_pct_step(batt_pct_t *b, int mv, bool charging)
         b->avg_mv = 0.0f;       // po obnoveni mereni zacit znovu
         return 0;
     }
-    bool fresh = (b->avg_mv == 0.0f) || (charging != b->charging);
+    bool first = (b->avg_mv == 0.0f);
+    bool fresh = first || (charging != b->charging);
     b->charging = charging;
     b->avg_mv = fresh ? (float)mv : b->avg_mv + ((float)mv - b->avg_mv) / BATT_PCT_AVG;
 
-    int pct = batt_pct_curve((int)(b->avg_mv + 0.5f));
+    int pct = batt_pct_curve((int)(b->avg_mv + 0.5f) - (charging ? BATT_PCT_CHARGE_MV : 0));
     if (pct < 1) { pct = 1; }
     if (charging && pct > 99) { pct = 99; }
 
-    int fwd = charging ? pct - b->shown : b->shown - pct;   // > 0 = ocekavany smer
-    if (fresh || fwd > 0 || fwd <= -BATT_PCT_BACK) {
+    bool take = charging ? (first || pct > b->shown)
+                         : (fresh || pct < b->shown || pct >= b->shown + BATT_PCT_BACK);
+    if (take) {
         b->shown = pct;
     }
     return b->shown;
