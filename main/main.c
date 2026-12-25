@@ -66,6 +66,8 @@ static bool s_rec_busy = false;               // od A-long startu do konce uklid
                                               // pokryva i okno, kdy s_recording uz je false, ale rec_task jeste
                                               // nezalozila/nedokoncila soubor
 static bool s_restart_pending = false;        // web portal si zarezervoval restart (pod s_rec_lock)
+static bool s_media_busy = false;             // the portal reads a WAV (under s_rec_lock)
+static int64_t s_media_ban_us = 0;            // when recording, sleep or restart last went first
 static uint32_t s_rec_gen = 0;                // generace nahravky; ++ pri kazdem startu (guard proti clobberu, kolo 5)
 static app_mode_t s_mode = APP_MODE_MEETING;   // nacteno z NVS v app_main; cteno rec_task (Task 8)
 
@@ -149,6 +151,7 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
                     s_recording = true;
                     s_rec_busy = true;      // drzi se, dokud rec_task nedokonci uklid
                     s_rec_gen++;            // nova generace (guard proti clobberu ze stare rec_task)
+                    s_media_ban_us = esp_timer_get_time();
                     start = true;
                 } else {
                     refused = true;         // zarizeni usina -> start ignoruj (log az po unlocku)
@@ -327,6 +330,75 @@ static void sleep_abort(bool automatic)
     xSemaphoreGive(s_rec_lock);
 }
 
+// Playback and download of recordings (svc_portal_media_gate_t). The decision and
+// the busy mark are one step under s_rec_lock, so whoever sets its own flag first
+// and then waits for idle can be sure that no WAV is open. Recording does not
+// wait: the transfer notices within one block and closes the file.
+static bool media_may_run(void)     // under s_rec_lock
+{
+    return !s_recording && !s_rec_busy && !s_sleep_committed && !s_restart_pending;
+}
+
+static bool media_begin(void)
+{
+    if (s_rec_lock == NULL) {
+        return false;
+    }
+    xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+    bool ok = media_may_run() && !s_media_busy;
+    if (ok) {
+        s_media_busy = true;
+    }
+    xSemaphoreGive(s_rec_lock);
+    return ok;
+}
+
+static bool media_allowed(void)
+{
+    xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+    bool ok = media_may_run();
+    xSemaphoreGive(s_rec_lock);
+    return ok;
+}
+
+static void media_end(void)
+{
+    xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+    s_media_busy = false;
+    bool banned = !media_may_run();
+    int64_t since = s_media_ban_us;
+    xSemaphoreGive(s_rec_lock);
+    if (banned) {
+        ESP_LOGI(TAG, "audio transfer closed %d ms after the request",
+                 (int)((esp_timer_get_time() - since) / 1000));
+    }
+}
+
+static bool media_busy(void)
+{
+    if (s_rec_lock == NULL) {
+        return false;       // media_begin never allows a transfer
+    }
+    xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+    bool r = s_media_busy;
+    xSemaphoreGive(s_rec_lock);
+    return r;
+}
+
+// Call after setting s_sleep_committed or s_restart_pending.
+static bool media_wait_idle(uint32_t timeout_ms)
+{
+    int64_t deadline = esp_timer_get_time() + timeout_ms * 1000LL;
+    while (media_busy()) {
+        if (esp_timer_get_time() >= deadline) {
+            ESP_LOGW(TAG, "audio transfer did not end in time");
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+    return true;
+}
+
 // Brana restartu pro web portal (zmena nastaveni konci restartem). Pod s_rec_lock
 // zarezervuje restart (A-long pak nezacne nahravku, B-long neuspi), potom pocka
 // na klid workeru vcetne uklidu po prave ukoncene nahravce. false = zaneprazdneno,
@@ -340,12 +412,13 @@ static bool restart_gate_acquire(void)
     bool ok = !s_recording && !s_rec_busy && !s_sleep_committed && !s_restart_pending;
     if (ok) {
         s_restart_pending = true;
+        s_media_ban_us = esp_timer_get_time();
     }
     xSemaphoreGive(s_rec_lock);
     if (!ok) {
         return false;
     }
-    if (!svc_jobs_prepare_sleep(2000)) {
+    if (!media_wait_idle(1500) || !svc_jobs_prepare_sleep(2000)) {
         svc_jobs_resume();
         xSemaphoreTake(s_rec_lock, portMAX_DELAY);
         s_restart_pending = false;
@@ -381,6 +454,7 @@ static void sleep_task(void *arg)
         bool may_sleep = !s_recording && !s_rec_busy && !s_restart_pending;
         if (may_sleep) {
             s_sleep_committed = true;   // od ted A-long odmitne start nahravky
+            s_media_ban_us = esp_timer_get_time();
         }
         xSemaphoreGive(s_rec_lock);
         if (!may_sleep) {
@@ -396,7 +470,7 @@ static void sleep_task(void *arg)
         }
         // 2) Worker quiesce (dojede bezici upload/poll + uklid po nahravce v s_active).
         // Stisk behem priprav automaticke uspani rusi.
-        if (svc_jobs_prepare_sleep(2000) && !(automatic && s_activity_s != activity)) {
+        if (media_wait_idle(1500) && svc_jobs_prepare_sleep(2000) && !(automatic && s_activity_s != activity)) {
             ESP_LOGI(TAG, "uspani: %s", automatic ? "necinnost" : "tlacitko");
             hal_power_deep_sleep();   // nevraci se (cip se restartuje)
         } else {
@@ -516,6 +590,11 @@ static void rec_task(void *arg)
             rec_iteration_done();
             continue;
         }
+        xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+        int64_t pressed = s_media_ban_us;
+        xSemaphoreGive(s_rec_lock);
+        ESP_LOGI(TAG, "recording started %d ms after the press",
+                 (int)((esp_timer_get_time() - pressed) / 1000));
         s_low_batt = false;
         ui_show_recording(true, 0);
         svc_screen_rec_start();
@@ -587,7 +666,9 @@ static void status_task(void *arg)
         // nahravka skonci sama; plany poplach ji nesmi prerusit.
         if (!recording) {
             card_state_t before = card.state;
-            bool returned = card_watch_step(&card, hal_storage_sdcard_sample(card.state != CARD_OK));
+            // Probing reconfigures the bus, so not while a transfer finishes on it.
+            bool probe = card.state != CARD_OK && !media_busy();
+            bool returned = card_watch_step(&card, hal_storage_sdcard_sample(probe));
             s_card_bad = (card.state != CARD_OK);
             if (s_card_bad) {
                 svc_store_card_lost();
@@ -794,6 +875,10 @@ void app_main(void)
 
     // WiFi: /sdcard/wifi.txt -> NVS -> SoftAP portal
     svc_wifi_set_restart_gate(restart_gate_acquire, restart_gate_release);
+    static const svc_portal_media_gate_t media_gate = {
+        .begin = media_begin, .allowed = media_allowed, .end = media_end,
+    };
+    svc_portal_set_media_gate(&media_gate);
     svc_portal_init();
     if (svc_wifi_init() == ESP_OK) {
         svc_wifi_start();

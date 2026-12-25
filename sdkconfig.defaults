@@ -45,3 +45,10 @@ CONFIG_APP_REPRODUCIBLE_BUILD=y
 
 # QR kod na obrazovce MENU > Portal (pripojeni k siti nastaveni / adresa portalu)
 CONFIG_LV_USE_QRCODE=y
+
+# Two HTTP servers: portal 4 clients + 3 internal, audio 2 + 3. The remaining 4
+# stay free for uploads, DNS and time.
+CONFIG_LWIP_MAX_SOCKETS=16
+# Nobody listens to HTTP server events; do not let a full event queue delay
+# a transfer (the default waits up to 2 s for each one).
+CONFIG_HTTPD_SERVER_EVENT_POST_TIMEOUT=0

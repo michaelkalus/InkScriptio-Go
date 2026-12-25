@@ -105,7 +105,8 @@ void svc_wifi_set_restart_gate(bool (*acquire)(void), void (*release)(void));
 
 // Dalsi stranky portalu: reg zaregistruje svoje adresy na prave spusteny server
 // (chyba = portal se nespusti). Volat pred svc_wifi_start().
-void svc_wifi_set_portal_ext(esp_err_t (*reg)(httpd_handle_t));
+// started: called once the portal runs in STA mode, never in setup mode.
+void svc_wifi_set_portal_ext(esp_err_t (*reg)(httpd_handle_t), void (*started)(void));
 
 // Pro handlery techto stranek. guard: false = pozadavek uz dostal odpoved 401
 // (heslo) nebo 403 (rezim nastaveni, kde portal heslo nema) - handler vrati ESP_OK.

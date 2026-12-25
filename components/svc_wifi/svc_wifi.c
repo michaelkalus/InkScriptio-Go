@@ -633,9 +633,12 @@ static void (*s_gate_release)(void) = NULL;
 static esp_err_t (*s_portal_ext)(httpd_handle_t) = NULL;
 static bool s_httpd_failed = false;   // web se nepodarilo spustit (displej to ukaze)
 
-void svc_wifi_set_portal_ext(esp_err_t (*reg)(httpd_handle_t))
+static void (*s_portal_started)(void) = NULL;
+
+void svc_wifi_set_portal_ext(esp_err_t (*reg)(httpd_handle_t), void (*started)(void))
 {
     s_portal_ext = reg;
+    s_portal_started = started;
 }
 
 void svc_wifi_portal_info(svc_wifi_portal_info_t *out)
@@ -1549,6 +1552,10 @@ static void start_httpd(void)
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.max_uri_handlers = 16;
+    // Sockets are shared with uploads, DNS, time and the audio server (see
+    // CONFIG_LWIP_MAX_SOCKETS); an idle browser connection gives way to a new one.
+    cfg.max_open_sockets = 4;
+    cfg.lru_purge_enable = true;
     cfg.stack_size = 8192;   // root handler ma na stacku ~1,6 kB scan bufferu
     if (httpd_start(&s_httpd, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "httpd_start failed");
@@ -1598,6 +1605,9 @@ static void start_web_if_enabled(void)
     }
     if (s_web_enabled) {
         start_httpd();
+        if (s_httpd != NULL && !s_httpd_failed && s_portal_started != NULL) {
+            s_portal_started();
+        }
     } else {
         ESP_LOGI(TAG, "web portal disabled (device.txt web_portal=off)");
     }

@@ -106,6 +106,8 @@ bool svc_store_use_begin(const char *wav_name);
 void svc_store_use_end(const char *wav_name);
 bool svc_store_excl_begin(const char *wav_name, uint32_t timeout_ms);
 void svc_store_excl_end(const char *wav_name);
+// true = a delete waits for this recording, a long reader should finish now.
+bool svc_store_use_wanted(const char *wav_name);
 
 #ifdef __cplusplus
 }
