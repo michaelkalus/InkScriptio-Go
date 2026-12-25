@@ -84,6 +84,19 @@ store_inf_status_t store_inf_check(const char *buf, size_t len)
     return (versions == 1) ? STORE_INF_OK : STORE_INF_BAD;
 }
 
+bool store_inf_has(const char *buf, size_t len, const char *key)
+{
+    size_t key_len = strlen(key);
+    size_t pos = 0;
+    line_t l;
+    while (key_len > 0 && next_line(buf, len, &pos, &l)) {
+        if (key_is(&l, key, key_len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool store_inf_get(const char *buf, size_t len, const char *key, char *out, size_t cap)
 {
     const char *val = NULL;
