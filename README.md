@@ -53,7 +53,7 @@ transcription server.
 | Protection against loss | Recording works without Wi-Fi and uploads wait in a queue; an interrupted recording is recovered after restart; a low battery ends the recording properly |
 | Transcription | InkScriptio, or your own server with an OpenAI-compatible API; the transcript is saved next to the recording |
 | On the device | List of recordings with their status, transcript reader, separate modes for meetings and spoken tasks |
-| Web portal | Recordings and transcripts to download, server, Wi-Fi and device settings, protected by a password unique to each device |
+| Web portal | Recordings to play in the browser, recordings and transcripts to download, server, Wi-Fi and device settings, protected by a password unique to each device |
 | Battery | The display turns off while recording and when idle; the device goes to sleep by itself |
 
 Tasks are recorded and transcribed. Sending them to a task tracker is not

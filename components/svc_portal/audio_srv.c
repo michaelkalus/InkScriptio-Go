@@ -34,6 +34,7 @@ static const char *TAG = "audio_srv";
 #define SEEK_STEP        (8 * 1024 * 1024)   // FatFs holds the card for the whole step
 #define STALL_MS         10000           // client that stopped reading
 #define WAIT_MS          20
+#define MEM_WAIT_MS      3000    // an upload takes internal memory only for moments
 #define PLAY_VALID_S     (6 * 3600)
 #define DOWNLOAD_VALID_S 3600
 #define RANGE_HDR_MAX    64
@@ -49,10 +50,12 @@ static portMUX_TYPE s_dl_lock = portMUX_INITIALIZER_UNLOCKED;
 static char s_dl_wav[16];       // empty = none
 static int  s_dl_pct;
 static bool s_dl_stop;
+static uint32_t s_dl_id;       // changes with every download
 
 typedef struct {
     const char *wav;
     bool download;
+    bool whole;         // long transfer: shown on the page, can be stopped there
     int  sock;
     int  file;
     uint32_t start, len;
@@ -129,6 +132,7 @@ static void dl_set(const char *wav)
     strlcpy(s_dl_wav, wav, sizeof(s_dl_wav));
     s_dl_pct = 0;
     s_dl_stop = false;
+    s_dl_id++;
     portEXIT_CRITICAL(&s_dl_lock);
 }
 
@@ -141,19 +145,20 @@ static bool dl_progress(int pct)
     return go_on;
 }
 
-bool audio_srv_download(char wav[16], int *pct)
+bool audio_srv_download(char wav[16], int *pct, uint32_t *id)
 {
     portENTER_CRITICAL(&s_dl_lock);
     strlcpy(wav, s_dl_wav, 16);
     *pct = s_dl_pct;
+    *id = s_dl_id;
     portEXIT_CRITICAL(&s_dl_lock);
     return wav[0] != '\0';
 }
 
-void audio_srv_stop_download(void)
+void audio_srv_stop_download(uint32_t id)
 {
     portENTER_CRITICAL(&s_dl_lock);
-    s_dl_stop = true;           // a new download clears it
+    s_dl_stop = s_dl_stop || id == s_dl_id;     // an old page must not stop a newer one
     portEXIT_CRITICAL(&s_dl_lock);
 }
 
@@ -171,7 +176,7 @@ static const char *stop_reason(const xfer_t *x)
     if (svc_store_use_wanted(x->wav)) {
         return "delete";
     }
-    if (x->download && !dl_progress((int)((uint64_t)x->sent * 100 / x->len))) {
+    if (x->whole && !dl_progress((int)((uint64_t)x->sent * 100 / x->len))) {
         return "stopped from the page";
     }
     return NULL;
@@ -300,13 +305,15 @@ static esp_err_t answer(httpd_req_t *req, xfer_t *x)
         return err;
     }
     x->sock = httpd_req_to_sockfd(req);
-    if (x->download) {
+    // The player menu of some browsers saves the whole file by the play link.
+    x->whole = x->download || r != RANGE_PART;
+    if (x->whole) {
         dl_set(x->wav);
     }
     svc_wifi_set_audio_throughput(true);
     const char *why = send_body(x);
     svc_wifi_set_audio_throughput(false);
-    if (x->download) {
+    if (x->whole) {
         dl_set("");
     }
     ESP_LOGI(TAG, "%s %s %lu+%lu: sent %lu in %d ms, %s; seek %d ms (step %d), read %d ms, "
@@ -318,6 +325,19 @@ static esp_err_t answer(httpd_req_t *req, xfer_t *x)
     // The promised length was not sent: closing the connection is the only way
     // to tell the browser that the file is not complete.
     return why == NULL ? ESP_OK : ESP_FAIL;
+}
+
+// Every part of a playback asks again and a refusal would end it, so wait first.
+static bool memory_ready(void)
+{
+    int64_t t0 = esp_timer_get_time();
+    while (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < MIN_DMA_BLOCK) {
+        if (ms_since(t0) > MEM_WAIT_MS) {
+            return false;
+        }
+        vTaskDelay(pdMS_TO_TICKS(WAIT_MS));
+    }
+    return true;
 }
 
 static esp_err_t audio_handler(httpd_req_t *req)
@@ -343,9 +363,11 @@ static esp_err_t audio_handler(httpd_req_t *req)
              rec_ticket_ok(k, &sc, uptime_s(), mac);
     }
     if (!ok) {
-        return refuse(req, "403 Forbidden", "Odkaz uz neplati. Otevrete stranku nahravky znovu.");
+        refuse(req, "403 Forbidden", "Odkaz uz neplati. Otevrete stranku nahravky znovu.");
+        // never wait for a body: a slow one would block playback for everybody
+        return req->content_len > 0 ? ESP_FAIL : ESP_OK;
     }
-    if (heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) < MIN_DMA_BLOCK) {
+    if (!memory_ready()) {
         ESP_LOGW(TAG, "not enough memory for a transfer");
         return refuse(req, "503 Service Unavailable", "Malo pameti, zkuste to za chvili.");
     }

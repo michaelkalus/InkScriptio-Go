@@ -5,6 +5,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "esp_http_server.h"
 
 // Once, after the portal runs in STA mode. When it fails, there is no player.
@@ -14,6 +15,7 @@ void audio_srv_start(void);
 #define AUDIO_URL_MAX 128
 bool audio_srv_url(httpd_req_t *req, const char *wav, bool download, char *out, size_t cap);
 
-// Running download (not playback), for the page. false = none.
-bool audio_srv_download(char wav[16], int *pct);
-void audio_srv_stop_download(void);
+// Running transfer of a whole file (not playback in parts), for the page.
+// false = none. Stop works only for the id that the page has shown.
+bool audio_srv_download(char wav[16], int *pct, uint32_t *id);
+void audio_srv_stop_download(uint32_t id);

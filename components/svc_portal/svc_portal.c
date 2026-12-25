@@ -608,11 +608,12 @@ static void send_player(page_t *p, httpd_req_t *req, const char *wav)
 {
     char url[AUDIO_URL_MAX], busy[16], line[320];
     int pct;
+    uint32_t id;
     if (!audio_srv_url(req, wav, false, url, sizeof(url))) {
         page_send(p, "<p class=mut>Prehravani ted neni dostupne.</p>");
         return;
     }
-    page_send(p, "<audio id=a controls preload=none style='width:100%' src=\"");
+    page_send(p, "<audio id=a controls controlslist=nodownload preload=none style='width:100%' src=\"");
     page_send(p, url);
     page_send(p, "\"></audio><p id=e class=w hidden></p><script>"
                  "(function(){var a=document.getElementById('a'),e=document.getElementById('e'),t;"
@@ -621,14 +622,14 @@ static void send_player(page_t *p, httpd_req_t *req, const char *wav)
                  "say('Zvuk se zatim nenacetl. Nactete stranku znovu, ukaze se, jestli se prave "
                  "neco stahuje.')},3000)};"
                  "a.onplaying=function(){say('')};a.onpause=function(){clearTimeout(t)};"
-                 "a.onerror=function(){say('Zvuk ted nejde prehrat. Zarizeni mozna prave nahrava. "
-                 "Zkuste to za chvili a nactete stranku znovu.')}})()</script>");
-    if (audio_srv_download(busy, &pct)) {
+                 "a.onerror=function(){say('Zvuk ted nejde prehrat. Zarizeni mozna prave nahrava, "
+                 "nebo spi (probudite ho tlacitkem PWR). Zkuste to za chvili a nactete stranku znovu.')}})()</script>");
+    if (audio_srv_download(busy, &pct, &id)) {
         snprintf(line, sizeof(line), "<form method=post action=/audio-stop><p class=w>Prave se "
                  "stahuje %.*s (%d %%). Prehrat pujde, az to skonci.</p>"
-                 "<input type=hidden name=n value=%.*s><input type=hidden name=s value=00000000>"
+                 "<input type=hidden name=n value=%.*s><input type=hidden name=s value=%08lx>"
                  "<button class=q>Zastavit stahovani</button></form>",
-                 base_len(busy), busy, pct, base_len(wav), wav);
+                 base_len(busy), busy, pct, base_len(wav), wav, (unsigned long)id);
         page_send(p, line);
     }
     if (audio_srv_url(req, wav, true, url, sizeof(url))) {
@@ -1038,10 +1039,11 @@ static esp_err_t audio_stop_post_handler(httpd_req_t *req)
     if (!read_change(req, &c, &ret)) {
         return ret;
     }
-    audio_srv_stop_download();
+    audio_srv_stop_download(c.stamp);
     char wav[16];
     int pct;
-    for (int i = 0; i < 50 && audio_srv_download(wav, &pct); i++) {
+    uint32_t id;
+    for (int i = 0; i < 50 && audio_srv_download(wav, &pct, &id) && id == c.stamp; i++) {
         vTaskDelay(pdMS_TO_TICKS(20));      // so that the page no longer shows it
     }
     return to_detail(req, c.wav);
