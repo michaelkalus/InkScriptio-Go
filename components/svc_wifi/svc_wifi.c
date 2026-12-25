@@ -792,12 +792,6 @@ bool svc_wifi_portal_server_missing(void)
     return stat("/sdcard/server.txt", &st) != 0 && errno == ENOENT;
 }
 
-bool svc_wifi_portal_delete_enabled(void)
-{
-    // Drivejsi spolecne vychozi heslo muze byt rucne zapsane v device.txt.
-    return s_web_pass[0] != '\0' && strcmp(s_web_pass, "noter1234") != 0;
-}
-
 // ---------------- Nastaveni zarizeni (device.txt) ----------------
 
 #define DEVICE_TXT        "/sdcard/device.txt"
