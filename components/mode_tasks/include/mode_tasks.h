@@ -7,23 +7,21 @@
 #include <stdint.h>
 #include "esp_err.h"
 #include "hal_input.h"
-#include "app_mode.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-// Po ui_init, pred hal_input_buttons_init. initial_mode = rezim z NVS.
-esp_err_t mode_tasks_init(app_mode_t initial_mode);
+// Po svc_types_boot a ui_init, pred hal_input_buttons_init.
+esp_err_t mode_tasks_init(void);
 
 // Z on_button (button task kontext): jen zaradi A/B-click, A-double do fronty
 // a notifikuje task. false = fronta plna / task nebezi (event zahozen).
 bool mode_tasks_post(hal_btn_t btn, hal_btn_evt_t evt);
 
-// Po USPESNEM NVS commitu rezimu (B-double). Latched, posledni vyhrava. Task
-// aktualizuje titulek rezimu a pripadne seznam. false = task nebezi (volajici
-// si titulek aktualizuje sam).
-bool mode_tasks_set_mode(app_mode_t mode);
+// After svc_types_next. The task reads the selected type and updates the title
+// and the list. false = the task is not running (the caller updates the title).
+bool mode_tasks_type_changed(void);
 
 // A-long start nahravky: navrat na HOME (latched, neztrati se).
 void mode_tasks_post_go_home(void);
