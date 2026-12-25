@@ -51,7 +51,8 @@ přepisovací server, který provozujete sami.
 | Nahrávání | WAV 16 kHz mono na SD kartu, výchozí délka nahrávky nejvýš 2 hodiny (lze nastavit 10 minut až 4 hodiny), živý ukazatel mikrofonu s upozorněním na chybějící nebo slabý zvuk |
 | Ochrana před ztrátou | Nahrává se i bez WiFi a odeslání počká ve frontě; přerušená nahrávka se po restartu zachrání; při slabé baterii se nahrávka řádně ukončí |
 | Přepis | InkScriptio, nebo vlastní server s rozhraním kompatibilním s OpenAI; přepis se uloží vedle nahrávky |
-| Na zařízení | Seznam nahrávek se stavem, čtení přepisu, samostatné režimy pro schůzky a mluvené úkoly |
+| Na zařízení | Seznam nahrávek se stavem, čtení přepisu, přepínání typu nahrávky tlačítkem |
+| Typy nahrávek | Až 8 vlastních (na začátku Meeting a Todo); každý se posílá jako tag a určuje, jestli si server po přepisu nechá zvuk. Kopie na SD kartě zůstává vždy |
 | Webový portál | Stažení nahrávek a přepisů, nastavení serveru, WiFi a zařízení; chrání ho heslo, které má každé zařízení jiné |
 | Baterie | Displej při nahrávání i nečinnosti zhasne a zařízení se samo uspí |
 

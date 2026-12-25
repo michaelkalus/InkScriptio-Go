@@ -51,7 +51,8 @@ transcription server.
 | Recording | 16 kHz mono WAV on the SD card, 2 hours per recording by default (10 minutes to 4 hours), live microphone level with a warning when the sound is missing or too quiet |
 | Protection against loss | Recording works without Wi-Fi and uploads wait in a queue; an interrupted recording is recovered after restart; a low battery ends the recording properly |
 | Transcription | InkScriptio, or your own server with an OpenAI-compatible API; the transcript is saved next to the recording |
-| On the device | List of recordings with their status, transcript reader, separate modes for meetings and spoken tasks |
+| On the device | List of recordings with their status, transcript reader, a button to switch the recording type |
+| Recording types | Up to 8 of your own (Meeting and Todo to start with); each one is sent as a tag and decides whether the server keeps the audio after transcription. The copy on the SD card always stays |
 | Web portal | Recordings and transcripts to download, server, Wi-Fi and device settings, protected by a password unique to each device |
 | Battery | The display turns off while recording and when idle; the device goes to sleep by itself |
 
