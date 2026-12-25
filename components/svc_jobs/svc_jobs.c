@@ -17,6 +17,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_timer.h"
@@ -460,84 +461,81 @@ job_ui_state_t svc_jobs_item_state(const char *name)
     return job_ui_state(has_txt, txt_off, inf_bad, e.exists, e.pr, e.disp);
 }
 
-typedef struct {
-    store_kind_t     kind;
-    svc_jobs_item_t *out;
-    int              cap;
-    int              n;
-} list_ctx_t;
+#define HAS_WAV      1
+#define HAS_TXT      2
+#define HAS_WAV_TIME 4      // time[] is the time of the audio, else of the transcript
 
-// Prida nahravku; pri plnem seznamu nahradi nejstarsi (drzi cap nejnovejsich).
-static bool list_cb(const store_ent_t *e, void *ctx)
+typedef struct {
+    uint32_t time[JOB_SLOTS];
+    uint8_t  has[JOB_SLOTS];
+} present_t;
+
+static bool present_cb(const store_ent_t *e, void *ctx)
 {
-    list_ctx_t *c = ctx;
-    if (e->id.kind != c->kind) {
-        return true;
+    present_t *p = ctx;
+    int slot = (int)e->id.kind * JOB_PER_KIND + e->id.index;
+    p->has[slot] |= (e->ext == STORE_WAV) ? HAS_WAV : HAS_TXT;
+    if (e->ext == STORE_WAV && e->mtime != 0) {
+        p->has[slot] |= HAS_WAV_TIME;
+        p->time[slot] = (uint32_t)e->mtime;
+    } else if (!(p->has[slot] & HAS_WAV_TIME)) {
+        p->time[slot] = (uint32_t)e->mtime;
     }
-    int min_i = 0;
-    for (int i = 0; i < c->n; i++) {
-        if (c->out[i].index == e->id.index) {   // prepis k nahravce, ktera uz tu je
-            c->out[i].has_txt = (e->ext == STORE_TXT);
-            if (c->out[i].date == 0) {
-                c->out[i].date = e->mtime;
-            }
-            return true;
-        }
-        if (c->out[i].index < c->out[min_i].index) {
-            min_i = i;
-        }
-    }
-    svc_jobs_item_t *it;
-    if (c->n < c->cap) {
-        it = &c->out[c->n++];
-    } else if (e->id.index > c->out[min_i].index) {
-        it = &c->out[min_i];
-    } else {
-        return true;
-    }
-    snprintf(it->name, sizeof(it->name), "%.*s.wav",
-             (int)strcspn(e->name, "."), e->name);
-    it->index = e->id.index;
-    it->date = e->mtime;
-    it->date_from_wav = (e->ext == STORE_WAV && e->mtime != 0);
-    it->has_txt = (e->ext == STORE_TXT);
     return true;
 }
 
-int svc_jobs_list(const char *prefix, svc_jobs_item_t *out, int cap)
+// Status and date of a chosen item. The date of the audio wins, then the one
+// saved when the audio was deleted, then the date of the transcript.
+static void fill_item(svc_jobs_item_t *it, uint8_t has, uint32_t time)
 {
-    if (prefix == NULL || out == NULL || cap <= 0) {
+    it->has_txt = (has & HAS_TXT) != 0;
+    it->date_from_wav = (has & HAS_WAV_TIME) != 0;
+    it->date = (time_t)time;
+    char v[24];
+    if (!it->date_from_wav &&
+        svc_store_inf_get(it->name, "date", v, sizeof(v)) == STORE_INF_OK && v[0] != '\0') {
+        long long t = strtoll(v, NULL, 10);     // unix time (UTC)
+        if (t > 0) {
+            it->date = (time_t)t;
+        }
+    }
+    it->state = it->has_txt ? JOB_UI_DONE : svc_jobs_item_state(it->name);
+}
+
+int svc_jobs_list(uint16_t type_id, svc_jobs_item_t *out, int cap, bool (*stop)(void))
+{
+    if (out == NULL || cap <= 0) {
         return 0;
     }
-    // Sjednoceni nahravek a prepisu: prepis bez zvuku v seznamu zustava.
-    list_ctx_t c = { .kind = kind_for(prefix), .out = out, .cap = cap, .n = 0 };
-    (void)svc_store_scan(STORE_WAV, list_cb, &c);
-    (void)svc_store_scan(STORE_TXT, list_cb, &c);
-    int n = c.n;
+    present_t *p = heap_caps_calloc(1, sizeof(*p), MALLOC_CAP_SPIRAM);
+    if (p == NULL) {
+        ESP_LOGE(TAG, "list: no memory");
+        return 0;
+    }
+    (void)svc_store_scan(STORE_WAV, present_cb, p);
+    (void)svc_store_scan(STORE_TXT, present_cb, p);
 
-    // serazeni newest-first (insertion sort, cap<=64)
-    for (int i = 1; i < n; i++) {
-        svc_jobs_item_t key = out[i];
-        int j = i - 1;
-        while (j >= 0 && out[j].index < key.index) {
-            out[j + 1] = out[j];
-            j--;
+    int n = 0;
+    for (int pos = 0; pos < JOB_SLOTS && n < cap; pos++) {
+        int slot = job_slot_order(pos);
+        if (p->has[slot] == 0) {
+            continue;
         }
-        out[j + 1] = key;
-    }
-    // stav + datum z .inf az po serazeni (min. pristupu na kartu, cap polozek)
-    for (int i = 0; i < n; i++) {
-        // Hledani jednoho souboru prochazi celou slozku -> u hotovych ho vynechat.
-        out[i].state = out[i].has_txt ? JOB_UI_DONE : svc_jobs_item_state(out[i].name);
-        char v[24];
-        if (!out[i].date_from_wav &&
-            svc_store_inf_get(out[i].name, "date", v, sizeof(v)) == STORE_INF_OK && v[0] != '\0') {
-            long long t = strtoll(v, NULL, 10);   // unixovy cas (UTC)
-            if (t > 0) {
-                out[i].date = (time_t)t;
-            }
+        if (stop != NULL && stop()) {
+            n = -1;
+            break;
         }
+        svc_jobs_item_t *it = &out[n];
+        it->index = slot % JOB_PER_KIND;
+        snprintf(it->name, sizeof(it->name), "%s%04d.wav",
+                 slot < JOB_PER_KIND ? "rec_" : "task_", it->index);
+        if (svc_types_of(it->name) != type_id) {
+            continue;
+        }
+        fill_item(it, p->has[slot], p->time[slot]);
+        n++;
     }
+    heap_caps_free(p);
     return n;
 }
 

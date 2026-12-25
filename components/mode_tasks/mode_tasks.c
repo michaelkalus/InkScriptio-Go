@@ -149,11 +149,6 @@ static bool park_if_held(uint32_t *carry)
 
 // ---------------- akce ----------------
 
-static const char *mode_prefix(void)
-{
-    return s_type.id == TYPE_ID_TODO ? "task_" : "rec_";
-}
-
 static ui_item_state_t map_state(job_ui_state_t s)
 {
     switch (s) {
@@ -182,8 +177,12 @@ static ex_res_t act_list(nav_state_t *c, bool reload)
             return EX_STOP;
         }
         int64_t t0 = esp_timer_get_time();
-        s_item_count = svc_jobs_list(mode_prefix(), s_items, BROWSE_LIST_CAP);   // MIMO lock
-        ESP_LOGI(TAG, "list %s: %d polozek za %lld ms, stack hwm %u B", mode_prefix(),
+        int n = svc_jobs_list(s_type.id, s_items, BROWSE_LIST_CAP, should_stop);   // MIMO lock
+        s_item_count = (n > 0) ? n : 0;
+        if (n < 0) {
+            return EX_STOP;
+        }
+        ESP_LOGI(TAG, "list %s: %d polozek za %lld ms, stack hwm %u B", s_type.name,
                  s_item_count, (long long)((esp_timer_get_time() - t0) / 1000),
                  (unsigned)uxTaskGetStackHighWaterMark(NULL));
         if (should_stop()) {

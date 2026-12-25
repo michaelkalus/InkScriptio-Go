@@ -45,10 +45,10 @@ typedef struct {
     bool           has_txt;    // prepis je na karte
 } svc_jobs_item_t;
 
-// Nahravky a prepisy <prefix>NNNN (prefix "task_"/"rec_"), i kdyz existuje jen
-// jedno z toho (name je vzdy <zaklad>.wav), newest-first
-// (nejvyssi index prvni), max cap polozek. Vraci pocet zapsanych do out.
-int svc_jobs_list(const char *prefix, svc_jobs_item_t *out, int cap);
+// Recordings and transcripts of one type (svc_types), also when only one of the
+// two exists (name is always <base>.wav), newest first, at most cap items.
+// Returns their number, -1 when stop() asked to give up (may be NULL).
+int svc_jobs_list(uint16_t type_id, svc_jobs_item_t *out, int cap, bool (*stop)(void));
 
 // UI stav polozky dle basename .wav (.txt -> DONE, aktivni .err -> ERROR,
 // .err class=duplicate -> ON_WEB, txt=off nebo necitelny .inf -> NO_TXT,

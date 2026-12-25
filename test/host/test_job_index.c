@@ -4,6 +4,12 @@
 
 int main(void)
 {
+    // device list: rec_ from the highest number, then the older task_
+    assert(job_slot_order(0) == 9999);
+    assert(job_slot_order(9999) == 0);
+    assert(job_slot_order(10000) == 19999);
+    assert(job_slot_order(19999) == 10000);
+
     // platne
     assert(job_index_parse("rec_0007.wav", "rec_") == 7);
     assert(job_index_parse("REC_0007.WAV", "rec_") == 7);   // case-insensitive name
