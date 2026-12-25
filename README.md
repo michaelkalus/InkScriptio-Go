@@ -1,8 +1,5 @@
 <h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/logo-dark.png">
-    <img src=".github/assets/logo-light.png" alt="InkScriptio Go" width="400">
-  </picture>
+  <img src=".github/assets/logo.png" alt="InkScriptio Go" width="431">
 </h1>
 
 <p align="center"><strong>English</strong> · <a href="README.cs.md">Čeština</a></p>
