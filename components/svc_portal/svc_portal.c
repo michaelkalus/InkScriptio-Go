@@ -704,7 +704,7 @@ static esp_err_t download_get_handler(httpd_req_t *req)
     if (form_field(buf, qn, "f", f, sizeof(f)) <= 0 || !store_name_parse(f, &id, &ext) ||
         (ext != STORE_WAV && ext != STORE_TXT)) {
         free(buf);
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad name");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Neplatny nazev nahravky.");
         return ESP_FAIL;
     }
     snprintf(name, sizeof(name), "%s_%04d.%s", id.kind == STORE_KIND_TASK ? "task" : "rec",
@@ -889,18 +889,18 @@ static bool read_change(httpd_req_t *req, change_form_t *c, esp_err_t *ret)
     }
     if (!svc_wifi_portal_same_origin(req)) {
         httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
-                            "request refused: open the portal by its IP address (http://<ip>/)");
+                            "Pozadavek odmitnut. Otevrete portal pres IP adresu zarizeni.");
         return false;
     }
     char ctype[48] = "";
     static const char form[] = "application/x-www-form-urlencoded";
     if (httpd_req_get_hdr_value_str(req, "Content-Type", ctype, sizeof(ctype)) != ESP_OK ||
         strncasecmp(ctype, form, sizeof(form) - 1) != 0) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "form expected");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Neplatny formular.");
         return false;
     }
     if (req->content_len > FORM_MAX) {
-        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "body too long");
+        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Formular je prilis dlouhy.");
         return false;
     }
     char body[FORM_MAX + 1];
@@ -919,7 +919,7 @@ static bool read_change(httpd_req_t *req, change_form_t *c, esp_err_t *ret)
         !wav_from_base(base, c->wav) || form_field(body, got, "s", s, sizeof(s)) != 8 ||
         strspn(s, "0123456789abcdef") != 8 ||
         form_field(body, got, "w", c->what, sizeof(c->what)) == FORM_BAD) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "bad form");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Neplatny formular.");
         return false;
     }
     c->stamp = (uint32_t)strtoul(s, NULL, 16);

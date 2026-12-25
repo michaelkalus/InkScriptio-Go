@@ -264,7 +264,7 @@ static void set_detail_title(const char *title, ui_item_state_t state, bool busy
 {
     char t[48];
     snprintf(t, sizeof(t), "%s %s%s", title != NULL ? title : "", state_sym(state),
-             busy ? "  [PROC]" : "");
+             busy ? "  [PRACUJE]" : "");
     lv_label_set_text(s_title, t);
 }
 

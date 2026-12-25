@@ -498,7 +498,7 @@ static esp_err_t send_401(httpd_req_t *req)
 {
     httpd_resp_set_status(req, "401 Unauthorized");
     httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"InkScriptio Go\"");
-    httpd_resp_sendstr(req, "Auth required");
+    httpd_resp_sendstr(req, "Je potreba se prihlasit.");
     return ESP_OK;
 }
 
@@ -771,7 +771,7 @@ static esp_err_t send_403(httpd_req_t *req, const char *msg)
 bool svc_wifi_portal_guard(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {   // bez hesla -> jen nastaveni WiFi
-        send_403(req, "not available in setup mode");
+        send_403(req, "V rezimu nastaveni WiFi to neni dostupne.");
         return false;
     }
     if (!auth_ok(req)) {
@@ -801,7 +801,7 @@ bool svc_wifi_portal_server_missing(void)
 static esp_err_t settings_get_handler(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        return send_403(req, "not available in setup mode");
+        return send_403(req, "V rezimu nastaveni WiFi to neni dostupne.");
     }
     if (!auth_ok(req)) {
         return send_401(req);
@@ -1022,7 +1022,7 @@ static const char *settings_apply(const char *body, size_t len)
 static bool form_post_allowed(httpd_req_t *req, esp_err_t *ret)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        *ret = send_403(req, "not available in setup mode");
+        *ret = send_403(req, "V rezimu nastaveni WiFi to neni dostupne.");
         return false;
     }
     if (!auth_ok(req)) {
@@ -1033,13 +1033,13 @@ static bool form_post_allowed(httpd_req_t *req, esp_err_t *ret)
         return false;
     }
     if (!same_origin(req)) {
-        *ret = send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
+        *ret = send_403(req, "Pozadavek odmitnut. Otevrete portal pres IP adresu zarizeni.");
         return false;
     }
     char ctype[48];
     if (hdr_get(req, "Content-Type", ctype, sizeof(ctype)) != ESP_OK ||
         strncasecmp(ctype, "application/x-www-form-urlencoded", 33) != 0) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "form expected");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Neplatny formular.");
         *ret = ESP_FAIL;
         return false;
     }
@@ -1055,7 +1055,7 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
     int total = req->content_len;
     if (total > SETTINGS_BODY_MAX) {
         // Neprecitane telo -> ESP_FAIL zavre spojeni (zadne dopijeni).
-        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "body too long");
+        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Formular je prilis dlouhy.");
         return ESP_FAIL;
     }
     char body[SETTINGS_BODY_MAX + 1];
@@ -1121,7 +1121,7 @@ static const char *server_form_msg(server_form_res_t r)
 static esp_err_t server_get_handler(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        return send_403(req, "not available in setup mode");
+        return send_403(req, "V rezimu nastaveni WiFi to neni dostupne.");
     }
     if (!auth_ok(req)) {
         return send_401(req);
@@ -1284,12 +1284,12 @@ static esp_err_t server_post_handler(httpd_req_t *req)
     }
     size_t total = req->content_len;
     if (total > SERVER_BODY_MAX) {
-        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "body too long");
+        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Formular je prilis dlouhy.");
         return ESP_FAIL;
     }
     char *body = malloc(SERVER_BODY_MAX + 1);
     if (body == NULL) {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Malo pameti, zkuste to znovu.");
         return ESP_FAIL;
     }
     size_t received = 0;
@@ -1330,7 +1330,7 @@ static esp_err_t save_post_handler(httpd_req_t *req)
             return ESP_FAIL;
         }
         if (!same_origin(req)) {
-            return send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
+            return send_403(req, "Pozadavek odmitnut. Otevrete portal pres IP adresu zarizeni.");
         }
     }
     // 640 B: SSID(32) + heslo(64) po URL-encode (%xx = 3 B/znak) se do 255 nevejde.
@@ -1339,7 +1339,7 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     if (total >= (int)sizeof(buf)) {
         // Delsi telo by se parsovalo jen zcasti (pole za hranici by vypadalo jako
         // chybejici). Platny formular se sem vejde vzdy.
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too long");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Formular je prilis dlouhy.");
         return ESP_FAIL;
     }
     int cap = (total < (int)sizeof(buf) - 1) ? total : (int)sizeof(buf) - 1;
@@ -1418,13 +1418,13 @@ static esp_err_t save_post_handler(httpd_req_t *req)
 static esp_err_t reconfig_post_handler(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        return send_403(req, "not available in setup mode");
+        return send_403(req, "V rezimu nastaveni WiFi to neni dostupne.");
     }
     if (!auth_ok(req)) {
         return send_401(req);
     }
     if (!same_origin(req)) {
-        return send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
+        return send_403(req, "Pozadavek odmitnut. Otevrete portal pres IP adresu zarizeni.");
     }
     if (!gate_acquire()) {
         return send_message_page(req, "Zarizeni prave nahrava nebo odesila. "
@@ -1480,7 +1480,7 @@ static esp_err_t captive_404_handler(httpd_req_t *req, httpd_err_code_t err)
 {
     (void)err;
     if (s_state != SVC_WIFI_PROVISIONING) {
-        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "not found");
+        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Stranka neexistuje.");
     }
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
