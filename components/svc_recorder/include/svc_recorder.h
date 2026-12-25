@@ -17,6 +17,10 @@ extern "C" {
 // Otevre WAV soubor + zapise placeholder hlavicku, zahodi stale DMA data.
 esp_err_t svc_recorder_start(const char *path);
 
+// Recording gain in dB (0 = audio unchanged, see rec_gain.h). Call before the
+// first recording.
+void svc_recorder_set_gain(int db);
+
 // Precte jeden blok z mikrofonu a zapise na SD. Blokujici (~128 ms/blok).
 // Volat v cyklu dokud nahravame.
 esp_err_t svc_recorder_write(void);
@@ -24,7 +28,7 @@ esp_err_t svc_recorder_write(void);
 // Dopocita velikosti do hlavicky a zavre soubor.
 esp_err_t svc_recorder_stop(void);
 
-// Uroven posledniho zapsaneho bloku v dBFS (viz mic_level.h). Volat ze stejneho
+// Level of the last microphone block (before gain) in dBFS (viz mic_level.h). Volat ze stejneho
 // tasku jako svc_recorder_write.
 void svc_recorder_level(int *peak_db, int *rms_db);
 

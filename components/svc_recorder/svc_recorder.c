@@ -2,6 +2,7 @@
 #include "hal_audio.h"
 #include "wav_format.h"
 #include "mic_level.h"
+#include "rec_gain.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -32,6 +33,8 @@ static StaticStreamBuffer_t s_ring_ctl;
 static volatile bool s_cap_run = false;
 static volatile bool s_cap_err = false;
 static volatile uint32_t s_dropped = 0;         // B, ktere se nevesly do bufferu
+static int s_gain_db = 0;
+static rec_gain_t s_gain;
 static volatile uint32_t s_overflow = 0;        // kolikrat se cteni zvuku opozdilo
 
 static FILE *s_f = NULL;
@@ -147,6 +150,7 @@ esp_err_t svc_recorder_start(const char *path)
     }
     s_written = 0;
     s_synced = 0;
+    rec_gain_init(&s_gain, s_gain_db);
 
     if (xSemaphoreTake(s_cap_idle, pdMS_TO_TICKS(1000)) != pdTRUE) {
         ESP_LOGE(TAG, "cteni zvuku z minule nahravky jeste neskoncilo");
@@ -164,8 +168,14 @@ esp_err_t svc_recorder_start(const char *path)
     return ESP_OK;
 }
 
+void svc_recorder_set_gain(int db)
+{
+    s_gain_db = db;
+}
+
 static esp_err_t write_pcm(size_t got)
 {
+    rec_gain_apply(&s_gain, (int16_t *)s_buf, got / sizeof(int16_t));
     if (fwrite(s_buf, 1, got, s_f) != got) {
         ESP_LOGE(TAG, "SD write failed at %u B", (unsigned)s_written);
         return ESP_FAIL;

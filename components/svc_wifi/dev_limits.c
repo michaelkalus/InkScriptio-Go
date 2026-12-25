@@ -2,6 +2,12 @@
 #include "devcfg.h"
 
 const limit_desc_t dev_limits[LIMIT_COUNT] = {
+    [LIMIT_REC_GAIN] = {
+        .key = "rec_gain_db", .label = "Zesileni nahravky (dB)",
+        .hint = "1 az 24, 0 = vypnuto. Pomaha u tiche reci. Vyssi = "
+                "hlasitejsi rec i sum v pozadi. Plati pro nove nahravky.",
+        .error = "Zesileni nahravky musi byt 1 az 24 dB, nebo 0.",
+        .def = 15, .min = 1, .max = 24, .zero_off = true },
     [LIMIT_REC_MAX] = {
         .key = "rec_max_min", .label = "Nejdelsi nahravka (min)",
         .hint = "10 az 240. Pak se nahravka ulozi a skonci. Hodina zvuku ma asi 110 MB, "
