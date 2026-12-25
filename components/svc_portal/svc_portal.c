@@ -601,6 +601,44 @@ static void send_retry(page_t *p, const char *wav, const del_view_t *v)
                  "placeny prepis.</p><button class=q>Ziskat prepis znovu</button></form>");
 }
 
+// Player and WAV download. The audio server sends one transfer at a time, so a
+// running download (even from another device) keeps playback waiting silently:
+// the page says so and offers to stop it.
+static void send_player(page_t *p, httpd_req_t *req, const char *wav)
+{
+    char url[AUDIO_URL_MAX], busy[16], line[320];
+    int pct;
+    if (!audio_srv_url(req, wav, false, url, sizeof(url))) {
+        page_send(p, "<p class=mut>Prehravani ted neni dostupne.</p>");
+        return;
+    }
+    page_send(p, "<audio id=a controls preload=none style='width:100%' src=\"");
+    page_send(p, url);
+    page_send(p, "\"></audio><p id=e class=w hidden></p><script>"
+                 "(function(){var a=document.getElementById('a'),e=document.getElementById('e'),t;"
+                 "function say(s){clearTimeout(t);e.textContent=s;e.hidden=!s}"
+                 "a.onplay=a.onwaiting=function(){clearTimeout(t);t=setTimeout(function(){"
+                 "say('Zvuk se zatim nenacetl. Nactete stranku znovu, ukaze se, jestli se prave "
+                 "neco stahuje.')},3000)};"
+                 "a.onplaying=function(){say('')};a.onpause=function(){clearTimeout(t)};"
+                 "a.onerror=function(){say('Zvuk ted nejde prehrat. Zarizeni mozna prave nahrava. "
+                 "Zkuste to za chvili a nactete stranku znovu.')}})()</script>");
+    if (audio_srv_download(busy, &pct)) {
+        snprintf(line, sizeof(line), "<form method=post action=/audio-stop><p class=w>Prave se "
+                 "stahuje %.*s (%d %%). Prehrat pujde, az to skonci.</p>"
+                 "<input type=hidden name=n value=%.*s><input type=hidden name=s value=00000000>"
+                 "<button class=q>Zastavit stahovani</button></form>",
+                 base_len(busy), busy, pct, base_len(wav), wav);
+        page_send(p, line);
+    }
+    if (audio_srv_url(req, wav, true, url, sizeof(url))) {
+        page_send(p, "<p class=mut>Behem stahovani zvuku nejde prehravat.</p>"
+                     "<a class='btn q' href=\"");
+        page_send(p, url);
+        page_send(p, "\">Stahnout WAV</a> ");
+    }
+}
+
 static esp_err_t detail_get_handler(httpd_req_t *req)
 {
     if (!svc_wifi_portal_guard(req)) {
@@ -623,26 +661,26 @@ static esp_err_t detail_get_handler(httpd_req_t *req)
         return v.io_error ? error_page(req, "503 Service Unavailable", "SD karta neni dostupna.")
                           : error_page(req, "404 Not Found", "Tahle nahravka v zarizeni uz neni.");
     }
-    char date[24], size[16], line[320];
+    char date[24], size[16], dur[16], line[320];
     const int bl = base_len(wav);
     rec_date(v.wav ? (time_t)v.wav_time : saved_date(wav, (time_t)v.txt_time), date, sizeof(date));
     make_title(wav, v.txt, date, d->title, sizeof(d->title));
     portal_fmt_size(v.wav_size, size, sizeof(size));
+    rec_duration(v.wav_size, dur, sizeof(dur));
 
     page_t p;
     page_begin_nav(&p, req, "Nahravka", PAGE_RECORDINGS);
     page_send(&p, "<p><a href=/recordings>&larr; Nahravky</a></p><div class=card><h2>");
     page_send_esc_n(&p, d->title, strlen(d->title));
-    snprintf(line, sizeof(line), "</h2><p class=mut>%s%s%s &middot; %s &middot; %.*s</p>",
+    snprintf(line, sizeof(line), "</h2><p class=mut>%s%s%s &middot; %s%s%s &middot; %.*s</p>",
              kind_text(wav[0] == 't'), date[0] ? " &middot; " : "", date,
-             v.wav ? size : "bez zvuku", bl, wav);
+             v.wav ? size : "bez zvuku", v.wav ? " &middot; " : "", v.wav ? dur : "", bl, wav);
     page_send(&p, line);
     if (v.io_error) {
         page_send(&p, "<p class=w>Cast udaju se z SD karty nepodarilo precist.</p>");
     }
     if (v.wav) {
-        snprintf(line, sizeof(line), "<a class='btn q' href=\"/rec?f=%s\">Stahnout WAV</a> ", wav);
-        page_send(&p, line);
+        send_player(&p, req, wav);
     }
     if (v.txt) {
         snprintf(line, sizeof(line), "<a class='btn q' href=\"/rec?f=%.*s.txt\">Stahnout TXT</a> ", bl, wav);
