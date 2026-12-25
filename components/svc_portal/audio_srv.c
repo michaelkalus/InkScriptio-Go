@@ -303,7 +303,9 @@ static esp_err_t answer(httpd_req_t *req, xfer_t *x)
     if (x->download) {
         dl_set(x->wav);
     }
+    svc_wifi_set_audio_throughput(true);
     const char *why = send_body(x);
+    svc_wifi_set_audio_throughput(false);
     if (x->download) {
         dl_set("");
     }

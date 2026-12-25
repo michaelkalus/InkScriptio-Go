@@ -54,6 +54,8 @@ esp_err_t svc_wifi_reconnect(void);
 // false = zpet na default (WIFI_PS_MIN_MODEM). Volat v paru kolem prenosu.
 // Pred startem driveru vraci ESP_ERR_INVALID_STATE (nic nemeni).
 esp_err_t svc_wifi_set_high_throughput(bool on);
+// The same for sending a recording to the browser; independent of the upload.
+esp_err_t svc_wifi_set_audio_throughput(bool on);
 
 // Aktualni IP zarizeni (STA po pripojeni, nebo 192.168.4.1 v portal rezimu).
 // Vraci ESP_OK a naplni buf (napr. "192.168.1.42"), jinak chybu.
