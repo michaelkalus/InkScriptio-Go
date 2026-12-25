@@ -34,3 +34,6 @@ size_t rec_cut(const char *buf, size_t n);
 // "23.12.2026 00:22" v ceskem case (vcetne letniho), "" pro 0. Zarizeni jinak
 // pocita vsude v UTC a casy souboru na karte jsou take v UTC.
 void rec_date(time_t utc, char *out, size_t cap);
+
+// Length of a 16 kHz mono 16 bit WAV with a 44 B header: "1:35", "1:02:05".
+void rec_duration(uint32_t wav_size, char *out, size_t cap);
