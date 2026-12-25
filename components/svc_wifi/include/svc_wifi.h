@@ -116,8 +116,6 @@ bool svc_wifi_portal_guard(httpd_req_t *req);
 // Zmenovy pozadavek prisel z vlastni stranky portalu (Origin/Referer).
 // Volat pred prvnim odeslanym kusem odpovedi.
 bool svc_wifi_portal_same_origin(httpd_req_t *req);
-// Mazani jen s heslem, ktere nezna kazdy (ne prazdne ani drivejsi vychozi).
-bool svc_wifi_portal_delete_enabled(void);
 // Na karte neni server.txt: portal nabidne jeho nastaveni.
 bool svc_wifi_portal_server_missing(void);
 

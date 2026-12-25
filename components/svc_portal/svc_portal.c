@@ -873,10 +873,7 @@ static esp_err_t send_delete_page(httpd_req_t *req, const char *wav, const char 
     page_send(&p, line);
 
     unsigned mask = del_allowed(&v);
-    if (!svc_wifi_portal_delete_enabled()) {
-        page_send(&p, "<p class=card>Mazani je vypnute, dokud plati vychozi heslo portalu. "
-                      "<a href=/settings>Zmenit heslo</a></p>");
-    } else if (mask == 0) {
+    if (mask == 0) {
         page_send(&p, "<p class=card>");
         page_send(&p, blocked_text(&v));
         page_send(&p, "</p>");
@@ -930,10 +927,9 @@ typedef struct {
     char     what[4];
 } change_form_t;
 
-// Spolecny vstup zmenovych pozadavku: prihlaseni, puvod, zamek hesla (mazani),
-// cely formular.
+// Spolecny vstup zmenovych pozadavku: prihlaseni, puvod, cely formular.
 // false = odpoved uz odesla (nebo spojeni spadlo), *ret vratit z handleru.
-static bool read_change(httpd_req_t *req, bool deleting, change_form_t *c, esp_err_t *ret)
+static bool read_change(httpd_req_t *req, change_form_t *c, esp_err_t *ret)
 {
     *ret = ESP_FAIL;    // telo nemusi byt prectene -> spojeni zavrit
     if (!svc_wifi_portal_guard(req)) {
@@ -942,11 +938,6 @@ static bool read_change(httpd_req_t *req, bool deleting, change_form_t *c, esp_e
     if (!svc_wifi_portal_same_origin(req)) {
         httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
                             "request refused: open the portal by its IP address (http://<ip>/)");
-        return false;
-    }
-    if (deleting && !svc_wifi_portal_delete_enabled()) {
-        error_page(req, "403 Forbidden", "Mazani je vypnute, dokud plati vychozi heslo portalu. "
-                                         "<a href=/settings>Zmenit heslo</a>");
         return false;
     }
     char ctype[48] = "";
@@ -1002,7 +993,7 @@ static esp_err_t delete_post_handler(httpd_req_t *req)
 {
     change_form_t c;
     esp_err_t ret;
-    if (!read_change(req, true, &c, &ret)) {
+    if (!read_change(req, &c, &ret)) {
         return ret;
     }
     const del_opt_t *opt = NULL;
@@ -1031,7 +1022,7 @@ static esp_err_t redo_post_handler(httpd_req_t *req)
 {
     change_form_t c;
     esp_err_t ret;
-    if (!read_change(req, false, &c, &ret)) {
+    if (!read_change(req, &c, &ret)) {
         return ret;
     }
     svc_del_result_t r = svc_jobs_retry_txt(c.wav, c.stamp);
@@ -1044,7 +1035,7 @@ static esp_err_t audio_stop_post_handler(httpd_req_t *req)
 {
     change_form_t c;
     esp_err_t ret;
-    if (!read_change(req, false, &c, &ret)) {
+    if (!read_change(req, &c, &ret)) {
         return ret;
     }
     audio_srv_stop_download();

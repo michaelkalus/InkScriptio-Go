@@ -92,12 +92,17 @@ jobs:
       - name: Soubory vydani
         env:
           FORBIDDEN_STRINGS: ${{ secrets.FORBIDDEN_STRINGS }}
+          # GitHub does not pass secrets to pull requests from forks, so they are
+          # checked against tools/forbidden.txt only. Releases always need both lists.
+          FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
           . "$IDF_PATH/export.sh" > /dev/null
+          args=()
+          if [ "$FORK" = true ]; then args+=(--public-list-only); fi
           tools/make-notices.sh "$RUNNER_TEMP/notices.txt"
           python3 tools/make-release.py --build build --version "$VERSION" \
             --commit "$(git rev-parse HEAD)" --released "$(date -u +%F)" \
-            --notices "$RUNNER_TEMP/notices.txt" --out release
+            --notices "$RUNNER_TEMP/notices.txt" --out release "${args[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release

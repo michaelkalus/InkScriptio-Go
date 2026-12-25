@@ -4,6 +4,7 @@
 Vystup: <deska>.zip, release.json a texty licenci. Pri chybe konec 1, duvod na
 stderr a zadny vystup. Zakazane retezce: tools/forbidden.txt a promenna prostredi
 FORBIDDEN_STRINGS (jeden na radek); nalezeny retezec se nikdy nevypisuje.
+--public-list-only: dry run without FORBIDDEN_STRINGS, for pull requests from forks.
 """
 import argparse
 import datetime
@@ -20,6 +21,7 @@ import zipfile
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 BOARD = "waveshare-esp32-s3-lcd-1.54"
+DRY_RUN_VERSION = "0.0.0"               # pull requests, never released
 CHIP, CHIP_NAME, FLASH_SIZE = "esp32s3", "ESP32-S3", "16MB"
 NVS_OFFSET, NVS_SIZE = 0x9000, 0x6000   # od prvniho vydani zavazne
 SECTOR = 4096                           # zapis maze cele sektory
@@ -48,11 +50,12 @@ def read(path):
     return data
 
 
-def forbidden_strings():
+def forbidden_strings(public_only):
     with open(os.path.join(TOOLS, "forbidden.txt"), encoding="ascii") as f:
         repo = [s.strip() for s in f if s.strip() and not s.startswith("#")]
-    extra = [s.strip() for s in os.environ.get("FORBIDDEN_STRINGS", "").splitlines() if s.strip()]
-    if not repo or not extra:
+    env = "" if public_only else os.environ.get("FORBIDDEN_STRINGS", "")
+    extra = [s.strip() for s in env.splitlines() if s.strip()]
+    if not repo or not (extra or public_only):
         raise ReleaseError("seznam zakazanych retezcu chybi nebo je prazdny")
     if any(len(s) < FORBIDDEN_MIN for s in repo + extra):
         raise ReleaseError("zakazany retezec je prilis kratky")
@@ -154,7 +157,9 @@ def make_release(a, folder):
     if not re.fullmatch(r"[0-9a-f]{40}", a.commit):
         raise ReleaseError("commit musi mit 40 hexadecimalnich znaku")
     datetime.date.fromisoformat(a.released)
-    forbidden = forbidden_strings()
+    if a.public_list_only and a.version != DRY_RUN_VERSION:
+        raise ReleaseError(f"--public-list-only is only allowed for version {DRY_RUN_VERSION}")
+    forbidden = forbidden_strings(a.public_list_only)
     parts, files = load_parts(a.build)
     check_layout(parts, files["partition-table.bin"])
     for name in ("bootloader.bin", "app.bin"):
@@ -187,6 +192,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     for name in ("build", "version", "commit", "released", "notices", "out"):
         p.add_argument("--" + name, required=True)
+    p.add_argument("--public-list-only", action="store_true")
     a = p.parse_args()
     out = os.path.abspath(a.out)
     folder = None
@@ -203,7 +209,8 @@ def main():
         if folder is not None:
             shutil.rmtree(folder, ignore_errors=True)
         return 1
-    print(f"make-release: OK {a.version} {BOARD}")
+    note = " (public list only)" if a.public_list_only else ""
+    print(f"make-release: OK {a.version} {BOARD}{note}")
     return 0
 
 
