@@ -63,7 +63,8 @@ uint32_t svc_inkscriptio_server_fp(void);
 // Na rozdil od server_fp ho nezmeni jazyk ani device_id.
 uint32_t svc_inkscriptio_srv_fp(void);
 
-// Necha si server po prepisu zvuk? (opak delete_after)
+// Global setting from server.txt (opposite of delete_after). Applies only to
+// recordings made before types existed, see svc_types.
 bool svc_inkscriptio_keeps_audio(void);
 
 // Overeni konektivity + validity tokenu (GET /api/v1/me). ESP_OK jen pri 200.
@@ -72,15 +73,17 @@ esp_err_t svc_inkscriptio_ping(svc_err_class_t *err_class);
 
 // Nahrani WAV z SD (multipart POST). Do job_id ulozi vraceny job_id.
 // title: NULL/"" = "<device_id> <nahravka>", napr. "noter-01 rec_0074".
-// extra_tag: kdyz != NULL a neprazdny, prida se navic do tags (napr. "ukol",
-// Task 8); smi byt NULL. err_class: kdyz != NULL, ulozi error-class posledniho
+// extra_tag: type of the recording, added to the global tags; may be NULL or "".
+// keep_audio: false = the server deletes the audio once the transcript is done
+// (a failed transcription leaves it there). The global setting is not used here.
+// err_class: kdyz != NULL, ulozi error-class posledniho
 // HTTP volani (sec 5.1); smi byt NULL kdyz volajici error-class nepotrebuje.
 // SVC_ERRC_DUPLICATE = server nahravku uz ma pod jinym klicem (nebo z doby pred
 // API v1) a jeji stav tomuto klici nevyda -> neopakovat, prepis je na webu.
 // recording_id: NULL/"" = nazev souboru bez pripony.
 esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
                                  const char *title,
-                                 const char *extra_tag,
+                                 const char *extra_tag, bool keep_audio,
                                  char *job_id, size_t job_id_len,
                                  svc_err_class_t *err_class);
 

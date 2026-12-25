@@ -10,6 +10,7 @@
 #include "esp_err.h"
 #include "job_view.h"   // job_ui_state_t
 #include "del_policy.h"
+#include "types_cfg.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -20,10 +21,11 @@ bool      svc_jobs_ready(void);
 void      svc_jobs_start(void);
 void      svc_jobs_notify(void);
 void      svc_jobs_set_active(const char *wav_path);
-// Nova nahravka ("rec_0053.wav"): zapise do .inf jeji recording_id pro server.
-// Volat po set_active, PRED svc_recorder_start - i nahravka zachranena po
-// vypadku ho pak ma. Selhani jen zaloguje (posle se pod nazvem souboru).
-void      svc_jobs_recording_begin(const char *wav_name);
+// New recording ("rec_0053.wav"): stores its recording_id for the server and its
+// type in the .inf. Call after set_active and BEFORE svc_recorder_start, so a
+// recording rescued after a power loss has them too. false = not stored, do not
+// record (the choice not to keep the audio on the server would be lost).
+bool      svc_jobs_recording_begin(const char *wav_name, const rec_type_t *type);
 // Vraci dalsi index pro prefix ("rec_"/"task_"). Perzistentni monotonni
 // citac v NVS (nikdy nerecykluje, durable per volani). -1 pri preteceni (>9999)
 // nebo chybe NVS, -2 kdyz nejde precist karta.

@@ -40,6 +40,7 @@
 #include "svc_inkscriptio.h"
 #include "svc_jobs.h"
 #include "svc_store.h"
+#include "svc_types.h"
 #include "svc_portal.h"
 #include "fs_replace.h"
 #include "svc_tasksync.h"
@@ -251,6 +252,17 @@ static float read_mic_gain(void)
 }
 
 // Casove limity z /sdcard/device.txt; chybejici nebo neplatne = vychozi.
+// Should the default type Meeting keep its audio on the server? Follows what
+// server.txt says now; when it cannot be read, the audio is not kept.
+static bool meeting_keeps_audio(void)
+{
+    svc_inkscriptio_cfg_t *cfg = calloc(1, sizeof(*cfg));
+    esp_err_t r = (cfg != NULL) ? svc_inkscriptio_load_cfg(cfg) : ESP_ERR_NO_MEM;
+    bool keep = (r == ESP_OK) ? !cfg->delete_after : svc_wifi_portal_server_missing();
+    free(cfg);
+    return keep;
+}
+
 static void read_limits(void)
 {
     const size_t cap = 2048 + 1;        // stejny strop jako web portal
@@ -503,8 +515,8 @@ static void rec_task(void *arg)
                   svc_store_sibling_state(name, STORE_PART) == STORE_ABSENT;
         if (ok) {
             svc_jobs_set_active(path);   // worker tento soubor preskoci (nahrava se)
-            svc_jobs_recording_begin(name);
-            ok = svc_recorder_start(path) == ESP_OK;
+            const rec_type_t type = svc_types_current();
+            ok = svc_jobs_recording_begin(name, &type) && svc_recorder_start(path) == ESP_OK;
         } else {
             ESP_LOGE(TAG, "%s: soubor uz existuje nebo karta nejde cist", name);
         }
@@ -726,6 +738,9 @@ void app_main(void)
     if (root_files > 0) {
         ESP_LOGW(TAG, "v koreni karty je %d starsich souboru - presun: tools/sd-presun.sh", root_files);
     }
+
+    // Recording types; needs the highest recording number from svc_store_boot.
+    svc_types_boot(meeting_keeps_audio());
 
     // Nahravky prerusene vypadkem napajeni - pred startem fronty a nahravani.
     char rec_dir[STORE_PATH_MAX];

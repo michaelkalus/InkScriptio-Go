@@ -29,6 +29,7 @@
 #include "ui.h"
 #include "fsutil.h"
 #include "svc_store.h"
+#include "svc_types.h"
 #include "hal_storage.h"
 #include "err_state.h"
 #include "job_view.h"
@@ -107,11 +108,8 @@ esp_err_t svc_jobs_init(void)
         s_ready = false;
         return ESP_ERR_NOT_FOUND;
     }
-    // Zadny globalni default typ-tagu: typ nahravky (schuzka/ukol) dodava rezim
-    // per-upload v step_one (viz 062f1f2). Kdyby se tu doplnil "schuzka", pripleti
-    // se ke KAZDEMU uploadu vc. tasku (task by dostal schuzka+ukol) - to je presne
-    // bug, ktery mode-driven typ-tag resi. Globalni tags= (server.txt) proto zustava
-    // prazdny kdyz neni nastaven a NESMI obsahovat typ.
+    // No default type tag here: every recording brings its own (svc_types), and
+    // the global tags= from server.txt are added to all of them.
     if (svc_inkscriptio_init(&cfg) != ESP_OK) {
         s_ready = false;
         return ESP_FAIL;
@@ -168,16 +166,23 @@ uint32_t svc_jobs_gen(void)
     return atomic_load(&s_gen);
 }
 
-void svc_jobs_recording_begin(const char *wav_name)
+bool svc_jobs_recording_begin(const char *wav_name, const rec_type_t *type)
 {
     char base[24];
     char rid[40];
+    char id[8];
     snprintf(base, sizeof(base), "%.*s", (int)strcspn(wav_name, "."), wav_name);
     if (!rid_format(base, svc_jobs_install_id(), rid, sizeof(rid))) {
-        return;
+        return false;
     }
-    const char *const kv[][2] = { { "rid", rid } };
-    (void)svc_store_inf_set(wav_name, kv, 1);   // selhani loguje svc_store
+    snprintf(id, sizeof(id), "%u", type->id);
+    const char *const kv[][2] = {
+        { "rid", rid },
+        { "type", id },
+        { "tag", type->name },
+        { "store", type->keep ? "1" : "0" },
+    };
+    return svc_store_inf_set(wav_name, kv, sizeof(kv) / sizeof(kv[0]));   // logs failures
 }
 
 // Mapovani prefixu na NVS klic citace. NULL = neznamy prefix.
@@ -306,15 +311,16 @@ static void note_via(const char *name, const char *via)
     (void)svc_store_inf_set(name, kv, 1);
 }
 
-// Server nahravku prijal: cislo ulohy, otisk serveru a jestli si nechava zvuk.
-static void note_accepted(const char *name, const char *job_id)
+// The server accepted the recording: job number, server fingerprint and whether
+// it was asked to keep the audio.
+static void note_accepted(const char *name, const char *job_id, bool keep)
 {
     char srv[12];
     snprintf(srv, sizeof(srv), "%lu", (unsigned long)svc_inkscriptio_srv_fp());
     const char *const kv[][2] = {
         { "job", job_id },
         { "srv", srv },
-        { "keep", svc_inkscriptio_keeps_audio() ? "1" : "0" },
+        { "keep", keep ? "1" : "0" },
     };
     (void)svc_store_inf_set(name, kv, sizeof(kv) / sizeof(kv[0]));
 }
@@ -924,22 +930,26 @@ static bool step_one(const char *name)
             schedule_after(name, now_us(), BACKOFF_BASE_MS);
             return false;
         }
+        // Tag and retention come from the recording itself, so every retry asks
+        // for the same thing no matter what happened to its type since.
+        upload_policy_t pol;
+        if (!svc_types_upload_policy(name, svc_inkscriptio_keeps_audio(), &pol)) {
+            schedule_after(name, now_us(), BACKOFF_BASE_MS);
+            return false;
+        }
         ui_set_activity("UPLOAD");
         char newid[128] = "";
-        // Typ-tag dle rezimu (prefixu): task_ -> "ukol", jinak (rec_) -> "schuzka".
-        // Pridava se navic ke globalnim tagum ze server.txt (tags=). Globalni tagy
-        // proto NEMAJI obsahovat typ (schuzka/ukol) - jinak by se dublovaly.
-        const char *type_tag = (job_index_parse(name, "task_") >= 0) ? "ukol" : "schuzka";
         // Upload = objemny prenos (radove MB) -> radio bez power save jen po dobu
         // uploadu (modem sleep jinak propustnost nekolikanasobne snizi).
         svc_wifi_set_high_throughput(true);
-        esp_err_t r = svc_inkscriptio_upload(wav, rid, NULL, type_tag, newid, sizeof(newid), &ec);
+        esp_err_t r = svc_inkscriptio_upload(wav, rid, NULL, pol.tag, pol.keep,
+                                             newid, sizeof(newid), &ec);
         svc_wifi_set_high_throughput(false);
         t = now_us();   // backoff az od konce uploadu (muze trvat minuty)
         if (r == ESP_OK) {
             net_hold_ok(&s_hold, true);
             clear_stale_err(name, errp);
-            note_accepted(name, newid);   // pred .job: ten po dokonceni zmizi
+            note_accepted(name, newid, pol.keep);   // pred .job: ten po dokonceni zmizi
             // upload OK -> RESET attempts (poll faze ma cerstvy CAP)
             if (write_job(jobp, newid, 0) == ESP_OK) {
                 schedule_after(name, t, POLL_BASE_MS);   // pollni brzy
