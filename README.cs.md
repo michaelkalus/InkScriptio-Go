@@ -119,7 +119,7 @@ zvuku. Pro delší nahrávky zvyšte na serveru `API_MAX_UPLOAD_MB`.
 | Otevřít menu, vybrat, zpět z detailu | stisknout **PWR** |
 | Domů | dvakrát stisknout **PWR** |
 | Další položka nebo stránka | stisknout **+/KEY** |
-| Přepnout schůzky a úkoly | dvakrát stisknout **+/KEY** |
+| Přepnout typ nahrávky | dvakrát stisknout **+/KEY** |
 | Uspat | podržet **+/KEY** |
 | Probudit | stisknout **PWR** |
 

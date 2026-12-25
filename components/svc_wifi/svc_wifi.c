@@ -1389,7 +1389,8 @@ static esp_err_t types_get_handler(httpd_req_t *req)
         : "<p class=mut>Nazev typu se posila na server jako tag. Bez ukladani se zvuk na "
           "serveru smaze po uspesnem prepisu.</p>");
     page_send(&p, "<p class=mut>Zvuk na SD karte zustava vzdy. Zmena plati pro nove nahravky. "
-                  "Smazani typu nesmaze zadnou nahravku.</p>"
+                  "Smazani typu nesmaze zadnou nahravku, "
+                  "jen uz nebude v seznamu na displeji. V portalu ji najdete pod Ostatni.</p>"
                   "<button>Ulozit a restartovat</button></form>");
     return page_end(&p);
 }

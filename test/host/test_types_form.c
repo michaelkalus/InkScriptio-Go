@@ -48,7 +48,7 @@ int main(void)
     assert(apply("del0=1&del1=1") == TYPES_FORM_EMPTY);
     assert(apply("del0=1&name2=Meeting") == TYPES_FORM_OK && s_out.t[1].id == 3);
     assert(apply("keep0=1&name2=Napad&del2=1") == TYPES_FORM_NO_CHANGE);
-    assert(apply("keep0=1&name2=++") == TYPES_FORM_NO_CHANGE);
+    assert(apply("name0=Porada&name2=++") == TYPES_FORM_BAD_NAME);
 
     assert(apply("name0=todo") == TYPES_FORM_DUP_NAME);
     assert(apply("name2=MEETING") == TYPES_FORM_DUP_NAME);

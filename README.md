@@ -120,7 +120,7 @@ of audio. For longer recordings raise `API_MAX_UPLOAD_MB` on the server.
 | Open the menu, select, go back from detail | press **PWR** |
 | Home | double-press **PWR** |
 | Next item or page | press **+/KEY** |
-| Switch between meetings and tasks | double-press **+/KEY** |
+| Switch the recording type | double-press **+/KEY** |
 | Sleep | hold **+/KEY** |
 | Wake up | press **PWR** |
 

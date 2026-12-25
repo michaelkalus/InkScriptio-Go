@@ -71,10 +71,10 @@ types_form_res_t types_form_apply(const types_cfg_t *cur, const char *body, size
         if (row_field(body, len, "name", row, v, sizeof(v)) < 0) {
             return TYPES_FORM_BAD_NAME;     // too long or not ASCII
         }
-        const char *name = trim(v);
-        if (id == 0 && name[0] == '\0') {
+        if (id == 0 && v[0] == '\0') {
             continue;
         }
+        const char *name = trim(v);
         if (!types_name_ok(name)) {
             return TYPES_FORM_BAD_NAME;
         }

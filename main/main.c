@@ -258,7 +258,6 @@ static float read_mic_gain(void)
     return g;
 }
 
-// Casove limity z /sdcard/device.txt; chybejici nebo neplatne = vychozi.
 // Should the default type Meeting keep its audio on the server? Follows what
 // server.txt says now; when it cannot be read, the audio is not kept.
 static bool meeting_keeps_audio(void)
@@ -270,6 +269,7 @@ static bool meeting_keeps_audio(void)
     return keep;
 }
 
+// Casove limity z /sdcard/device.txt; chybejici nebo neplatne = vychozi.
 static void read_limits(void)
 {
     const size_t cap = 2048 + 1;        // stejny strop jako web portal
