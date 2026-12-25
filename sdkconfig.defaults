@@ -52,3 +52,6 @@ CONFIG_LWIP_MAX_SOCKETS=16
 # Nobody listens to HTTP server events; do not let a full event queue delay
 # a transfer (the default waits up to 2 s for each one).
 CONFIG_HTTPD_SERVER_EVENT_POST_TIMEOUT=0
+# Retransmission timeouts count in steps of twice this value. With the default
+# 250 every lost WiFi packet stopped playback for 1.0-1.5 s.
+CONFIG_LWIP_TCP_TMR_INTERVAL=100
