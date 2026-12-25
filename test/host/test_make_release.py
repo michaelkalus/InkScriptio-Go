@@ -76,15 +76,15 @@ class MakeRelease(unittest.TestCase):
         self.tmp = holder.name
         self.out = os.path.join(self.tmp, "out")
 
-    def run_tool(self, forbidden=SECRET, commit=COMMIT, **changes):
+    def run_tool(self, forbidden=SECRET, commit=COMMIT, version="1.2.3", flags=(), **changes):
         make_build(self.tmp, **changes)
         env = {k: v for k, v in os.environ.items() if k != "FORBIDDEN_STRINGS"}
         if forbidden is not None:
             env["FORBIDDEN_STRINGS"] = forbidden
         return subprocess.run(
             [sys.executable, TOOL, "--build", os.path.join(self.tmp, "build"),
-             "--version", "1.2.3", "--commit", commit, "--released", "2027-01-15",
-             "--notices", os.path.join(self.tmp, "notices.txt"), "--out", self.out],
+             "--version", version, "--commit", commit, "--released", "2027-01-15",
+             "--notices", os.path.join(self.tmp, "notices.txt"), "--out", self.out, *flags],
             capture_output=True, text=True, env=env)
 
     def rejects(self, result, reason):
@@ -193,6 +193,28 @@ class MakeRelease(unittest.TestCase):
         result = self.run_tool(forbidden=SECRET + "\nq7")
         self.rejects(result, "kratky")
         self.assertNotIn("q7", result.stdout + result.stderr)
+
+    def dry_run(self, extra=b"", **changes):
+        """Pull request from a fork: no secret list, version 0.0.0."""
+        return self.run_tool(**{"forbidden": "", "version": "0.0.0",
+                                "flags": ["--public-list-only"],
+                                "app": app_image("0.0.0", extra=extra), **changes})
+
+    def test_public_list_only(self):
+        result = self.dry_run()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("public list only", result.stdout)
+
+    def test_public_list_only_still_scans(self):
+        self.rejects(self.dry_run(extra=b"noter1234"), "nalezen zakazany retezec v app.bin")
+
+    def test_public_list_only_not_for_release(self):
+        for forbidden in ("", SECRET):
+            self.rejects(self.dry_run(version="1.2.3", app=app_image(), forbidden=forbidden),
+                         "0.0.0")
+
+    def test_dry_run_version_alone_needs_extra_list(self):
+        self.rejects(self.dry_run(flags=[]), "seznam")
 
 
 if __name__ == "__main__":
