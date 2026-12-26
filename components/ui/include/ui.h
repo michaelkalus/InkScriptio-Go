@@ -28,8 +28,9 @@ void ui_set_status(bool connected, bool portal, const char *ip,
 // Indikace nahravani (zobrazi "REC m:ss"; recording=false skryje).
 void ui_show_recording(bool recording, uint32_t seconds);
 
-// Status text in the middle (e.g. "ODESILAM", "PREPIS", "HOTOVO"). "" hides it.
-void ui_set_activity(const char *text);
+// Status text in the middle, already translated. The tone sets the color. "" hides it.
+typedef enum { UI_ACT_WAIT = 0, UI_ACT_OK, UI_ACT_ERROR } ui_act_tone_t;
+void ui_set_activity(const char *text, ui_act_tone_t tone);
 
 // Ukazatel mikrofonu pod casem nahravani (dBFS, -60..0): vypln = aktualni
 // spicka, znacka = posledni maximum. text = slovni hodnoceni pod pruhem (NULL = nic).
@@ -74,15 +75,15 @@ bool ui_home_show(void);
 bool ui_show_menu(const char *const *items, int count, int selected);
 // Okno seznamu: rows[0..count) (count <= UI_LIST_ROWS), kurzor selected_in_window,
 // total = pocet nactenych polozek, first_index = index prvniho radku okna.
-// count == 0 -> hlaska "Zadne nahravky". title = type of the recordings.
+// count == 0 -> hlaska "No recordings". title = type of the recordings.
 bool ui_show_browse_list(const ui_row_t *rows, int count, int selected_in_window,
                          int total, int first_index, const char *title);
-// Detail: new page (NUL-terminated), always from the top; [PRACUJE] when worker_busy.
+// Detail: new page (NUL-terminated), always from the top; [WORKING] when worker_busy.
 bool ui_browse_detail_show_page(const char *title, ui_item_state_t state, bool worker_busy,
                                 const char *page);
 // Detail bez textu prepisu (PENDING/ERROR/chyba cteni/prazdny).
 bool ui_browse_detail_show_msg(const char *title, ui_item_state_t state, const char *msg);
-// "[konec]" pod textem + scroll na konec.
+// "[end]" pod textem + scroll na konec.
 bool ui_browse_detail_show_end(void);
 // Informacni obrazovka (napr. Portal): titulek bez stavove ikony, text v plne
 // barve od vrchu. Vraci false pri timeoutu zamku (nic se nezmenilo).

@@ -1,0 +1,333 @@
+# Czech translation of InkScriptio Go.
+msgid ""
+msgstr ""
+"Project-Id-Version: InkScriptio Go\n"
+"Language: cs\n"
+"X-Language-Name: Čeština\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#. max 22 characters
+#: components/mode_tasks/mode_tasks.c
+msgid "1. Join the network"
+msgstr "1. Připojit k síti"
+
+#. max 22 characters
+#: components/mode_tasks/mode_tasks.c
+msgid "2. Open the settings"
+msgstr "2. Otevřít nastavení"
+
+#. max 22 characters
+#: components/svc_jobs/svc_jobs.c
+msgid "API OFF"
+msgstr "API VYPNUTÉ"
+
+#. max 20 characters
+#: components/mode_tasks/mode_tasks.c
+msgid "Back"
+msgstr "Zpět"
+
+#. max 22 characters
+#: components/svc_jobs/svc_jobs.c
+msgid "CARD ERROR"
+msgstr "CHYBA KARTY"
+
+#. max 17 characters
+#: main/main.c
+msgid "CARD UNREADABLE"
+msgstr "KARTA NEJDE ČÍST"
+
+#. max 22 characters
+#: main/main.c
+msgid "DEVICE IS BUSY"
+msgstr "ZAŘÍZENÍ PRACUJE"
+
+#. max 22 characters
+#: components/svc_jobs/svc_jobs.c
+msgid "DONE"
+msgstr "HOTOVO"
+
+#. max 22 characters
+#: components/svc_jobs/svc_jobs.c
+#: main/main.c
+msgid "ERROR"
+msgstr "CHYBA"
+
+#. max 17 characters
+#: main/main.c
+msgid "FILES IN ROOT"
+msgstr "SOUBORY V KOŘENI"
+
+#. max 22 characters
+#: main/main.c
+msgid "FULL"
+msgstr "PLNO"
+
+#. max 22 characters
+#: main/main.c
+msgid "GOOD SOUND"
+msgstr "ZVUK DOBRÝ"
+
+#. max 20 characters
+#: components/mode_tasks/mode_tasks.c
+msgid "Info"
+msgstr "Info"
+
+#: components/mode_tasks/mode_tasks.c
+#, c-format
+msgid ""
+"InkScriptio Go\n"
+"Version: %s\n"
+"\n"
+"github.com/\n"
+"michaelkalus/InkScriptio"
+msgstr ""
+"InkScriptio Go\n"
+"Verze: %s\n"
+"\n"
+"github.com/\n"
+"michaelkalus/InkScriptio"
+
+#. max 17 characters
+#: main/main.c
+msgid "LOW BATTERY"
+msgstr "SLABÁ BATERIE"
+
+#: components/ui/ui_browse.c
+msgid "MENU"
+msgstr "MENU"
+
+#: main/main.c
+msgid "Memory error"
+msgstr "Chyba paměti"
+
+#. max 17 characters
+#: main/main.c
+msgid "NO CARD"
+msgstr "CHYBÍ KARTA"
+
+#. max 22 characters
+#: components/svc_jobs/svc_jobs.c
+msgid "NO NETWORK"
+msgstr "BEZ SÍTĚ"
+
+#. max 22 characters
+#: main/main.c
+msgid "NO SOUND?"
+msgstr "TICHO?"
+
+#: components/mode_tasks/mode_tasks.c
+msgid ""
+"No network.\n"
+"The portal starts\n"
+"after Wi-Fi connects."
+msgstr ""
+"Bez sítě.\n"
+"Portál bude dostupný\n"
+"po připojení k WiFi."
+
+#. max 22 characters
+#: components/ui/ui_browse.c
+msgid "No recordings"
+msgstr "Žádné nahrávky"
+
+#: components/mode_tasks/mode_tasks.c
+msgid "No transcript"
+msgstr "Bez přepisu"
+
+#. max 22 characters
+#: components/svc_jobs/svc_jobs.c
+msgid "ON THE WEB"
+msgstr "NA WEBU"
+
+#. max 22 characters
+#: components/mode_tasks/mode_tasks.c
+msgid "Open the portal"
+msgstr "Otevřít portál"
+
+#. max 20 characters
+#: components/mode_tasks/mode_tasks.c
+msgid "Portal"
+msgstr "Portál"
+
+#. max 17 characters
+#: main/main.c
+msgid "READING CARD"
+msgstr "NAČÍTÁM KARTU"
+
+#. max 20 characters
+#: components/mode_tasks/mode_tasks.c
+msgid "Recordings"
+msgstr "Nahrávky"
+
+#. max 22 characters
+#: components/svc_jobs/svc_jobs.c
+msgid "SENDING"
+msgstr "ODESÍLÁM"
+
+#. max 22 characters
+#: components/svc_jobs/svc_jobs.c
+msgid "SERVER LIMIT"
+msgstr "LIMIT SERVERU"
+
+#: components/ui/ui.c
+#, c-format
+msgid ""
+"SETUP\n"
+"Network: %s\n"
+"Password: %s\n"
+"IP: %s"
+msgstr ""
+"NASTAVENÍ\n"
+"Síť: %s\n"
+"Heslo: %s\n"
+"IP: %s"
+
+#: main/main.c
+msgid ""
+"Settings cannot be read.\n"
+"Recordings on the card are safe.\n"
+"Help: inkscriptio.cz/en/go"
+msgstr ""
+"Nastavení nelze přečíst.\n"
+"Nahrávky na kartě jsou v pořádku.\n"
+"Postup: inkscriptio.cz/cs/go"
+
+#. max 22 characters
+#: main/main.c
+msgid "TOO LOUD"
+msgstr "MOC NAHLAS"
+
+#. max 22 characters
+#: components/svc_jobs/svc_jobs.c
+msgid "TRANSCRIBING"
+msgstr "PŘEPIS"
+
+#. max 22 characters
+#: main/main.c
+msgid "TYPE ERROR"
+msgstr "CHYBA TYPU"
+
+#: components/mode_tasks/mode_tasks.c
+msgid ""
+"The portal did not\n"
+"start. Try to restart\n"
+"the device."
+msgstr ""
+"Portál se nepodařilo\n"
+"spustit. Zkuste zařízení\n"
+"restartovat."
+
+#: components/mode_tasks/mode_tasks.c
+msgid ""
+"The portal is locked:\n"
+"settings on the card\n"
+"could not be read."
+msgstr ""
+"Portál je zamčený:\n"
+"nastavení na kartě\n"
+"se nepodařilo načíst."
+
+#: components/mode_tasks/mode_tasks.c
+msgid ""
+"The portal is off\n"
+"(device.txt: web_portal=off)"
+msgstr ""
+"Portál je vypnutý\n"
+"(device.txt: web_portal=off)"
+
+#: components/mode_tasks/mode_tasks.c
+msgid "The transcript is on the web"
+msgstr "Přepis je na webu"
+
+#: components/mode_tasks/mode_tasks.c
+msgid "Transcription failed"
+msgstr "Chyba přepisu"
+
+#. max 22 characters
+#: main/main.c
+msgid "WEAK SOUND"
+msgstr "ZVUK SLABÝ"
+
+#: components/mode_tasks/mode_tasks.c
+msgid "Waiting for transcription"
+msgstr "Čeká na přepis"
+
+#: components/mode_tasks/mode_tasks.c
+#, c-format
+msgid ""
+"Wi-Fi setup mode\n"
+"\n"
+"Network: %s\n"
+"Password: %s\n"
+"\n"
+"Then open\n"
+"http://%s\n"
+"\n"
+"+/KEY: QR codes"
+msgstr ""
+"Režim nastavení WiFi\n"
+"\n"
+"Síť: %s\n"
+"Heslo: %s\n"
+"\n"
+"Pak otevři\n"
+"http://%s\n"
+"\n"
+"+/KEY: QR kódy"
+
+#. max 12 characters
+#: components/ui/ui_browse.c
+msgid "[WORKING]"
+msgstr "[PRACUJE]"
+
+#: components/mode_tasks/mode_tasks.c
+msgid "[empty transcript]"
+msgstr "[prázdný přepis]"
+
+#: components/ui/ui_browse.c
+msgid "[end]"
+msgstr "[konec]"
+
+#: components/mode_tasks/mode_tasks.c
+msgid "[read error]"
+msgstr "[chyba čtení]"
+
+#: components/mode_tasks/mode_tasks.c
+#, c-format
+msgid ""
+"http://%s\n"
+"\n"
+"Name: admin\n"
+"Password: %s\n"
+"\n"
+"+/KEY: QR code"
+msgstr ""
+"http://%s\n"
+"\n"
+"Jméno: admin\n"
+"Heslo: %s\n"
+"\n"
+"+/KEY: QR kód"
+
+#: components/mode_tasks/mode_tasks.c
+#, c-format
+msgid ""
+"http://%s\n"
+"\n"
+"Name: admin\n"
+"Password: your own\n"
+"(set in the portal\n"
+"or in device.txt)\n"
+"\n"
+"+/KEY: QR code"
+msgstr ""
+"http://%s\n"
+"\n"
+"Jméno: admin\n"
+"Heslo: vlastní\n"
+"(nastavené v portálu\n"
+"nebo v device.txt)\n"
+"\n"
+"+/KEY: QR kód"

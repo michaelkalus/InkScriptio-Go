@@ -61,3 +61,7 @@ CLAUDE.md
 /test/host/test_types_cfg
 /test/host/test_types_policy
 /test/host/test_types_form
+/test/host/test_i18n
+
+# compiled by Poedit next to a translation
+/po/*.mo

@@ -3,6 +3,7 @@
 // pouziti (LVGL heap 32 KB) a pak se jen prepisuji. Vzhled (barvy, fonty IBM Plex
 // s Latin Extended-A, rozmery) je z ui_theme.h = design system InkScriptio Go.
 #include "ui.h"
+#include "i18n.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -222,7 +223,7 @@ bool ui_show_menu(const char *const *items, int count, int selected)
         return false;
     }
     ensure_screen();
-    set_title("MENU", "");
+    set_title(_("MENU"), "");
     show_list_part();
     lv_obj_add_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
     for (int i = 0; i < UI_LIST_ROWS; i++) {
@@ -254,7 +255,7 @@ bool ui_show_browse_list(const ui_row_t *rows, int count, int selected_in_window
         for (int i = 0; i < UI_LIST_ROWS; i++) {
             lv_obj_add_flag(s_row[i], LV_OBJ_FLAG_HIDDEN);
         }
-        lv_label_set_text(s_empty, "Zadne nahravky");
+        lv_label_set_text(s_empty, _("No recordings"));   // i18n: max=22
         lv_obj_clear_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
@@ -274,9 +275,9 @@ bool ui_show_browse_list(const ui_row_t *rows, int count, int selected_in_window
 
 static void set_detail_title(const char *title, ui_item_state_t state, bool busy)
 {
-    char t[48];
-    snprintf(t, sizeof(t), "%s %s%s", title != NULL ? title : "", state_sym(state),
-             busy ? "  [PRACUJE]" : "");
+    char t[96];
+    snprintf(t, sizeof(t), "%s %s%s%s", title != NULL ? title : "", state_sym(state),
+             busy ? "  " : "", busy ? _("[WORKING]") : "");   // i18n: max=12
     set_title(t, "");
 }
 
@@ -391,7 +392,7 @@ bool ui_browse_detail_show_end(void)
         return false;
     }
     ensure_screen();
-    lv_label_set_text(s_det_end, "[konec]");
+    lv_label_set_text(s_det_end, _("[end]"));
     lv_obj_clear_flag(s_det_end, LV_OBJ_FLAG_HIDDEN);
     lv_obj_update_layout(s_det);
     lv_coord_t bottom = lv_obj_get_scroll_bottom(s_det);

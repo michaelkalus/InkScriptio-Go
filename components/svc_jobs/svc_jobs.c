@@ -28,6 +28,7 @@
 #include "svc_wifi.h"
 #include "svc_time.h"
 #include "ui.h"
+#include "i18n.h"
 #include "fsutil.h"
 #include "svc_store.h"
 #include "svc_types.h"
@@ -763,9 +764,10 @@ static void write_err_and_cleanup(const char *name, const char *jobp,
         unlink(jobp);
         drop_due(name);
         ESP_LOGW(TAG, "err %s class=%s attempts=%d", name, err_class_str(cls), attempts);
-        ui_set_activity(dup ? "NA WEBU" : "CHYBA");
+        // i18n: max=22
+        ui_set_activity(dup ? _("ON THE WEB") : _("ERROR"), dup ? UI_ACT_WAIT : UI_ACT_ERROR);
         vTaskDelay(pdMS_TO_TICKS(1500));
-        ui_set_activity("");
+        ui_set_activity("", UI_ACT_WAIT);
     } else {
         // .err nevznikl -> NEmazat .job -> zkus .err zapsat priste
         schedule_after(name, t, job_backoff_ms(attempts, BACKOFF_BASE_MS, BACKOFF_CAP_MS));
@@ -788,7 +790,8 @@ static void hold_item(const char *name, bool is_upload)
     if (s != NULL) {
         s->due_us = (until > 0 && until < recheck) ? until : recheck;
     }
-    ui_set_activity(s_hold.disabled ? "API VYP" : "LIMIT");
+    // i18n: max=22
+    ui_set_activity(s_hold.disabled ? _("API OFF") : _("SERVER LIMIT"), UI_ACT_WAIT);
 }
 
 // Spolecna vetev selhani pollu (transport/UNKNOWN/.txt chybi): attempts++, cap -> .err.
@@ -890,7 +893,7 @@ static bool step_one(const char *name)
         }
         // Sync provider nema hold -> stary .err pryc hned (jako pred API v1).
         clear_stale_err(name, errp);
-        ui_set_activity("PREPIS");
+        ui_set_activity(_("TRANSCRIBING"), UI_ACT_WAIT);   // i18n: max=22
         svc_wifi_set_high_throughput(true);
         esp_err_t r = svc_inkscriptio_transcribe_sync(wav, txtp, sync_body_sent, &ec);
         int64_t done = now_us();   // odklad se pocita od konce (cekani je dlouhe)
@@ -899,9 +902,9 @@ static bool step_one(const char *name)
             unlink(jobp);
             drop_due(name);
             ESP_LOGI(TAG, "prepis hotov -> %s", txtp);
-            ui_set_activity("HOTOVO");
+            ui_set_activity(_("DONE"), UI_ACT_OK);   // i18n: max=22
             vTaskDelay(pdMS_TO_TICKS(1500));
-            ui_set_activity("");
+            ui_set_activity("", UI_ACT_WAIT);
             return true;
         }
         attempts++;
@@ -913,7 +916,7 @@ static bool step_one(const char *name)
         } else {
             schedule_after(name, done, job_backoff_ms(attempts, BACKOFF_BASE_MS, BACKOFF_CAP_MS));
         }
-        ui_set_activity("");
+        ui_set_activity("", UI_ACT_WAIT);
         return true;
     }
 
@@ -935,7 +938,7 @@ static bool step_one(const char *name)
             schedule_after(name, now_us(), BACKOFF_BASE_MS);
             return false;
         }
-        ui_set_activity("ODESILAM");
+        ui_set_activity(_("SENDING"), UI_ACT_WAIT);   // i18n: max=22
         char newid[128] = "";
         // Upload = objemny prenos (radove MB) -> radio bez power save jen po dobu
         // uploadu (modem sleep jinak propustnost nekolikanasobne snizi).
@@ -988,7 +991,7 @@ static bool step_one(const char *name)
     }
 
     // ---- POLLING ----
-    ui_set_activity("PREPIS");
+    ui_set_activity(_("TRANSCRIBING"), UI_ACT_WAIT);   // i18n: max=22
     svc_transcribe_status_t st = SVC_TRANSCRIBE_UNKNOWN;
     esp_err_t r = svc_inkscriptio_poll(id, &st, txtp, &ec);
     if (r != ESP_OK) {
@@ -1011,9 +1014,9 @@ static bool step_one(const char *name)
             unlink(jobp);
             drop_due(name);
             ESP_LOGI(TAG, "prepis hotov -> %s", txtp);
-            ui_set_activity("HOTOVO");
+            ui_set_activity(_("DONE"), UI_ACT_OK);   // i18n: max=22
             vTaskDelay(pdMS_TO_TICKS(1500));
-            ui_set_activity("");
+            ui_set_activity("", UI_ACT_WAIT);
         } else {
             poll_failure(name, jobp, errp, id, attempts, t, ERR_CLASS_WRITE);
         }
@@ -1261,9 +1264,9 @@ static void worker_task(void *arg)
         int n = scan_pending(s_names, &total, &card_error);
         // Bez hlasky by fronta vypadala prazdna a nahravky by tise cekaly.
         if (card_error) {
-            ui_set_activity("CHYBA KARTY");
+            ui_set_activity(_("CARD ERROR"), UI_ACT_ERROR);   // i18n: max=22
         } else if (card_error_shown) {
-            ui_set_activity("");
+            ui_set_activity("", UI_ACT_WAIT);
         }
         card_error_shown = card_error;
         if (n < 0) {
@@ -1316,7 +1319,7 @@ static void worker_task(void *arg)
         }
 
         if (!svc_wifi_is_connected()) {
-            ui_set_activity("BEZ SITE");
+            ui_set_activity(_("NO NETWORK"), UI_ACT_ERROR);   // i18n: max=22
             s_waiting = false;
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WIFI_WAIT_MS));
             continue;
