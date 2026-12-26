@@ -425,7 +425,7 @@ static void info_key(const info_view_t *v, int page, char *key, size_t cap)
     if (page >= 1) {
         snprintf(key, cap, "QR%d:%s:%s", page, v->qr_title[page - 1], v->qr[page - 1]);
     } else {
-        strlcpy(key, v->text, cap);
+        snprintf(key, cap, "%s:%s", v->title, v->text);
     }
 }
 

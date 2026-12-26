@@ -93,7 +93,8 @@ a server pro přepis. Hotový firmware zatím nevyšel, takže je potřeba ho
 1. **Připojte WiFi.** Bez uložené sítě zařízení spustí vlastní síť
    `InkScriptio-Go-Setup` a na displeji ukáže heslo a adresu. Připojte se k ní,
    otevřete adresu a vyberte svou WiFi. Nové zařízení začíná anglicky, na češtinu
-   ho přepne tlačítko nahoře na stránce, později nastavení portálu. Nebo dejte na
+   ho přepne tlačítko nahoře na stránce, později nastavení portálu nebo řádek
+   `ui_language=cs` v souboru `device.txt`. Nebo dejte na
    SD kartu soubor `wifi.txt`:
 
    ```ini

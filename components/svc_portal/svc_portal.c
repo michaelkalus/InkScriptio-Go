@@ -1,5 +1,6 @@
 #include "svc_portal.h"
 
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -83,6 +84,15 @@ static time_t saved_date(const char *wav, time_t fallback)
     return fallback;
 }
 
+// Never ends with half a character of a translated text.
+static void __attribute__((format(printf, 3, 4))) title_format(char *out, size_t cap, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    portal_vformat(out, cap, fmt, ap);
+    va_end(ap);
+}
+
 // Title: the start of the transcript, or that it is empty, or the type and date.
 static void make_title(const char *wav, bool has_txt, const char *date, char *out, size_t cap)
 {
@@ -95,13 +105,12 @@ static void make_title(const char *wav, bool has_txt, const char *date, char *ou
             return;
         }
         if (n >= 0) {
-            strlcpy(out, _("[empty transcript]"), cap);
+            title_format(out, cap, "%s", _("[empty transcript]"));
             return;
         }
     }
     char label[TYPE_NAME_MAX + 1];
-    svc_types_label(wav, label, sizeof(label));
-    snprintf(out, cap, "%s %s", label, date[0] != '\0' ? date : wav);
+    title_format(out, cap, "%s %s", svc_types_label(wav, label), date[0] != '\0' ? date : wav);
 }
 
 static void send_badge(page_t *p, job_ui_state_t st)
@@ -310,9 +319,8 @@ static void send_row(page_t *p, list_t *l, const rec_item_t *it)
     page_send(p, l->line);
     page_send_esc_n(p, l->title, strlen(l->title));
     portal_fmt_size(it->size, size, sizeof(size));
-    svc_types_label(wav, label, sizeof(label));
     page_send(p, "<br><span class=mut>");
-    page_text(p, label);
+    page_text(p, svc_types_label(wav, label));
     snprintf(l->line, sizeof(l->line), "%s%s%s%s</span></a>",
              date[0] ? " &middot; " : "", date,
              has_wav ? " &middot; " : "", has_wav ? size : "");
@@ -728,8 +736,7 @@ static esp_err_t detail_get_handler(httpd_req_t *req)
     page_send_esc_n(&p, d->title, strlen(d->title));
     page_send(&p, "</h2><p class=mut>");
     char label[TYPE_NAME_MAX + 1];
-    svc_types_label(wav, label, sizeof(label));
-    page_text(&p, label);
+    page_text(&p, svc_types_label(wav, label));
     snprintf(line, sizeof(line), "%s%s &middot; ", date[0] ? " &middot; " : "", date);
     page_el(&p, line, v.wav ? size : _("no audio"), "");
     snprintf(line, sizeof(line), "%s%s &middot; %.*s</p>", v.wav ? " &middot; " : "", v.wav ? dur : "", bl, wav);
@@ -927,8 +934,7 @@ static esp_err_t send_delete_page(httpd_req_t *req, const char *wav, const char 
     page_send_esc_n(&p, title, strlen(title));
     page_send(&p, "</b><br><span class=mut>");
     char label[TYPE_NAME_MAX + 1];
-    svc_types_label(wav, label, sizeof(label));
-    page_text(&p, label);
+    page_text(&p, svc_types_label(wav, label));
     snprintf(line, sizeof(line), "%s%s &middot; %.*s</span></p>",
              date[0] ? " &middot; " : "", date, bl, wav);
     page_send(&p, line);

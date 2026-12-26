@@ -67,3 +67,5 @@ CLAUDE.md
 # compiled by Poedit next to a translation
 /po/*.mo
 __pycache__/
+# copies made by file synchronisation
+/test/host/test_* [0-9]

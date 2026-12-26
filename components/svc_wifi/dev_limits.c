@@ -5,7 +5,7 @@
 const limit_desc_t dev_limits[LIMIT_COUNT] = {
     [LIMIT_REC_MAX] = {
         .key = "rec_max_min", .label = N_("Longest recording (min)"),
-        .hint = N_("10 to 240. Then the recording is saved and ends. An hour of audio has about 110 MB, "
+        .hint = N_("10 to 240. Then the recording is saved and ends. An hour of audio takes about 110 MB, "
                    "InkScriptio accepts 200 MB by default (about 109 minutes)."),
         .error = N_("The longest recording must be 10 to 240 minutes."),
         .def = 120, .min = 10, .max = 240, .zero_off = false },

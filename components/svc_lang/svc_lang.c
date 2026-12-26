@@ -17,21 +17,20 @@ static const char *TAG = "svc_lang";
 
 static bool s_new;      // false also when it is not known: Czech, as before
 
-// Any other answer than "it does not exist" counts as used.
-static bool namespace_exists(const char *name)
+// An empty namespace does not count: a first start may be interrupted between
+// creating it and the first value. Any other answer than "nothing" counts.
+static bool namespace_used(const char *name)
 {
-    nvs_handle_t h;
-    esp_err_t err = nvs_open(name, NVS_READONLY, &h);
-    if (err == ESP_OK) {
-        nvs_close(h);
-    }
+    nvs_iterator_t it = NULL;
+    esp_err_t err = nvs_entry_find(NVS_DEFAULT_PART_NAME, name, NVS_TYPE_ANY, &it);
+    nvs_release_iterator(it);
     return err != ESP_ERR_NVS_NOT_FOUND;
 }
 
 void svc_lang_first_boot(void)
 {
     nvs_handle_t h;
-    if (!namespace_exists("ainoter") && !namespace_exists("wificfg") && !namespace_exists("devid")) {
+    if (!namespace_used("ainoter") && !namespace_used("wificfg") && !namespace_used("devid")) {
         s_new = true;
         esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &h);
         if (err == ESP_OK) {

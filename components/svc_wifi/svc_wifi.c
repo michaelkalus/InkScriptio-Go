@@ -81,6 +81,7 @@ static char s_dev_pass[DEVPASS_LEN + 1];
 #define NVS_KEY_DEVPW  "portal_pw"
 static char s_expected_auth[96];   // "Basic <base64(admin:heslo)>"
 
+static bool host_is_other(httpd_req_t *req);
 static void start_httpd(void);   // forward decl (spousti se v STA i portal rezimu)
 static void web_load_cfg(void);  // nacte web_portal/web_pass z device.txt
 
@@ -654,6 +655,15 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         return httpd_resp_sendstr(req, "");
     }
 
+    // The DNS of setup mode answers every name. The page must be at the address of
+    // the device, otherwise its own forms would look like coming from elsewhere.
+    if (host_is_other(req)) {
+        httpd_resp_set_status(req, "302 Found");
+        httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        return httpd_resp_sendstr(req, "");
+    }
+
     // Provisioning (AP) -> scan okolnich siti + setup formular.
     page_begin(&p, req, "InkScriptio Go - Wi-Fi");
     send_lang_buttons(&p);
@@ -773,6 +783,19 @@ static esp_err_t hdr_get(httpd_req_t *req, const char *name, char *buf, size_t c
         return ESP_FAIL;
     }
     return httpd_req_get_hdr_value_str(req, name, buf, cap);
+}
+
+// The page was opened under another name than the address of the device.
+static bool host_is_other(httpd_req_t *req)
+{
+    char ip[16], host[32];
+    esp_err_t e = hdr_get(req, "Host", host, sizeof(host));
+    if (e == ESP_ERR_NOT_FOUND || svc_wifi_get_ip(ip, sizeof(ip)) != ESP_OK) {
+        return false;
+    }
+    size_t il = strlen(ip);
+    return e != ESP_OK || strncmp(host, ip, il) != 0 ||
+           (host[il] != '\0' && strcmp(host + il, ":80") != 0);
 }
 
 static bool same_origin(httpd_req_t *req)
@@ -1065,8 +1088,8 @@ static const char *settings_apply(const char *body, size_t len)
             fs_replace_result_t r = fs_replace_commit(DEVICE_TXT, src, (size_t)n);
             if (r == FS_REPLACE_FAILED) {
                 err = msg_card_write();
-                if (lang_nvs_first) {
-                    svc_lang_store(i18n_code(i18n_current()));      // nothing has changed
+                if (lang_nvs_first && !svc_lang_store(i18n_code(i18n_current()))) {
+                    ESP_LOGE(TAG, "settings: the new language stays stored");
                 }
             } else if (r == FS_REPLACE_PENDING) {
                 // Zmena je potvrzena v logu; dokonci ji obnova pri startu.
@@ -1179,7 +1202,7 @@ static esp_err_t lang_post_handler(httpd_req_t *req)
     if (err != NULL) {
         return send_message_page(req, err, "/");
     }
-    i18n_select(code);      // the display follows within seconds
+    i18n_select(code);      // the display follows within seconds, an open menu when opened again
     ESP_LOGI(TAG, "language %s", code);
     httpd_resp_set_status(req, "303 See Other");
     httpd_resp_set_hdr(req, "Location", "/");
@@ -1309,7 +1332,7 @@ static esp_err_t server_get_handler(httpd_req_t *req)
     const bool ready = url[0] != '\0' && (has_token || openai);
     page_send(&p, "<form class=card method=POST action=/server>");
     page_el(&p, ready ? "<span class=\"b ok\">" : "<span class=\"b wait\">",
-            ready ? _("Set up") : _("Not set up"), "</span>");
+            ready ? _("Configured") : _("Not configured"), "</span>");
     page_el(&p, "<label for=k>", _("Service"), "</label><select id=k name=provider><option value=inkscriptio");
     page_send(&p, openai ? "" : " selected");
     page_send(&p, ">InkScriptio</option><option value=openai");
@@ -1734,7 +1757,8 @@ static esp_err_t captive_404_handler(httpd_req_t *req, httpd_err_code_t err)
 {
     (void)err;
     if (s_state != SVC_WIFI_PROVISIONING) {
-        return page_error(req, "404 Not Found", _("The page does not exist."));
+        page_error(req, "404 Not Found", _("The page does not exist."));
+        return req->content_len == 0 ? ESP_OK : ESP_FAIL;       // a body stays unread
     }
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");

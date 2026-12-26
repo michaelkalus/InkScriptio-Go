@@ -34,7 +34,7 @@ msgid "1. Join the network"
 msgstr ""
 
 #: components/svc_wifi/dev_limits.c
-msgid "10 to 240. Then the recording is saved and ends. An hour of audio has about 110 MB, InkScriptio accepts 200 MB by default (about 109 minutes)."
+msgid "10 to 240. Then the recording is saved and ends. An hour of audio takes about 110 MB, InkScriptio accepts 200 MB by default (about 109 minutes)."
 msgstr ""
 
 #: components/svc_wifi/dev_limits.c
@@ -135,6 +135,10 @@ msgstr ""
 
 #: components/svc_portal/svc_portal.c
 msgid "Choose what to delete."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Configured"
 msgstr ""
 
 #: components/svc_wifi/svc_wifi.c
@@ -431,6 +435,10 @@ msgstr ""
 msgid "Not available in Wi-Fi setup mode."
 msgstr ""
 
+#: components/svc_wifi/svc_wifi.c
+msgid "Not configured"
+msgstr ""
+
 #: components/svc_portal/audio_srv.c
 #: components/svc_portal/svc_portal.c
 #: components/svc_wifi/svc_wifi.c
@@ -439,10 +447,6 @@ msgstr ""
 
 #: components/svc_wifi/svc_wifi.c
 msgid "Not entered"
-msgstr ""
-
-#: components/svc_wifi/svc_wifi.c
-msgid "Not set up"
 msgstr ""
 
 #: components/svc_wifi/svc_wifi.c
@@ -625,10 +629,6 @@ msgstr ""
 
 #: components/svc_wifi/svc_wifi.c
 msgid "Service"
-msgstr ""
-
-#: components/svc_wifi/svc_wifi.c
-msgid "Set up"
 msgstr ""
 
 #: components/svc_portal/svc_portal.c

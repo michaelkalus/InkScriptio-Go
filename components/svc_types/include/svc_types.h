@@ -40,8 +40,8 @@ bool svc_types_upload_policy(const char *wav_name, bool legacy_keep, upload_poli
 uint16_t svc_types_of(const char *wav_name);
 
 // Name to show (reads the card): current name of the type, else the one it was
-// recorded with. cap >= TYPE_NAME_MAX + 1.
-void svc_types_label(const char *wav_name, char *out, size_t cap);
+// recorded with, else a translated general word. The result may point to buf.
+const char *svc_types_label(const char *wav_name, char buf[TYPE_NAME_MAX + 1]);
 
 #ifdef __cplusplus
 }
