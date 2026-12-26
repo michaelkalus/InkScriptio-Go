@@ -255,7 +255,7 @@ bool ui_show_browse_list(const ui_row_t *rows, int count, int selected_in_window
         for (int i = 0; i < UI_LIST_ROWS; i++) {
             lv_obj_add_flag(s_row[i], LV_OBJ_FLAG_HIDDEN);
         }
-        lv_label_set_text(s_empty, _("No recordings"));
+        lv_label_set_text(s_empty, _("No recordings"));   // i18n: max=22
         lv_obj_clear_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
     } else {
         lv_obj_add_flag(s_empty, LV_OBJ_FLAG_HIDDEN);

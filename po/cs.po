@@ -23,6 +23,7 @@ msgstr "2. Otevřít nastavení"
 msgid "API OFF"
 msgstr "API VYPNUTÉ"
 
+#. max 20 characters
 #: components/mode_tasks/mode_tasks.c
 msgid "Back"
 msgstr "Zpět"
@@ -68,6 +69,7 @@ msgstr "PLNO"
 msgid "GOOD SOUND"
 msgstr "ZVUK DOBRÝ"
 
+#. max 20 characters
 #: components/mode_tasks/mode_tasks.c
 msgid "Info"
 msgstr "Info"
@@ -125,6 +127,7 @@ msgstr ""
 "Portál bude dostupný\n"
 "po připojení k WiFi."
 
+#. max 22 characters
 #: components/ui/ui_browse.c
 msgid "No recordings"
 msgstr "Žádné nahrávky"
@@ -143,6 +146,7 @@ msgstr "NA WEBU"
 msgid "Open the portal"
 msgstr "Otevřít portál"
 
+#. max 20 characters
 #: components/mode_tasks/mode_tasks.c
 msgid "Portal"
 msgstr "Portál"
@@ -152,6 +156,7 @@ msgstr "Portál"
 msgid "READING CARD"
 msgstr "NAČÍTÁM KARTU"
 
+#. max 20 characters
 #: components/mode_tasks/mode_tasks.c
 msgid "Recordings"
 msgstr "Nahrávky"

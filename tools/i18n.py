@@ -67,10 +67,11 @@ def extract(sources):
             if kind == "comment":
                 limit = LIMIT.search(text)
                 if limit:
-                    limits[line] = int(limit[1])
+                    limits[line + text.count("\n")] = int(limit[1])
             elif kind != "space":
                 tokens.append((kind, text, line))
             line += text.count("\n")
+        code_lines = {t[2] for t in tokens}
         for i, (kind, text, line) in enumerate(tokens):
             if kind != "name" or text not in ("_", "N_") or tokens[i + 1:i + 2] == [] \
                     or tokens[i + 1][1] != "(":
@@ -85,7 +86,7 @@ def extract(sources):
                 raise I18nError(f"{where}: the text must be English, in ASCII and not empty")
             e = found.setdefault(msgid, Entry(msgid, set()))
             e.files.add(name)
-            limit = limits.get(line, limits.get(line - 1))
+            limit = limits.get(line, None if line - 1 in code_lines else limits.get(line - 1))
             if limit is not None:
                 e.limit = min(limit, e.limit or limit)
     return [found[k] for k in sorted(found)]
@@ -98,7 +99,7 @@ def display_chars():
     for part in ranges.split(","):
         first, _, last = part.partition("-")
         chars.update(range(int(first, 16), int(last or first, 16) + 1))
-    return chars
+    return chars - {0xAD}   # soft hyphen: the font has it, but empty
 
 
 _FONT = None
@@ -150,8 +151,10 @@ def parse_po(text):
         if not line or line.startswith("#"):
             if state["msgstr"] is not None:
                 finish(n)
-            if line.startswith("#,") and "fuzzy" in line:
+            if line.startswith("#,") and "fuzzy" in [x.strip() for x in line[2:].split(",")]:
                 state["fuzzy"] = True
+            elif line.startswith("#~"):
+                state["fuzzy"] = False
             field = None
             continue
         m = re.fullmatch(r'(?:(msgid|msgstr)\s+)?("(?:[^"\\]|\\.)*")', line)
@@ -250,7 +253,9 @@ def read_catalogs(entries):
     for path in sorted((ROOT / "po").glob("*.po")):
         try:
             c = parse_po(path.read_text(encoding="utf-8"))
-            if c.code != path.stem or c.code == "en":
+            if path.stem == "en":
+                raise I18nError("English is in the source code, it has no .po file")
+            if c.code != path.stem:
                 raise I18nError(f"header: Language {c.code} does not match the file name")
         except (I18nError, UnicodeDecodeError) as e:
             problems.append(f"{path.name}: {e}")

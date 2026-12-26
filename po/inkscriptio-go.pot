@@ -25,6 +25,7 @@ msgstr ""
 msgid "API OFF"
 msgstr ""
 
+#. max 20 characters
 #: components/mode_tasks/mode_tasks.c
 msgid "Back"
 msgstr ""
@@ -70,6 +71,7 @@ msgstr ""
 msgid "GOOD SOUND"
 msgstr ""
 
+#. max 20 characters
 #: components/mode_tasks/mode_tasks.c
 msgid "Info"
 msgstr ""
@@ -119,6 +121,7 @@ msgid ""
 "after Wi-Fi connects."
 msgstr ""
 
+#. max 22 characters
 #: components/ui/ui_browse.c
 msgid "No recordings"
 msgstr ""
@@ -137,6 +140,7 @@ msgstr ""
 msgid "Open the portal"
 msgstr ""
 
+#. max 20 characters
 #: components/mode_tasks/mode_tasks.c
 msgid "Portal"
 msgstr ""
@@ -146,6 +150,7 @@ msgstr ""
 msgid "READING CARD"
 msgstr ""
 
+#. max 20 characters
 #: components/mode_tasks/mode_tasks.c
 msgid "Recordings"
 msgstr ""

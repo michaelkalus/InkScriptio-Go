@@ -58,6 +58,10 @@ class Extract(unittest.TestCase):
         got = entries('f(_("A")); // i18n: max=9\n\nf(_("A")); // i18n: max=5\n')
         self.assertEqual(got[0].limit, 5)
 
+    def test_limit_belongs_to_one_text(self):
+        got = entries('f(_("A")); // i18n: max=5\nf(_("LONGER"));\n/* i18n: max=7\n note */\nf(_("Z"));')
+        self.assertEqual({e.msgid: e.limit for e in got}, {"A": 5, "LONGER": None, "Z": 7})
+
 
 class Validate(unittest.TestCase):
     def bad(self, e, text):
@@ -82,6 +86,7 @@ class Validate(unittest.TestCase):
         self.bad(entry("Row"), "\u0416")
         self.good(entry("Row", (WEB,)), "\u0416")
         self.bad(entry("Row", (WEB, UI)), "\u0416")
+        self.bad(entry("Row"), "a\u00adb")      # soft hyphen, an empty glyph
 
     def test_control_characters(self):
         self.good(entry("a\nb"), "c\nd")
@@ -101,6 +106,10 @@ class Po(unittest.TestCase):
                           '#, fuzzy, c-format\nmsgid "f"\nmsgstr "g"\n\n#~ msgid "o"\n#~ msgstr "p"\n')
         self.assertEqual((c.code, c.name), ("cs", "Cestina"))
         self.assertEqual(c.messages, {"a b": "x\n\u0159"})
+
+    def test_fuzzy_belongs_to_one_text(self):
+        c = i18n.parse_po(HEAD + '#, fuzzy\n#~ msgid "x"\n#~ msgstr "y"\n\nmsgid "b"\nmsgstr "c"\n')
+        self.assertEqual(c.messages, {"b": "c"})
 
     def test_errors_have_a_line(self):
         for body, line in (("msgid a\n", 6), ('msgid "a"\nmsgstr "b\n', 7), ('"x"\n', 6),

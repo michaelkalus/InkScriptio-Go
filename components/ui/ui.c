@@ -46,6 +46,7 @@ static lv_obj_t *s_mic_text = NULL;  // GOOD SOUND / WEAK SOUND / NO SOUND? / TO
 #define Y_REC       64
 #define Y_TIMER     96
 #define Y_ACTIVITY  144
+#define SETUP_LINE_SPACE (-4)   // four lines stay below the status text
 #define Y_METER     172
 #define Y_METER_TXT 184
 #define METER_W     (GO_SCR_W - 2 * GO_INSET)
@@ -296,6 +297,7 @@ void ui_set_status(bool connected, bool portal, const char *ip,
         // a 4 radky nezasahnou do stavove hlasky nad nimi.
         lv_obj_set_width(s_net, GO_SCR_W - 2 * GO_INSET);
         lv_obj_set_style_text_font(s_net, go_font_text, 0);   // the mono font is ASCII only
+        lv_obj_set_style_text_line_space(s_net, SETUP_LINE_SPACE, 0);
         lv_label_set_text(s_net, buf);
         lv_obj_set_style_text_color(s_net, lv_color_hex(GO_TEXT_2), 0);   // jediny obsah obrazovky
         lv_label_set_text(s_bat, "");
@@ -307,6 +309,7 @@ void ui_set_status(bool connected, bool portal, const char *ip,
         }
         lv_obj_set_width(s_net, GO_SCR_W - 2 * GO_INSET - QUEUE_W);
         lv_obj_set_style_text_font(s_net, go_font_mono, 0);
+        lv_obj_set_style_text_line_space(s_net, 0, 0);
         lv_label_set_text(s_net, buf);
         lv_obj_set_style_text_color(s_net, lv_color_hex(GO_MUTED), 0);
         snprintf(buf, sizeof(buf), "%s%d%% %s", charging ? LV_SYMBOL_CHARGE " " : "",

@@ -56,10 +56,10 @@ You do not need to know programming or own a board.
 
 1. Copy `po/inkscriptio-go.pot` to `po/<code>.po`, for example `po/de.po` or
    `po/pt_BR.po`.
-2. Open the file in [Poedit](https://poedit.net) or a text editor. In the header
-   fill in `Language` (the same code as the file name) and `X-Language-Name` (the
-   name of the language in that language, for example `Deutsch`), and remove the
-   line `#, fuzzy` above the header.
+2. Open the file in a text editor and fill in the header: `Language` (the same
+   code as the file name) and `X-Language-Name` (the name of the language in that
+   language, for example `Deutsch`). Remove the line `#, fuzzy` above it.
+   You can then continue in [Poedit](https://poedit.net).
 3. Translate the texts. Keep `%s` and `%d` in the same order and keep the line
    breaks. "max 22 characters" above a text means that no more fits on the
    display. A text without a translation is shown in English.
@@ -67,9 +67,10 @@ You do not need to know programming or own a board.
    the reason when something is wrong.
 5. Open a pull request against `dev`.
 
-The display font covers European languages written in the Latin script. For other
-scripts, characters must first be added in `components/ui/fonts/gen_fonts.sh`;
-open an issue before you start.
+The display font covers most European languages written in the Latin script, but
+not Romanian (S and T with a comma below). For it and for other scripts,
+characters must first be added in `components/ui/fonts/gen_fonts.sh`; open an
+issue before you start.
 
 ## Pull request checklist
 

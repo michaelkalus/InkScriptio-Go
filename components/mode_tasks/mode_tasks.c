@@ -87,7 +87,7 @@ static int             s_item_count;
 static ui_row_t        s_rows[UI_LIST_ROWS];
 static char            s_page[PAGE_BYTES];
 static const char *const MENU_ITEMS[NAV_MENU_ITEMS] = {
-    N_("Recordings"), N_("Portal"), N_("Info"), N_("Back"),
+    N_("Recordings"), N_("Portal"), N_("Info"), N_("Back"),   // i18n: max=20
 };
 #define INFO_REFRESH_MS 2000          // obrazovka Portal sleduje zmenu site
 static char s_info_shown[400];        // naposledy vykresleny text obrazovky Portal
