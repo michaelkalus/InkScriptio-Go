@@ -126,7 +126,7 @@ static void next_type(void)
         return;
     }
     if (!ok) {
-        ui_set_activity("MODE ERR");
+        ui_set_activity("CHYBA TYPU");
         return;
     }
     const rec_type_t type = svc_types_current();
@@ -339,7 +339,7 @@ static bool rec_snapshot(uint32_t *gen)
 static void sleep_abort(bool automatic)
 {
     if (!automatic) {
-        ui_set_activity("BUSY");
+        ui_set_activity("ZARIZENI PRACUJE");
     }
     xSemaphoreTake(s_rec_lock, portMAX_DELAY);
     s_sleep_committed = false;

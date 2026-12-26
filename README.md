@@ -26,6 +26,7 @@ No mandatory cloud. No mandatory subscription. No vendor lock-in.
   <a href="#hardware">Hardware</a> ·
   <a href="#privacy-and-data-flow">Privacy</a> ·
   <a href="#build-from-source">Build</a> ·
+  <a href="#documentation">Documentation</a> ·
   <a href="https://github.com/michaelkalus/InkScriptio">InkScriptio server</a>
 </p>
 
@@ -154,11 +155,22 @@ Requires [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32s3
 **v5.5.5**.
 
 ```sh
-. ~/esp/esp-idf/export.sh
+git clone https://github.com/michaelkalus/InkScriptio-Go.git
+cd InkScriptio-Go
+. ~/esp/esp-idf/export.sh       # path to your ESP-IDF
 idf.py set-target esp32s3       # once, creates sdkconfig from sdkconfig.defaults
 idf.py build
 idf.py -p /dev/cu.usbmodemXXXX flash monitor
 ```
+
+On Windows, run the commands in the ESP-IDF Command Prompt and use a port such as
+`COM3`. You can also use VS Code with the ESP-IDF extension. The project does not
+work in the Arduino IDE. If the board still has its factory firmware, run
+`idf.py -p PORT erase-flash` once before flashing; it erases the device's memory,
+not the SD card.
+
+Step-by-step instructions, including the ESP-IDF installation, VS Code and common
+problems: [Building from source](https://docs.inkscriptio.cz/en/go/build/).
 
 Libraries (LVGL, esp_lvgl_port, button, esp_codec_dev) are downloaded during the
 build. Tests of the hardware-independent logic run on your computer:
@@ -179,6 +191,18 @@ make -C test/host
 `main` and the modes never access the hardware directly, only through `hal_*`
 and `svc_*`. The look of the display and the portal follows the InkScriptio
 design system.
+
+## Documentation
+
+| Guide | Contents |
+|---|---|
+| [Getting started](https://docs.inkscriptio.cz/en/go/start/) | Installation, Wi-Fi, server and the first recording |
+| [Controls](https://docs.inkscriptio.cz/en/go/controls/) | Buttons, menu and what the display messages mean |
+| [Recordings and transcripts](https://docs.inkscriptio.cz/en/go/recordings/) | Limits, uploading, states and deleting |
+| [Web portal](https://docs.inkscriptio.cz/en/go/portal/) | Downloads, search and settings in a browser |
+| [Files on the SD card](https://docs.inkscriptio.cz/en/go/configuration/) | All settings, other transcription servers |
+| [Troubleshooting](https://docs.inkscriptio.cz/en/go/troubleshooting/) | The most common problems |
+| [Building from source](https://docs.inkscriptio.cz/en/go/build/) | ESP-IDF, VS Code, flashing your own build |
 
 ## Project status
 

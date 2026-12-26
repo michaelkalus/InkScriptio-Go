@@ -935,7 +935,7 @@ static bool step_one(const char *name)
             schedule_after(name, now_us(), BACKOFF_BASE_MS);
             return false;
         }
-        ui_set_activity("UPLOAD");
+        ui_set_activity("ODESILAM");
         char newid[128] = "";
         // Upload = objemny prenos (radove MB) -> radio bez power save jen po dobu
         // uploadu (modem sleep jinak propustnost nekolikanasobne snizi).
@@ -1316,7 +1316,7 @@ static void worker_task(void *arg)
         }
 
         if (!svc_wifi_is_connected()) {
-            ui_set_activity("NET?");
+            ui_set_activity("BEZ SITE");
             s_waiting = false;
             ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(WIFI_WAIT_MS));
             continue;

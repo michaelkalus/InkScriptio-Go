@@ -26,6 +26,7 @@ Bez povinného cloudu. Bez povinného předplatného. Bez závislosti na jednom 
   <a href="#hardware">Hardware</a> ·
   <a href="#soukromí-a-tok-dat">Soukromí</a> ·
   <a href="#sestavení-ze-zdroje">Sestavení</a> ·
+  <a href="#dokumentace">Dokumentace</a> ·
   <a href="https://github.com/michaelkalus/InkScriptio/blob/main/README.cs.md">Server InkScriptio</a>
 </p>
 
@@ -153,11 +154,21 @@ Potřebujete [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp
 **v5.5.5**.
 
 ```sh
-. ~/esp/esp-idf/export.sh
+git clone https://github.com/michaelkalus/InkScriptio-Go.git
+cd InkScriptio-Go
+. ~/esp/esp-idf/export.sh       # cesta k vašemu ESP-IDF
 idf.py set-target esp32s3       # jednorázově, vytvoří sdkconfig ze sdkconfig.defaults
 idf.py build
 idf.py -p /dev/cu.usbmodemXXXX flash monitor
 ```
+
+Na Windows pište příkazy do okna ESP-IDF Command Prompt a port zadejte například
+jako `COM3`. Použít můžete i VS Code s rozšířením ESP-IDF. V Arduino IDE projekt
+nefunguje. Pokud je v desce ještě tovární firmware, spusťte před prvním nahráním
+`idf.py -p PORT erase-flash`; smaže paměť zařízení, ne SD kartu.
+
+Postup krok za krokem včetně instalace ESP-IDF, VS Code a častých potíží:
+[Sestavení ze zdroje](https://docs.inkscriptio.cz/go/build/).
 
 Knihovny (LVGL, esp_lvgl_port, button, esp_codec_dev) se stáhnou při sestavení.
 Testy logiky nezávislé na hardwaru běží na počítači:
@@ -177,6 +188,18 @@ make -C test/host
 
 `main` a režimy nesahají na hardware přímo, jen přes `hal_*` a `svc_*`. Vzhled
 displeje i portálu se řídí design systémem InkScriptio.
+
+## Dokumentace
+
+| Příručka | Obsah |
+|---|---|
+| [Začínáme](https://docs.inkscriptio.cz/go/start/) | Instalace, WiFi, server a první nahrávka |
+| [Ovládání](https://docs.inkscriptio.cz/go/controls/) | Tlačítka, menu a význam hlášek na displeji |
+| [Nahrávky a přepisy](https://docs.inkscriptio.cz/go/recordings/) | Limity, odesílání, stavy a mazání |
+| [Webový portál](https://docs.inkscriptio.cz/go/portal/) | Stahování, hledání a nastavení z prohlížeče |
+| [Soubory na SD kartě](https://docs.inkscriptio.cz/go/configuration/) | Všechna nastavení, jiný přepisovač |
+| [Řešení potíží](https://docs.inkscriptio.cz/go/troubleshooting/) | Nejčastější potíže |
+| [Sestavení ze zdroje](https://docs.inkscriptio.cz/go/build/) | ESP-IDF, VS Code, nahrání vlastní verze |
 
 ## Stav projektu
 
