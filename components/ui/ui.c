@@ -29,7 +29,7 @@ static lv_obj_t *s_title = NULL;
 static lv_obj_t *s_rec = NULL;       // REC (nahravani)
 static lv_obj_t *s_trans = NULL;     // transcription status (ODESILAM/PREPIS/HOTOVO)
 static lv_obj_t *s_queue = NULL;     // pocet cekajicich na prepis (fronta)
-static lv_obj_t *s_mode = NULL;      // titulek rezimu (MEETING/UKOLY)
+static lv_obj_t *s_mode = NULL;      // selected recording type
 static lv_obj_t *s_net = NULL;
 static lv_obj_t *s_bat = NULL;
 static lv_obj_t *s_rec_dot = NULL;   // blikajici tecka u REC
@@ -99,7 +99,7 @@ static void mic_set_hidden(bool hidden)
 }
 
 // Status text color by meaning. The texts come from svc_jobs and main and must
-// match them exactly; "CHYBA" is a prefix (CHYBA KARTY, CHYBA REZIMU).
+// match them exactly; "CHYBA" is a prefix (CHYBA KARTY, CHYBA TYPU).
 static uint32_t activity_color(const char *text)
 {
     if (strcmp(text, "HOTOVO") == 0) {
@@ -111,6 +111,8 @@ static uint32_t activity_color(const char *text)
     }
     return GO_WAIT;   // ODESILAM, PREPIS, ZARIZENI PRACUJE
 }
+
+#define MODE_BAT_W 80      // battery icon and percent next to the type name
 
 static const char *battery_symbol(int pct)
 {
@@ -190,8 +192,11 @@ esp_err_t ui_init(bool left_handed)
     lv_obj_set_style_bg_color(s_main, lv_color_hex(GO_BG), LV_PART_MAIN);
     lv_obj_clear_flag(s_main, LV_OBJ_FLAG_SCROLLABLE);
 
-    // Horni radek: rezim vlevo, baterie vpravo.
+    // Horni radek: typ nahravky vlevo, baterie vpravo.
     s_mode = make_label(s_main, go_font_text, GO_TEXT_2);
+    lv_label_set_long_mode(s_mode, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(s_mode, LV_HOR_RES - 2 * GO_INSET - MODE_BAT_W);
+    lv_obj_set_height(s_mode, lv_font_get_line_height(go_font_text));   // else it wraps
     lv_obj_align(s_mode, LV_ALIGN_TOP_LEFT, GO_INSET, GO_INSET);
 
     s_bat = make_label(s_main, go_font_mono, GO_MUTED);

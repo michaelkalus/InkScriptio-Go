@@ -197,6 +197,8 @@ static void test_dns(void)
 
 int main(void)
 {
+    // button and .btn set display, which would override the hidden attribute
+    assert(strstr(portal_html_css, "[hidden]{display:none!important}") != NULL);
     test_dns();
     test_escape();
     test_escape_bounds();

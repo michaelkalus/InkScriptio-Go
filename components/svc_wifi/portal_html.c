@@ -156,6 +156,7 @@ const char portal_html_css[] =
     "--on:#fff;--ok:#15803d;--okb:#f0fdf4;--bad:#b91c1c;--badb:#fef2f2;"
     "--wait:#92400e;--waitb:#fffbeb}"
     "*{box-sizing:border-box}"
+    "[hidden]{display:none!important}"
     "body{margin:0;background:var(--bg);color:var(--fg);"
     "font:15px/1.5 'IBM Plex Sans',system-ui,sans-serif}"
     "main{max-width:40rem;margin:0 auto;padding:1rem}"

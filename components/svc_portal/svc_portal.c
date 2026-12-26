@@ -19,6 +19,7 @@
 #include "rec_text.h"
 #include "svc_jobs.h"
 #include "svc_store.h"
+#include "svc_types.h"
 #include "svc_wifi.h"
 
 static const char *TAG = "svc_portal";
@@ -78,11 +79,6 @@ static time_t saved_date(const char *wav, time_t fallback)
     return fallback;
 }
 
-static const char *kind_text(bool task)
-{
-    return task ? "Ukol" : "Schuzka";
-}
-
 // Nadpis: zacatek prepisu, jinak "(prazdny prepis)" nebo typ a datum.
 static void make_title(const char *wav, bool has_txt, const char *date, char *out, size_t cap)
 {
@@ -99,8 +95,9 @@ static void make_title(const char *wav, bool has_txt, const char *date, char *ou
             return;
         }
     }
-    snprintf(out, cap, "%s %s", kind_text(strncmp(wav, "task", 4) == 0),
-             date[0] != '\0' ? date : wav);
+    char label[TYPE_NAME_MAX + 1];
+    svc_types_label(wav, label, sizeof(label));
+    snprintf(out, cap, "%s %s", label, date[0] != '\0' ? date : wav);
 }
 
 static const char *state_badge(job_ui_state_t st)
@@ -231,20 +228,54 @@ typedef struct {
     rec_page_t page;
 } list_t;
 
-static const char *kind_param(int kind)
+// Filter by type: FILTER_ALL, TYPE_OTHER or the id of a type.
+#define FILTER_ALL (-1)
+
+// Value of the "t" parameter.
+static const char *filter_value(int filter, char out[8])
 {
-    return kind == STORE_KIND_TASK ? "t=task" : kind == STORE_KIND_REC ? "t=rec" : "t=all";
+    if (filter == FILTER_ALL) {
+        return "all";
+    }
+    if (filter == TYPE_OTHER) {
+        return "other";
+    }
+    snprintf(out, 8, "%u", (unsigned)(uint16_t)filter);
+    return out;
+}
+
+// Anything unknown (also "rec" and "task" from old bookmarks) = everything.
+static int filter_parse(const char *v)
+{
+    char id[8];
+    if (strcmp(v, "other") == 0) {
+        return TYPE_OTHER;
+    }
+    const types_cfg_t *c = svc_types_cfg();
+    for (int i = 0; i < c->n; i++) {
+        if (strcmp(v, filter_value(c->t[i].id, id)) == 0) {
+            return c->t[i].id;
+        }
+    }
+    return FILTER_ALL;
+}
+
+static bool match_type(const rec_item_t *it, void *ctx)
+{
+    char wav[16];
+    wav_name(it, wav);
+    return svc_types_of(wav) == *(const int *)ctx;
 }
 
 // Odkaz na seznam. dir: 'a' novejsi, 'b' starsi, 0 bez mista v seznamu.
-static void send_link(page_t *p, list_t *l, int kind, const char *cls, char dir,
+static void send_link(page_t *p, list_t *l, int filter, const char *cls, char dir,
                       const rec_item_t *at, const char *text)
 {
-    char key[24];
+    char key[24], id[8];
     page_send(p, "<a");
     page_send(p, cls);
-    page_send(p, " href=\"/recordings?");
-    page_send(p, kind_param(kind));
+    page_send(p, " href=\"/recordings?t=");
+    page_send(p, filter_value(filter, id));
     if (l->find_url[0] != '\0') {
         page_send(p, "&amp;q=");
         page_send(p, l->find_url);
@@ -260,7 +291,7 @@ static void send_link(page_t *p, list_t *l, int kind, const char *cls, char dir,
 
 static void send_row(page_t *p, list_t *l, const rec_item_t *it)
 {
-    char wav[16], date[24], size[16];
+    char wav[16], date[24], size[16], label[TYPE_NAME_MAX + 1];
     bool has_wav = (it->flags & REC_F_WAV) != 0;
     bool has_txt = (it->flags & REC_F_TXT) != 0;
     wav_name(it, wav);
@@ -271,8 +302,11 @@ static void send_row(page_t *p, list_t *l, const rec_item_t *it)
     page_send(p, l->line);
     page_send_esc_n(p, l->title, strlen(l->title));
     portal_fmt_size(it->size, size, sizeof(size));
-    snprintf(l->line, sizeof(l->line), "<br><span class=mut>%s%s%s%s%s</span></a>",
-             kind_text(it->kind == STORE_KIND_TASK), date[0] ? " &middot; " : "", date,
+    svc_types_label(wav, label, sizeof(label));
+    page_send(p, "<br><span class=mut>");
+    page_send_esc(p, label);
+    snprintf(l->line, sizeof(l->line), "%s%s%s%s</span></a>",
+             date[0] ? " &middot; " : "", date,
              has_wav ? " &middot; " : "", has_wav ? size : "");
     page_send(p, l->line);
     if (!has_txt) {
@@ -324,7 +358,7 @@ static scan_t scan_txt(list_t *l, const char *wav, int64_t deadline)
 
 // Od nejnovejsich, dokud neni plna stranka nebo nevyprsi cas. Pokracuje se vzdy
 // za posledni cele prohledanou nahravkou.
-static void search(list_t *l, int kind, const rec_item_t *from, search_t *s)
+static void search(list_t *l, int filter, const rec_item_t *from, search_t *s)
 {
     *s = (search_t){ .last = -1 };
     int64_t deadline = esp_timer_get_time() + SEARCH_MS * 1000LL;
@@ -332,7 +366,7 @@ static void search(list_t *l, int kind, const rec_item_t *from, search_t *s)
     bool first = true;
     for (int i = 0; i < s_cat.n; i++) {
         const rec_item_t *it = &s_cat.it[i];
-        if (kind >= 0 && it->kind != kind) {
+        if (filter != FILTER_ALL && !match_type(it, &filter)) {
             continue;
         }
         s->total++;
@@ -366,7 +400,7 @@ static void search(list_t *l, int kind, const rec_item_t *from, search_t *s)
     }
 }
 
-static void send_search(page_t *p, list_t *l, int kind, const search_t *s)
+static void send_search(page_t *p, list_t *l, int filter, const search_t *s)
 {
     if (s->hits > 0) {
         page_send(p, "<ul class=l>");
@@ -388,12 +422,12 @@ static void send_search(page_t *p, list_t *l, int kind, const search_t *s)
              s->done, s->total);
     page_send(p, l->line);
     if (rest && s->last >= 0) {
-        send_link(p, l, kind, "", 'b', &s_cat.it[s->last], "Pokracovat v hledani");
+        send_link(p, l, filter, "", 'b', &s_cat.it[s->last], "Pokracovat v hledani");
     }
     page_send(p, "<a href=/recordings>Zrusit hledani</a></div>");
 }
 
-static void send_list(page_t *p, list_t *l, int kind)
+static void send_list(page_t *p, list_t *l, int filter)
 {
     const rec_page_t *g = &l->page;
     if (g->total == 0) {
@@ -406,13 +440,13 @@ static void send_list(page_t *p, list_t *l, int kind)
     }
     page_send(p, "</ul><div class=p>");
     if (g->newer) {
-        send_link(p, l, kind, "", 'a', &s_cat.it[g->idx[0]], "&larr; Novejsi");
+        send_link(p, l, filter, "", 'a', &s_cat.it[g->idx[0]], "&larr; Novejsi");
     }
     snprintf(l->line, sizeof(l->line), "<span class=mut>%d-%d z %d</span>",
              g->first, g->first + g->n - 1, g->total);
     page_send(p, l->line);
     if (g->older) {
-        send_link(p, l, kind, "", 'b', &s_cat.it[g->idx[g->n - 1]], "Starsi &rarr;");
+        send_link(p, l, filter, "", 'b', &s_cat.it[g->idx[g->n - 1]], "Starsi &rarr;");
     }
     page_send(p, "</div>");
 }
@@ -428,9 +462,9 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
     }
     size_t qn = query_load(req, l->q, sizeof(l->q));
     char v[24];
-    int kind = -1;
+    int filter = FILTER_ALL;
     if (form_field(l->q, qn, "t", v, sizeof(v)) > 0) {
-        kind = strcmp(v, "task") == 0 ? STORE_KIND_TASK : strcmp(v, "rec") == 0 ? STORE_KIND_REC : -1;
+        filter = filter_parse(v);
     }
     // Neplatne misto v seznamu = od zacatku.
     rec_item_t key = { 0 };
@@ -451,11 +485,16 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
     search_t s = { 0 };
     if (cr == CAT_OK && find) {
         int64_t t0 = esp_timer_get_time();
-        search(l, kind, dir == REC_OLDER ? &key : NULL, &s);
+        search(l, filter, dir == REC_OLDER ? &key : NULL, &s);
         ESP_LOGI(TAG, "hledani: %d nalezu, %d/%d za %d ms", s.hits, s.done, s.total,
                  (int)((esp_timer_get_time() - t0) / 1000));
     } else if (cr == CAT_OK) {
-        rec_cat_page(&s_cat, kind, dir, &key, &l->page);
+        int64_t t0 = esp_timer_get_time();
+        rec_cat_page(&s_cat, filter != FILTER_ALL ? match_type : NULL, &filter, dir, &key, &l->page);
+        if (filter != FILTER_ALL) {     // slow only once, svc_types keeps the result
+            ESP_LOGI(TAG, "filter: %d/%d in %d ms", l->page.total, s_cat.n,
+                     (int)((esp_timer_get_time() - t0) / 1000));
+        }
     }
 
     page_t p;
@@ -472,14 +511,19 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
         page_send(&p, l->line);
     }
     page_send(&p, "<form class=s action=/recordings><input type=hidden name=t value=");
-    page_send(&p, kind_param(kind) + 2);
+    char id[8];
+    page_send(&p, filter_value(filter, id));
     page_send(&p, "><input name=q type=search maxlength=64 aria-label='Hledat v prepisech' "
                   "placeholder='Hledat v prepisech...' value=\"");
     page_send_esc_n(&p, l->find, strlen(l->find));
     page_send(&p, "\"><button>Hledat</button></form><div class=p>");
-    send_link(&p, l, -1, kind < 0 ? " class=on" : "", 0, NULL, "Vse");
-    send_link(&p, l, STORE_KIND_REC, kind == STORE_KIND_REC ? " class=on" : "", 0, NULL, "Schuzky");
-    send_link(&p, l, STORE_KIND_TASK, kind == STORE_KIND_TASK ? " class=on" : "", 0, NULL, "Ukoly");
+    send_link(&p, l, FILTER_ALL, filter == FILTER_ALL ? " class=on" : "", 0, NULL, "Vse");
+    const types_cfg_t *types = svc_types_cfg();
+    for (int i = 0; i < types->n; i++) {    // names have no HTML characters (types_name_ok)
+        const rec_type_t *t = &types->t[i];
+        send_link(&p, l, t->id, filter == t->id ? " class=on" : "", 0, NULL, t->name);
+    }
+    send_link(&p, l, TYPE_OTHER, filter == TYPE_OTHER ? " class=on" : "", 0, NULL, "Ostatni");
     page_send(&p, "</div>");
     if (bad_find) {
         page_send(&p, "<p class=w>Zadejte aspon 2 znaky, nejvys 64 bajtu.</p>");
@@ -490,9 +534,9 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
         page_send(&p, "<p class=w>SD karta neni dostupna.</p>");
     } else {
         if (find) {
-            send_search(&p, l, kind, &s);
+            send_search(&p, l, filter, &s);
         } else {
-            send_list(&p, l, kind);
+            send_list(&p, l, filter);
         }
         if (s_cat.more) {
             page_send(&p, "<p class=mut>Zobrazeno 2000 nejnovejsich nahravek.</p>");
@@ -630,8 +674,12 @@ static esp_err_t detail_get_handler(httpd_req_t *req)
     page_begin_nav(&p, req, "Nahravka", PAGE_RECORDINGS);
     page_send(&p, "<p><a href=/recordings>&larr; Nahravky</a></p><div class=card><h2>");
     page_send_esc_n(&p, d->title, strlen(d->title));
-    snprintf(line, sizeof(line), "</h2><p class=mut>%s%s%s &middot; %s &middot; %.*s</p>",
-             kind_text(wav[0] == 't'), date[0] ? " &middot; " : "", date,
+    page_send(&p, "</h2><p class=mut>");
+    char label[TYPE_NAME_MAX + 1];
+    svc_types_label(wav, label, sizeof(label));
+    page_send_esc(&p, label);
+    snprintf(line, sizeof(line), "%s%s &middot; %s &middot; %.*s</p>",
+             date[0] ? " &middot; " : "", date,
              v.wav ? size : "bez zvuku", bl, wav);
     page_send(&p, line);
     if (v.io_error) {
@@ -820,8 +868,12 @@ static esp_err_t send_delete_page(httpd_req_t *req, const char *wav, const char 
     }
     page_send(&p, "<p><b>");
     page_send_esc_n(&p, title, strlen(title));
-    snprintf(line, sizeof(line), "</b><br><span class=mut>%s%s%s &middot; %.*s</span></p>",
-             kind_text(wav[0] == 't'), date[0] ? " &middot; " : "", date, bl, wav);
+    page_send(&p, "</b><br><span class=mut>");
+    char label[TYPE_NAME_MAX + 1];
+    svc_types_label(wav, label, sizeof(label));
+    page_send_esc(&p, label);
+    snprintf(line, sizeof(line), "%s%s &middot; %.*s</span></p>",
+             date[0] ? " &middot; " : "", date, bl, wav);
     page_send(&p, line);
 
     unsigned mask = del_allowed(&v);

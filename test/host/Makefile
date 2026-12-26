@@ -49,8 +49,12 @@ LEASE_SRC = ../../components/svc_store/rec_lease.c test_rec_lease.c
 DELPOL_SRC = ../../components/svc_jobs/del_policy.c ../../components/svc_fsutil/fnv1a.c test_del_policy.c
 RTEXT_SRC = ../../components/svc_portal/rec_text.c test_rec_text.c
 RCAT_SRC = ../../components/svc_portal/rec_catalog.c test_rec_catalog.c
+TYPES_INC = -I../../components/svc_types/include
+TCFG_SRC = ../../components/svc_types/types_cfg.c test_types_cfg.c
+TFORM_SRC = ../../components/svc_wifi/types_form.c ../../components/svc_wifi/formenc.c ../../components/svc_types/types_cfg.c ../../components/svc_fsutil/fnv1a.c test_types_form.c
+TPOL_SRC = ../../components/svc_types/types_policy.c ../../components/svc_types/types_cfg.c test_types_policy.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_auto_sleep test_dev_limits test_batlog_core test_wav_rescue test_batt_guard test_batt_pct test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease test_del_policy test_rec_text test_rec_catalog test_server_form
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_auto_sleep test_dev_limits test_batlog_core test_wav_rescue test_batt_guard test_batt_pct test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease test_del_policy test_rec_text test_rec_catalog test_server_form test_types_cfg test_types_policy test_types_form
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -89,6 +93,9 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_del_policy
 	./test_rec_text
 	./test_rec_catalog
+	./test_types_cfg
+	./test_types_policy
+	./test_types_form
 	bash ./test_sd_presun.sh
 
 test_job_index: $(JOBIDX_SRC)
@@ -196,5 +203,14 @@ test_rec_text: $(RTEXT_SRC)
 test_rec_catalog: $(RCAT_SRC)
 	$(CC) $(CFLAGS) -I../../components/svc_portal/include $(STORE_INC) -o $@ $(RCAT_SRC)
 
+test_types_cfg: $(TCFG_SRC)
+	$(CC) $(CFLAGS) $(TYPES_INC) -o $@ $(TCFG_SRC)
+
+test_types_form: $(TFORM_SRC)
+	$(CC) $(CFLAGS) $(PORTAL_INC) $(TYPES_INC) $(CFG_INC) -o $@ $(TFORM_SRC)
+
+test_types_policy: $(TPOL_SRC)
+	$(CC) $(CFLAGS) $(TYPES_INC) -o $@ $(TPOL_SRC)
+
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_auto_sleep test_dev_limits test_batlog_core test_wav_rescue test_batt_guard test_batt_pct test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease test_del_policy test_rec_text test_rec_catalog test_server_form
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_auto_sleep test_dev_limits test_batlog_core test_wav_rescue test_batt_guard test_batt_pct test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease test_del_policy test_rec_text test_rec_catalog test_server_form test_types_cfg test_types_policy test_types_form

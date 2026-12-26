@@ -101,13 +101,13 @@ bool rec_key_parse(const char *s, rec_item_t *out)
     return true;
 }
 
-void rec_cat_page(const rec_cat_t *c, int kind, rec_dir_t dir, const rec_item_t *key,
-                  rec_page_t *out)
+void rec_cat_page(const rec_cat_t *c, rec_match_t match, void *ctx, rec_dir_t dir,
+                  const rec_item_t *key, rec_page_t *out)
 {
     memset(out, 0, sizeof(*out));
     int before = 0, upto = 0;       // kolik polozek je pred klicem / pred nim vcetne nej
     for (int i = 0; i < c->n; i++) {
-        if (kind >= 0 && c->it[i].kind != kind) {
+        if (match != NULL && !match(&c->it[i], ctx)) {
             continue;
         }
         out->total++;
@@ -126,7 +126,7 @@ void rec_cat_page(const rec_cat_t *c, int kind, rec_dir_t dir, const rec_item_t 
     }
     int pos = 0;
     for (int i = 0; i < c->n && out->n < REC_CAT_PAGE; i++) {
-        if (kind >= 0 && c->it[i].kind != kind) {
+        if (match != NULL && !match(&c->it[i], ctx)) {
             continue;
         }
         if (pos++ >= start) {

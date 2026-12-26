@@ -6,6 +6,9 @@
 #include "formenc.h"
 #include "devpass.h"
 #include "server_form.h"
+#include "types_form.h"
+#include "svc_types.h"
+#include "svc_inkscriptio.h"
 #include "fs_replace.h"
 
 #include <string.h>
@@ -813,7 +816,8 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
     page_send(&p, "<div class=card>Pripojeno k WiFi <span class=mut>IP: ");
     page_send(&p, ip);
     page_send(&p, "</span><br><a class='btn q' href=/wifi>Zmenit WiFi</a> "
-                  "<a class='btn q' href=/server>Server</a></div>");
+                  "<a class='btn q' href=/server>Server</a> "
+                  "<a class='btn q' href=/types>Typy nahravek</a></div>");
 
     char *cfg = malloc(DEVICE_TXT_MAX + 1);
     int n = (cfg != NULL) ? fs_read_all(DEVICE_TXT, cfg, DEVICE_TXT_MAX + 1) : FS_READ_ERROR;
@@ -1317,6 +1321,143 @@ static esp_err_t server_post_handler(httpd_req_t *req)
     return sent;
 }
 
+// ---------------- Recording types (types.txt) ----------------
+
+static const char *types_form_msg(types_form_res_t r)
+{
+    switch (r) {
+    case TYPES_FORM_OK:        return NULL;
+    case TYPES_FORM_NO_CHANGE: return "Nic se nezmenilo, ulozene typy plati dal. "
+                                      "Zarizeni se nerestartuje.";
+    case TYPES_FORM_BAD:       return "Neplatny formular.";
+    case TYPES_FORM_BAD_NAME:  return "Nazev musi mit 1 az 16 znaku: pismena bez diakritiky, "
+                                      "cislice, mezera, - a _.";
+    case TYPES_FORM_DUP_NAME:  return "Dva typy maji stejny nazev.";
+    case TYPES_FORM_EMPTY:     return "Aspon jeden typ musi zustat.";
+    case TYPES_FORM_STALE:     return "Seznam typu se mezitim zmenil. Nactete stranku znovu.";
+    }
+    return "Neznama chyba.";
+}
+
+static esp_err_t types_get_handler(httpd_req_t *req)
+{
+    if (s_state == SVC_WIFI_PROVISIONING) {
+        return send_403(req, "V rezimu nastaveni WiFi to neni dostupne.");
+    }
+    if (!auth_ok(req)) {
+        return send_401(req);
+    }
+    const types_cfg_t *c = svc_types_cfg();
+    page_t p;
+    page_begin_nav(&p, req, "Typy nahravek", PAGE_SETTINGS);
+    page_send(&p, "<p><a href=/settings>&larr; Zpet</a></p>");
+    if (svc_types_damaged()) {
+        page_send(&p, "<div class=card>Seznam typu na SD karte je poskozeny. Plati vychozi "
+                      "typy, ulozenim ho nahradite.</div>");
+    }
+    char line[256];
+    snprintf(line, sizeof(line), "<form method=POST action=/types><input type=hidden name=rev "
+             "value=%08lx>", (unsigned long)types_rev(c));
+    page_send(&p, line);
+    for (int i = 0; i < TYPES_MAX; i++) {
+        const rec_type_t *t = (i < c->n) ? &c->t[i] : NULL;
+        snprintf(line, sizeof(line), "<div class='card row'><input type=hidden name=id%d value=%u>"
+                 "<label for=n%d>%s</label><input id=n%d name=name%d maxlength=16 value=\"",
+                 i, t != NULL ? t->id : 0u, i, t != NULL ? "Nazev" : "Novy typ", i, i);
+        page_send(&p, line);
+        page_send_esc(&p, t != NULL ? t->name : "");
+        snprintf(line, sizeof(line), "\"><label class=c><input type=checkbox name=keep%d value=1%s> "
+                 "Ukladat zvuk na serveru</label>", i, t != NULL && t->keep ? " checked" : "");
+        page_send(&p, line);
+        if (t != NULL) {
+            snprintf(line, sizeof(line), "<label class=c><input type=checkbox name=del%d value=1> "
+                     "Smazat typ</label>", i);
+            page_send(&p, line);
+        }
+        page_send(&p, "</div>");
+    }
+    // Without JavaScript all rows stay visible and the button hidden.
+    snprintf(line, sizeof(line), "<button type=button class=q id=add hidden>+ Pridat typ</button>"
+             "<script>(function(){var r=document.querySelectorAll('.row'),n=%d,"
+             "b=document.getElementById('add');", c->n);
+    page_send(&p, line);
+    page_send(&p, "function s(){r.forEach(function(e,i){e.hidden=i>=n});b.hidden=n>=r.length}"
+                  "b.onclick=function(){n++;s();r[n-1].querySelector('[maxlength]').focus()};s()"
+                  "})()</script>");
+    page_send(&p, svc_inkscriptio_provider() == SVC_PROVIDER_OPENAI
+        ? "<p class=mut>Jiny prepisovac tagy ani mazani nepouziva.</p>"
+        : "<p class=mut>Nazev typu se posila na server jako tag. Bez ukladani se zvuk na "
+          "serveru smaze po uspesnem prepisu.</p>");
+    page_send(&p, "<p class=mut>Zvuk na SD karte zustava vzdy. Zmena plati pro nove nahravky. "
+                  "Smazani typu nesmaze zadnou nahravku, "
+                  "jen uz nebude v seznamu na displeji. V portalu ji najdete pod Ostatni.</p>"
+                  "<button>Ulozit a restartovat</button></form>");
+    return page_end(&p);
+}
+
+// NULL = saved, else the text of the error (nothing has changed).
+static const char *types_apply(const char *body, size_t len)
+{
+    types_cfg_t c;
+    types_form_res_t r = types_form_apply(svc_types_cfg(), body, len, &c);
+    if (r == TYPES_FORM_NO_CHANGE && svc_types_damaged()) {
+        r = TYPES_FORM_OK;      // replaces the damaged file
+    }
+    if (r != TYPES_FORM_OK) {
+        return types_form_msg(r);
+    }
+    if (!gate_acquire()) {
+        return "Zarizeni prave nahrava nebo odesila. Zkuste to za chvili.";
+    }
+    if (!svc_types_save(&c)) {
+        gate_release();
+        return "Zapis na SD kartu selhal. Nastaveni se nezmenilo.";
+    }
+    ESP_LOGI(TAG, "types: saved, restart");
+    return NULL;
+}
+
+static esp_err_t types_post_handler(httpd_req_t *req)
+{
+    esp_err_t ret;
+    if (!form_post_allowed(req, &ret)) {
+        return ret;
+    }
+    size_t total = req->content_len;
+    if (total > TYPES_BODY_MAX) {
+        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Formular je prilis dlouhy.");
+        return ESP_FAIL;
+    }
+    char *body = malloc(TYPES_BODY_MAX + 1);
+    if (body == NULL) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Malo pameti, zkuste to znovu.");
+        return ESP_FAIL;
+    }
+    size_t received = 0;
+    while (received < total) {
+        int r = httpd_req_recv(req, body + received, total - received);
+        if (r <= 0) {
+            free(body);
+            return ESP_FAIL;
+        }
+        received += (size_t)r;
+    }
+    body[received] = '\0';
+    const char *err = types_apply(body, received);
+    free(body);
+    if (err != NULL) {
+        page_t p;
+        page_begin_nav(&p, req, "Typy nahravek", PAGE_SETTINGS);
+        page_send(&p, "<div class=card>");
+        page_send(&p, err);     // constant
+        page_send(&p, "</div><p><a href=/types>&larr; Zpet</a></p>");
+        return page_end(&p);
+    }
+    esp_err_t sent = send_message_page(req, "Ulozeno. Zarizeni se restartuje...");
+    schedule_restart();
+    return sent;
+}
+
 static esp_err_t save_post_handler(httpd_req_t *req)
 {
     // V rezimu nastaveni (AP) bez hesla. V beznem rezimu jen prihlaseny uzivatel
@@ -1542,7 +1683,7 @@ static void start_httpd(void)
         return;
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 16;
+    cfg.max_uri_handlers = 24;
     cfg.stack_size = 8192;   // root handler ma na stacku ~1,6 kB scan bufferu
     if (httpd_start(&s_httpd, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "httpd_start failed");
@@ -1558,6 +1699,8 @@ static void start_httpd(void)
         { .uri = "/wifi",     .method = HTTP_GET,  .handler = wifi_get_handler },
         { .uri = "/server",   .method = HTTP_GET,  .handler = server_get_handler },
         { .uri = "/server",   .method = HTTP_POST, .handler = server_post_handler },
+        { .uri = "/types",    .method = HTTP_GET,  .handler = types_get_handler },
+        { .uri = "/types",    .method = HTTP_POST, .handler = types_post_handler },
     };
     esp_err_t err = ESP_OK;
     for (size_t i = 0; err == ESP_OK && i < sizeof(all) / sizeof(all[0]); i++) {

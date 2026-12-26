@@ -25,6 +25,7 @@ _Static_assert(TITLE_H + UI_LIST_ROWS * ROW_H <= SCR_H, "seznam se nevejde na di
 static lv_obj_t *s_scr;
 static lv_obj_t *s_title_bar;
 static lv_obj_t *s_title;
+static lv_obj_t *s_count;          // "3/12" right of the title of a list
 static lv_obj_t *s_list;
 static lv_obj_t *s_row[UI_LIST_ROWS];
 static lv_obj_t *s_row_edge[UI_LIST_ROWS];   // pruh vlevo = "tady jsi"
@@ -82,7 +83,11 @@ static void ensure_screen(void)
     s_title = text_label(s_title_bar, go_font_title, GO_TEXT);
     lv_label_set_long_mode(s_title, LV_LABEL_LONG_DOT);
     lv_obj_set_width(s_title, SCR_W - 2 * PAD);
+    lv_obj_set_height(s_title, lv_font_get_line_height(go_font_title));   // else it wraps
     lv_obj_align(s_title, LV_ALIGN_LEFT_MID, PAD, 0);
+
+    s_count = text_label(s_title_bar, go_font_title, GO_TEXT);
+    lv_obj_align(s_count, LV_ALIGN_RIGHT_MID, -PAD, 0);
 
     s_list = plain_box(s_scr);
     lv_obj_set_pos(s_list, 0, TITLE_H);
@@ -201,13 +206,23 @@ static void set_row(int i, const char *icon, uint32_t icon_col, const char *name
     lv_obj_set_style_text_color(s_row_date[i], lv_color_hex(selected ? GO_TEXT_2 : GO_MUTED), 0);
 }
 
+// The count is always whole, the title gives way and ends with dots.
+static void set_title(const char *title, const char *count)
+{
+    lv_label_set_text(s_count, count);
+    lv_point_t sz;
+    lv_txt_get_size(&sz, count, go_font_title, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+    lv_obj_set_width(s_title, SCR_W - 2 * PAD - (sz.x > 0 ? sz.x + PAD : 0));
+    lv_label_set_text(s_title, title);
+}
+
 bool ui_show_menu(const char *const *items, int count, int selected)
 {
     if (!lvgl_port_lock(LOCK_MS)) {
         return false;
     }
     ensure_screen();
-    lv_label_set_text(s_title, "MENU");
+    set_title("MENU", "");
     show_list_part();
     lv_obj_add_flag(s_empty, LV_OBJ_FLAG_HIDDEN);
     for (int i = 0; i < UI_LIST_ROWS; i++) {
@@ -223,20 +238,17 @@ bool ui_show_menu(const char *const *items, int count, int selected)
 }
 
 bool ui_show_browse_list(const ui_row_t *rows, int count, int selected_in_window,
-                         int total, int first_index, bool is_meeting)
+                         int total, int first_index, const char *title)
 {
     if (!lvgl_port_lock(LOCK_MS)) {
         return false;
     }
     ensure_screen();
-    const char *mode = is_meeting ? "MEETING" : "UKOLY";
-    char t[40];
+    char cnt[24] = "";
     if (total > 0) {
-        snprintf(t, sizeof(t), "%s  %d/%d", mode, first_index + selected_in_window + 1, total);
-    } else {
-        snprintf(t, sizeof(t), "%s", mode);
+        snprintf(cnt, sizeof(cnt), "%d/%d", first_index + selected_in_window + 1, total);
     }
-    lv_label_set_text(s_title, t);
+    set_title(title, cnt);
     show_list_part();
     if (rows == NULL || count <= 0) {
         for (int i = 0; i < UI_LIST_ROWS; i++) {
@@ -265,7 +277,7 @@ static void set_detail_title(const char *title, ui_item_state_t state, bool busy
     char t[48];
     snprintf(t, sizeof(t), "%s %s%s", title != NULL ? title : "", state_sym(state),
              busy ? "  [PRACUJE]" : "");
-    lv_label_set_text(s_title, t);
+    set_title(t, "");
 }
 
 // Novy obsah detailu od vrchu (pod lockem): text, skryty [konec], scroll 0, layout.
@@ -316,7 +328,7 @@ bool ui_show_info(const char *title, const char *text)
         return false;
     }
     ensure_screen();
-    lv_label_set_text(s_title, title != NULL ? title : "");
+    set_title(title != NULL ? title : "", "");
     set_detail_text(text, GO_TEXT);
     show_screen();
     lvgl_port_unlock();
@@ -356,7 +368,7 @@ ui_qr_res_t ui_show_qr(const char *title, const char *data)
     // update platno nejdriv smaze -> pri neuspechu se bily ctverec schova
     bool ok = lv_qrcode_update(s_qr, data, strlen(data)) == LV_RES_OK;
     if (ok) {
-        lv_label_set_text(s_title, title != NULL ? title : "");
+        set_title(title != NULL ? title : "", "");
         lv_obj_add_flag(s_list, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(s_det, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(s_qr_box, LV_OBJ_FLAG_HIDDEN);
