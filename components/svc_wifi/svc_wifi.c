@@ -1342,7 +1342,7 @@ static const char *types_form_msg(types_form_res_t r)
 static esp_err_t types_get_handler(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        return send_403(req, "not available in setup mode");
+        return send_403(req, "V rezimu nastaveni WiFi to neni dostupne.");
     }
     if (!auth_ok(req)) {
         return send_401(req);
@@ -1425,12 +1425,12 @@ static esp_err_t types_post_handler(httpd_req_t *req)
     }
     size_t total = req->content_len;
     if (total > TYPES_BODY_MAX) {
-        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "body too long");
+        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Formular je prilis dlouhy.");
         return ESP_FAIL;
     }
     char *body = malloc(TYPES_BODY_MAX + 1);
     if (body == NULL) {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Malo pameti, zkuste to znovu.");
         return ESP_FAIL;
     }
     size_t received = 0;
