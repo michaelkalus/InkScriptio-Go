@@ -23,6 +23,7 @@
 #include "browse_util.h"
 #include "browse_nav.h"
 #include "browse_hold.h"
+#include "svc_types.h"
 
 static const char *TAG = "mode_tasks";
 
@@ -68,12 +69,11 @@ static QueueHandle_t       s_q;
 static SemaphoreHandle_t   s_browse_lock;   // chrani s_hold
 static SemaphoreHandle_t   s_ack_sem;       // binarni, browse -> sleep_task
 static browse_hold_t       s_hold;
-static volatile app_mode_t s_mode_req;      // posledni SET_MODE (32bit zapis)
 static volatile bool       s_browsing;
 static volatile bool       s_info;
 
 // Jen mode_tasks task
-static app_mode_t      s_mode;
+static rec_type_t      s_type;             // whose recordings the list shows
 static nav_state_t     s_nav;              // commitnuty = na displeji
 static struct {
     bool         valid;
@@ -149,11 +149,6 @@ static bool park_if_held(uint32_t *carry)
 
 // ---------------- akce ----------------
 
-static const char *mode_prefix(void)
-{
-    return s_mode == APP_MODE_TASKS ? "task_" : "rec_";
-}
-
 static ui_item_state_t map_state(job_ui_state_t s)
 {
     switch (s) {
@@ -182,8 +177,12 @@ static ex_res_t act_list(nav_state_t *c, bool reload)
             return EX_STOP;
         }
         int64_t t0 = esp_timer_get_time();
-        s_item_count = svc_jobs_list(mode_prefix(), s_items, BROWSE_LIST_CAP);   // MIMO lock
-        ESP_LOGI(TAG, "list %s: %d polozek za %lld ms, stack hwm %u B", mode_prefix(),
+        int n = svc_jobs_list(s_type.id, s_items, BROWSE_LIST_CAP, should_stop);   // MIMO lock
+        s_item_count = (n > 0) ? n : 0;
+        if (n < 0) {
+            return EX_STOP;
+        }
+        ESP_LOGI(TAG, "list %s: %d polozek za %lld ms, stack hwm %u B", s_type.name,
                  s_item_count, (long long)((esp_timer_get_time() - t0) / 1000),
                  (unsigned)uxTaskGetStackHighWaterMark(NULL));
         if (should_stop()) {
@@ -209,7 +208,7 @@ static ex_res_t act_list(nav_state_t *c, bool reload)
         browse_fmt_date(it->date, s_rows[i].date, sizeof(s_rows[i].date));
     }
     RENDER_TRY(ui_show_browse_list(s_rows, cnt, c->list_sel - c->list_first, s_item_count,
-                                   c->list_first, s_mode == APP_MODE_MEETING));
+                                   c->list_first, s_type.name));
     return EX_OK;
 }
 
@@ -557,10 +556,10 @@ static void task_main(void *arg)
         }
         // 3) SET_MODE (titulek vzdy, seznam dle matice)
         if (bits & NB_SET_MODE) {
-            s_mode = s_mode_req;
+            s_type = svc_types_current();
             xQueueReset(s_q);   // kliky pred B-double jsou zastarale (stary rezim)
             for (int t = 0; t < RENDER_TRIES; t++) {
-                if (ui_set_mode_label(s_mode == APP_MODE_TASKS ? "UKOLY" : "MEETING")) {
+                if (ui_set_mode_label(s_type.name)) {
                     break;
                 }
                 vTaskDelay(pdMS_TO_TICKS(RENDER_RETRY_MS));
@@ -599,10 +598,9 @@ static void task_main(void *arg)
 
 // ---------------- verejne API ----------------
 
-esp_err_t mode_tasks_init(app_mode_t initial_mode)
+esp_err_t mode_tasks_init(void)
 {
-    s_mode = initial_mode;
-    s_mode_req = initial_mode;
+    s_type = svc_types_current();
     memset(&s_nav, 0, sizeof(s_nav));   // NAV_HOME
     s_q = xQueueCreate(QUEUE_DEPTH, sizeof(btn_msg_t));
     s_browse_lock = xSemaphoreCreateMutex();
@@ -633,12 +631,11 @@ bool mode_tasks_post(hal_btn_t btn, hal_btn_evt_t evt)
     return true;
 }
 
-bool mode_tasks_set_mode(app_mode_t mode)
+bool mode_tasks_type_changed(void)
 {
     if (s_task == NULL) {
         return false;
     }
-    s_mode_req = mode;
     xTaskNotify(s_task, NB_SET_MODE, eSetBits);
     return true;
 }

@@ -28,7 +28,7 @@ void ui_set_status(bool connected, bool portal, const char *ip,
 // Indikace nahravani (zobrazi "REC m:ss"; recording=false skryje).
 void ui_show_recording(bool recording, uint32_t seconds);
 
-// Stavovy text uprostred (napr. "UPLOAD", "PREPIS", "HOTOVO"). "" skryje.
+// Status text in the middle (e.g. "ODESILAM", "PREPIS", "HOTOVO"). "" hides it.
 void ui_set_activity(const char *text);
 
 // Ukazatel mikrofonu pod casem nahravani (dBFS, -60..0): vypln = aktualni
@@ -45,8 +45,7 @@ bool ui_set_notice(const char *text);
 // Pocet nahravek cekajicich na prepis (fronta). 0 skryje.
 void ui_set_pending(int n);
 
-// Titulek aktualniho rezimu (napr. "MEETING"/"UKOLY"). Volat pri bootu a po
-// kazdem uspesnem prepnuti rezimu (B-double, viz main.c).
+// Selected recording type on the home screen; a long name ends with dots.
 // Vraci true = zapsano, false = timeout locku / UI neinicializovano.
 bool ui_set_mode_label(const char *txt);
 
@@ -75,10 +74,10 @@ bool ui_home_show(void);
 bool ui_show_menu(const char *const *items, int count, int selected);
 // Okno seznamu: rows[0..count) (count <= UI_LIST_ROWS), kurzor selected_in_window,
 // total = pocet nactenych polozek, first_index = index prvniho radku okna.
-// count == 0 -> hlaska "Zadne nahravky".
+// count == 0 -> hlaska "Zadne nahravky". title = type of the recordings.
 bool ui_show_browse_list(const ui_row_t *rows, int count, int selected_in_window,
-                         int total, int first_index, bool is_meeting);
-// Detail: nova stranka (NUL-terminovana) vzdy od vrchu; [PROC] kdyz worker_busy.
+                         int total, int first_index, const char *title);
+// Detail: new page (NUL-terminated), always from the top; [PRACUJE] when worker_busy.
 bool ui_browse_detail_show_page(const char *title, ui_item_state_t state, bool worker_busy,
                                 const char *page);
 // Detail bez textu prepisu (PENDING/ERROR/chyba cteni/prazdny).

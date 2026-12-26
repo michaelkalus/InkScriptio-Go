@@ -1,13 +1,13 @@
 // ai-noter-device - firmware main
 //
 // Inicializuje HAL vrstvu (displej/LVGL, I2C, tlacitka, IMU, baterie, SD, audio,
-// WiFi), spusti status/rec tasky a rezimy MEETING/UKOLY (prepinani B-double).
+// WiFi), spusti status/rec tasky a prepinani typu nahravek (B-double, svc_types).
 // Browse UI (menu, seznam, detail) obsluhuje task v mode_tasks.
 //
 // Ovladani (Phase 0 test):
-//   - dlouhy stisk A (PWR)  = start/stop nahravky (rezim urcuje rec_/task_)
+//   - dlouhy stisk A (PWR)  = start/stop nahravky (zvoleneho typu)
 //   - dlouhy stisk B (PLUS) = deep sleep (probuzeni PWR)
-//   - dvojklik B            = prepnuti MEETING/UKOLY
+//   - dvojklik B            = dalsi typ nahravky
 //   - klik A / klik B / dvojklik A = browse (menu, seznam, detail; A-double domu)
 //
 // Viz roadmap.md a documentation.md.
@@ -27,7 +27,6 @@
 #include "esp_system.h"
 #include "nvs.h"
 
-#include "app_mode.h"
 #include "mode_tasks.h"
 #include "hal_display.h"
 #include "hal_i2c.h"
@@ -40,6 +39,7 @@
 #include "svc_inkscriptio.h"
 #include "svc_jobs.h"
 #include "svc_store.h"
+#include "svc_types.h"
 #include "svc_portal.h"
 #include "fs_replace.h"
 #include "svc_tasksync.h"
@@ -69,7 +69,7 @@ static bool s_restart_pending = false;        // web portal si zarezervoval rest
 static bool s_media_busy = false;             // the portal reads a WAV (under s_rec_lock)
 static int64_t s_media_ban_us = 0;            // when recording, sleep or restart last went first
 static uint32_t s_rec_gen = 0;                // generace nahravky; ++ pri kazdem startu (guard proti clobberu, kolo 5)
-static app_mode_t s_mode = APP_MODE_MEETING;   // nacteno z NVS v app_main; cteno rec_task (Task 8)
+static rec_type_t s_rec_type;                 // type selected when the recording was started (pod s_rec_lock)
 
 static volatile bool s_card_bad = false;      // SD karta chybi / nejde cist -> nenahravat
 static volatile bool s_btn_noise = false;     // stisk tlacitka pri nahravani - nehodnotit jeho zvuk
@@ -112,6 +112,33 @@ static void note_activity(void)
     s_activity_s = uptime_s();
 }
 
+// Ignored while recording, finishing a recording, going to sleep or restarting.
+// The check and the change share s_rec_lock with the start of a recording, so a
+// recording always gets the type that was on the display.
+static void next_type(void)
+{
+    if (s_rec_lock == NULL || svc_types_cfg()->n < 2) {
+        return;
+    }
+    xSemaphoreTake(s_rec_lock, portMAX_DELAY);
+    bool allowed = !s_recording && !s_rec_busy && !s_sleep_committed && !s_restart_pending;
+    bool ok = allowed && svc_types_next();
+    xSemaphoreGive(s_rec_lock);
+    if (!allowed) {
+        return;
+    }
+    if (!ok) {
+        ui_set_activity("CHYBA TYPU");
+        return;
+    }
+    const rec_type_t type = svc_types_current();
+    // The browse task updates the title and the list (no UI from the callback).
+    if (!mode_tasks_type_changed()) {
+        ui_set_mode_label(type.name);           // browse is not running
+    }
+    ESP_LOGI(TAG, "type -> %u (%s)", type.id, type.name);
+}
+
 static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
 {
     (void)ctx;
@@ -152,6 +179,7 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
                     s_rec_busy = true;      // drzi se, dokud rec_task nedokonci uklid
                     s_rec_gen++;            // nova generace (guard proti clobberu ze stare rec_task)
                     s_media_ban_us = esp_timer_get_time();
+                    s_rec_type = svc_types_current();
                     start = true;
                 } else {
                     refused = true;         // zarizeni usina -> start ignoruj (log az po unlocku)
@@ -178,29 +206,9 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
         }
         return;
     }
-    // Dvojklik B = prepnuti rezimu MEETING/UKOLY. Commit do NVS PRED zmenou
-    // RAM/UI (fail-safe) - pri selhani NVS zustane puvodni rezim + chybova
-    // indikace, aby RAM/UI/NVS nikdy nebyly nekonzistentni. Ignorovano behem
-    // nahravani (nemenit rezim uprostred nahravky).
-    if (btn == HAL_BTN_B && evt == HAL_BTN_EVT_DOUBLE && !s_recording) {
-        app_mode_t next = (s_mode == APP_MODE_TASKS) ? APP_MODE_MEETING : APP_MODE_TASKS;
-        nvs_handle_t h;
-        bool ok = false;
-        if (nvs_open("ainoter", NVS_READWRITE, &h) == ESP_OK) {
-            ok = (nvs_set_u8(h, "mode", (uint8_t)next) == ESP_OK) && (nvs_commit(h) == ESP_OK);
-            nvs_close(h);
-        }
-        if (ok) {
-            s_mode = next;                       // RAM/UI az po uspesnem commitu
-            // Titulek + pripadny seznam aktualizuje browse task (zadne UI z callbacku).
-            if (!mode_tasks_set_mode(next)) {
-                ui_set_mode_label(next == APP_MODE_TASKS ? "UKOLY" : "MEETING");   // browse nebezi
-            }
-            ESP_LOGI(TAG, "mode -> %s", next == APP_MODE_TASKS ? "UKOLY" : "MEETING");
-        } else {
-            ESP_LOGE(TAG, "mode: nvs commit selhal - rezim nezmenen");
-            ui_set_activity("MODE ERR");         // nebo obdobna UI indikace
-        }
+    // Double click B = next recording type.
+    if (btn == HAL_BTN_B && evt == HAL_BTN_EVT_DOUBLE) {
+        next_type();
         return;
     }
     // A-click, B-click, A-double -> browse navigace (jen zaradi do fronty, T5b).
@@ -251,6 +259,17 @@ static float read_mic_gain(void)
         fclose(f);
     }
     return g;
+}
+
+// Should the default type Meeting keep its audio on the server? Follows what
+// server.txt says now; when it cannot be read, the audio is not kept.
+static bool meeting_keeps_audio(void)
+{
+    svc_inkscriptio_cfg_t *cfg = calloc(1, sizeof(*cfg));
+    esp_err_t r = (cfg != NULL) ? svc_inkscriptio_load_cfg(cfg) : ESP_ERR_NO_MEM;
+    bool keep = (r == ESP_OK) ? !cfg->delete_after : svc_wifi_portal_server_missing();
+    free(cfg);
+    return keep;
 }
 
 // Casove limity z /sdcard/device.txt; chybejici nebo neplatne = vychozi.
@@ -323,7 +342,7 @@ static bool rec_snapshot(uint32_t *gen)
 static void sleep_abort(bool automatic)
 {
     if (!automatic) {
-        ui_set_activity("BUSY");
+        ui_set_activity("ZARIZENI PRACUJE");
     }
     xSemaphoreTake(s_rec_lock, portMAX_DELAY);
     s_sleep_committed = false;
@@ -550,16 +569,19 @@ static void rec_task(void *arg)
     while (true) {
         ulTaskNotifyTake(pdTRUE, portMAX_DELAY);   // ceka na start (s_recording=true)
         uint32_t my_gen;
+        rec_type_t type;
         if (s_rec_lock != NULL) {
             xSemaphoreTake(s_rec_lock, portMAX_DELAY);
             my_gen = s_rec_gen;
+            type = s_rec_type;
             xSemaphoreGive(s_rec_lock);
         } else {
             my_gen = s_rec_gen;
+            type = s_rec_type;
         }
-        // Zachyt rezim v okamziku startu (B-double je pri nahravani ignorovan,
-        // takze rezim se behem nahravani nemeni).
-        const char *prefix = (s_mode == APP_MODE_TASKS) ? "task_" : "rec_";
+        // Every type records as rec_NNNN, the type itself goes to the .inf.
+        // (task_NNNN exist only from older firmware.)
+        static const char prefix[] = "rec_";
         int idx = svc_jobs_next_index(prefix);   // durable NVS commit per nahravku
         if (idx < 1) {                            // -1 = preteceni/nvs chyba, -2 = karta
             ESP_LOGE(TAG, "nelze zalozit nahravku (%s) - index/nvs/karta (%d)", prefix, idx);
@@ -577,8 +599,7 @@ static void rec_task(void *arg)
                   svc_store_sibling_state(name, STORE_PART) == STORE_ABSENT;
         if (ok) {
             svc_jobs_set_active(path);   // worker tento soubor preskoci (nahrava se)
-            svc_jobs_recording_begin(name);
-            ok = svc_recorder_start(path) == ESP_OK;
+            ok = svc_jobs_recording_begin(name, &type) && svc_recorder_start(path) == ESP_OK;
         } else {
             ESP_LOGE(TAG, "%s: soubor uz existuje nebo karta nejde cist", name);
         }
@@ -770,19 +791,6 @@ void app_main(void)
         svc_wifi_device_pass_init();
     }
 
-    // Rezim (MEETING/UKOLY) - perzistentni v NVS, vychozi MEETING (chybejici
-    // klic i hodnota 0). Prepnuti dvojklikem B - viz on_button().
-    if (nvs_ok) {
-        uint8_t m = 0;
-        nvs_handle_t h;
-        if (nvs_open("ainoter", NVS_READONLY, &h) == ESP_OK) {
-            nvs_get_u8(h, "mode", &m);   // chyba (napr. chybejici klic) -> m zustane 0
-            nvs_close(h);
-        }
-        s_mode = (app_mode_t)(m ? APP_MODE_TASKS : APP_MODE_MEETING);
-    }
-    ESP_LOGI(TAG, "mode=%s", s_mode == APP_MODE_TASKS ? "UKOLY" : "MEETING");
-
     // Panel bring-up (podsvit az po ui_init, aby nesviti sum z GRAM)
     ESP_ERROR_CHECK(hal_display_init());
 
@@ -808,6 +816,9 @@ void app_main(void)
         ESP_LOGW(TAG, "v koreni karty je %d starsich souboru - presun: tools/sd-presun.sh", root_files);
     }
 
+    // Recording types; needs the highest recording number from svc_store_boot.
+    svc_types_boot(meeting_keeps_audio());
+
     // Nahravky prerusene vypadkem napajeni - pred startem fronty a nahravani.
     char rec_dir[STORE_PATH_MAX];
     snprintf(rec_dir, sizeof(rec_dir), "%s/%s", HAL_STORAGE_MOUNT_POINT, store_dir(STORE_PART));
@@ -821,14 +832,14 @@ void app_main(void)
     if (!ui_ok) {
         ESP_LOGE(TAG, "ui_init failed");
     }
-    ui_set_mode_label(s_mode == APP_MODE_TASKS ? "UKOLY" : "MEETING");
+    ui_set_mode_label(svc_types_current().name);
     svc_screen_init(s_limits[LIMIT_REC_SCREEN], s_limits[LIMIT_IDLE_SCREEN]);   // rozsviti displej
     if (!nvs_ok) {
         nvs_failed_halt();   // nevraci se
     }
     svc_batlog_init();
     // Browse UI (T5b) - po ui_init, pred tlacitky. Selhani = jen bez browse.
-    if (ui_ok && mode_tasks_init(s_mode) != ESP_OK) {
+    if (ui_ok && mode_tasks_init() != ESP_OK) {
         ESP_LOGE(TAG, "mode_tasks_init failed - browse vypnuto");
     }
 

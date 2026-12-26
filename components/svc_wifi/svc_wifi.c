@@ -6,6 +6,9 @@
 #include "formenc.h"
 #include "devpass.h"
 #include "server_form.h"
+#include "types_form.h"
+#include "svc_types.h"
+#include "svc_inkscriptio.h"
 #include "fs_replace.h"
 
 #include <string.h>
@@ -501,7 +504,7 @@ static esp_err_t send_401(httpd_req_t *req)
 {
     httpd_resp_set_status(req, "401 Unauthorized");
     httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"InkScriptio Go\"");
-    httpd_resp_sendstr(req, "Auth required");
+    httpd_resp_sendstr(req, "Je potreba se prihlasit.");
     return ESP_OK;
 }
 
@@ -777,7 +780,7 @@ static esp_err_t send_403(httpd_req_t *req, const char *msg)
 bool svc_wifi_portal_guard(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {   // bez hesla -> jen nastaveni WiFi
-        send_403(req, "not available in setup mode");
+        send_403(req, "V rezimu nastaveni WiFi to neni dostupne.");
         return false;
     }
     if (!auth_ok(req)) {
@@ -807,7 +810,7 @@ bool svc_wifi_portal_server_missing(void)
 static esp_err_t settings_get_handler(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        return send_403(req, "not available in setup mode");
+        return send_403(req, "V rezimu nastaveni WiFi to neni dostupne.");
     }
     if (!auth_ok(req)) {
         return send_401(req);
@@ -819,7 +822,8 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
     page_send(&p, "<div class=card>Pripojeno k WiFi <span class=mut>IP: ");
     page_send(&p, ip);
     page_send(&p, "</span><br><a class='btn q' href=/wifi>Zmenit WiFi</a> "
-                  "<a class='btn q' href=/server>Server</a></div>");
+                  "<a class='btn q' href=/server>Server</a> "
+                  "<a class='btn q' href=/types>Typy nahravek</a></div>");
 
     char *cfg = malloc(DEVICE_TXT_MAX + 1);
     int n = (cfg != NULL) ? fs_read_all(DEVICE_TXT, cfg, DEVICE_TXT_MAX + 1) : FS_READ_ERROR;
@@ -1028,7 +1032,7 @@ static const char *settings_apply(const char *body, size_t len)
 static bool form_post_allowed(httpd_req_t *req, esp_err_t *ret)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        *ret = send_403(req, "not available in setup mode");
+        *ret = send_403(req, "V rezimu nastaveni WiFi to neni dostupne.");
         return false;
     }
     if (!auth_ok(req)) {
@@ -1039,13 +1043,13 @@ static bool form_post_allowed(httpd_req_t *req, esp_err_t *ret)
         return false;
     }
     if (!same_origin(req)) {
-        *ret = send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
+        *ret = send_403(req, "Pozadavek odmitnut. Otevrete portal pres IP adresu zarizeni.");
         return false;
     }
     char ctype[48];
     if (hdr_get(req, "Content-Type", ctype, sizeof(ctype)) != ESP_OK ||
         strncasecmp(ctype, "application/x-www-form-urlencoded", 33) != 0) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "form expected");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Neplatny formular.");
         *ret = ESP_FAIL;
         return false;
     }
@@ -1061,7 +1065,7 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
     int total = req->content_len;
     if (total > SETTINGS_BODY_MAX) {
         // Neprecitane telo -> ESP_FAIL zavre spojeni (zadne dopijeni).
-        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "body too long");
+        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Formular je prilis dlouhy.");
         return ESP_FAIL;
     }
     char body[SETTINGS_BODY_MAX + 1];
@@ -1127,7 +1131,7 @@ static const char *server_form_msg(server_form_res_t r)
 static esp_err_t server_get_handler(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        return send_403(req, "not available in setup mode");
+        return send_403(req, "V rezimu nastaveni WiFi to neni dostupne.");
     }
     if (!auth_ok(req)) {
         return send_401(req);
@@ -1290,12 +1294,12 @@ static esp_err_t server_post_handler(httpd_req_t *req)
     }
     size_t total = req->content_len;
     if (total > SERVER_BODY_MAX) {
-        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "body too long");
+        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Formular je prilis dlouhy.");
         return ESP_FAIL;
     }
     char *body = malloc(SERVER_BODY_MAX + 1);
     if (body == NULL) {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Malo pameti, zkuste to znovu.");
         return ESP_FAIL;
     }
     size_t received = 0;
@@ -1323,6 +1327,143 @@ static esp_err_t server_post_handler(httpd_req_t *req)
     return sent;
 }
 
+// ---------------- Recording types (types.txt) ----------------
+
+static const char *types_form_msg(types_form_res_t r)
+{
+    switch (r) {
+    case TYPES_FORM_OK:        return NULL;
+    case TYPES_FORM_NO_CHANGE: return "Nic se nezmenilo, ulozene typy plati dal. "
+                                      "Zarizeni se nerestartuje.";
+    case TYPES_FORM_BAD:       return "Neplatny formular.";
+    case TYPES_FORM_BAD_NAME:  return "Nazev musi mit 1 az 16 znaku: pismena bez diakritiky, "
+                                      "cislice, mezera, - a _.";
+    case TYPES_FORM_DUP_NAME:  return "Dva typy maji stejny nazev.";
+    case TYPES_FORM_EMPTY:     return "Aspon jeden typ musi zustat.";
+    case TYPES_FORM_STALE:     return "Seznam typu se mezitim zmenil. Nactete stranku znovu.";
+    }
+    return "Neznama chyba.";
+}
+
+static esp_err_t types_get_handler(httpd_req_t *req)
+{
+    if (s_state == SVC_WIFI_PROVISIONING) {
+        return send_403(req, "V rezimu nastaveni WiFi to neni dostupne.");
+    }
+    if (!auth_ok(req)) {
+        return send_401(req);
+    }
+    const types_cfg_t *c = svc_types_cfg();
+    page_t p;
+    page_begin_nav(&p, req, "Typy nahravek", PAGE_SETTINGS);
+    page_send(&p, "<p><a href=/settings>&larr; Zpet</a></p>");
+    if (svc_types_damaged()) {
+        page_send(&p, "<div class=card>Seznam typu na SD karte je poskozeny. Plati vychozi "
+                      "typy, ulozenim ho nahradite.</div>");
+    }
+    char line[256];
+    snprintf(line, sizeof(line), "<form method=POST action=/types><input type=hidden name=rev "
+             "value=%08lx>", (unsigned long)types_rev(c));
+    page_send(&p, line);
+    for (int i = 0; i < TYPES_MAX; i++) {
+        const rec_type_t *t = (i < c->n) ? &c->t[i] : NULL;
+        snprintf(line, sizeof(line), "<div class='card row'><input type=hidden name=id%d value=%u>"
+                 "<label for=n%d>%s</label><input id=n%d name=name%d maxlength=16 value=\"",
+                 i, t != NULL ? t->id : 0u, i, t != NULL ? "Nazev" : "Novy typ", i, i);
+        page_send(&p, line);
+        page_send_esc(&p, t != NULL ? t->name : "");
+        snprintf(line, sizeof(line), "\"><label class=c><input type=checkbox name=keep%d value=1%s> "
+                 "Ukladat zvuk na serveru</label>", i, t != NULL && t->keep ? " checked" : "");
+        page_send(&p, line);
+        if (t != NULL) {
+            snprintf(line, sizeof(line), "<label class=c><input type=checkbox name=del%d value=1> "
+                     "Smazat typ</label>", i);
+            page_send(&p, line);
+        }
+        page_send(&p, "</div>");
+    }
+    // Without JavaScript all rows stay visible and the button hidden.
+    snprintf(line, sizeof(line), "<button type=button class=q id=add hidden>+ Pridat typ</button>"
+             "<script>(function(){var r=document.querySelectorAll('.row'),n=%d,"
+             "b=document.getElementById('add');", c->n);
+    page_send(&p, line);
+    page_send(&p, "function s(){r.forEach(function(e,i){e.hidden=i>=n});b.hidden=n>=r.length}"
+                  "b.onclick=function(){n++;s();r[n-1].querySelector('[maxlength]').focus()};s()"
+                  "})()</script>");
+    page_send(&p, svc_inkscriptio_provider() == SVC_PROVIDER_OPENAI
+        ? "<p class=mut>Jiny prepisovac tagy ani mazani nepouziva.</p>"
+        : "<p class=mut>Nazev typu se posila na server jako tag. Bez ukladani se zvuk na "
+          "serveru smaze po uspesnem prepisu.</p>");
+    page_send(&p, "<p class=mut>Zvuk na SD karte zustava vzdy. Zmena plati pro nove nahravky. "
+                  "Smazani typu nesmaze zadnou nahravku, "
+                  "jen uz nebude v seznamu na displeji. V portalu ji najdete pod Ostatni.</p>"
+                  "<button>Ulozit a restartovat</button></form>");
+    return page_end(&p);
+}
+
+// NULL = saved, else the text of the error (nothing has changed).
+static const char *types_apply(const char *body, size_t len)
+{
+    types_cfg_t c;
+    types_form_res_t r = types_form_apply(svc_types_cfg(), body, len, &c);
+    if (r == TYPES_FORM_NO_CHANGE && svc_types_damaged()) {
+        r = TYPES_FORM_OK;      // replaces the damaged file
+    }
+    if (r != TYPES_FORM_OK) {
+        return types_form_msg(r);
+    }
+    if (!gate_acquire()) {
+        return "Zarizeni prave nahrava nebo odesila. Zkuste to za chvili.";
+    }
+    if (!svc_types_save(&c)) {
+        gate_release();
+        return "Zapis na SD kartu selhal. Nastaveni se nezmenilo.";
+    }
+    ESP_LOGI(TAG, "types: saved, restart");
+    return NULL;
+}
+
+static esp_err_t types_post_handler(httpd_req_t *req)
+{
+    esp_err_t ret;
+    if (!form_post_allowed(req, &ret)) {
+        return ret;
+    }
+    size_t total = req->content_len;
+    if (total > TYPES_BODY_MAX) {
+        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Formular je prilis dlouhy.");
+        return ESP_FAIL;
+    }
+    char *body = malloc(TYPES_BODY_MAX + 1);
+    if (body == NULL) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Malo pameti, zkuste to znovu.");
+        return ESP_FAIL;
+    }
+    size_t received = 0;
+    while (received < total) {
+        int r = httpd_req_recv(req, body + received, total - received);
+        if (r <= 0) {
+            free(body);
+            return ESP_FAIL;
+        }
+        received += (size_t)r;
+    }
+    body[received] = '\0';
+    const char *err = types_apply(body, received);
+    free(body);
+    if (err != NULL) {
+        page_t p;
+        page_begin_nav(&p, req, "Typy nahravek", PAGE_SETTINGS);
+        page_send(&p, "<div class=card>");
+        page_send(&p, err);     // constant
+        page_send(&p, "</div><p><a href=/types>&larr; Zpet</a></p>");
+        return page_end(&p);
+    }
+    esp_err_t sent = send_message_page(req, "Ulozeno. Zarizeni se restartuje...");
+    schedule_restart();
+    return sent;
+}
+
 static esp_err_t save_post_handler(httpd_req_t *req)
 {
     // V rezimu nastaveni (AP) bez hesla. V beznem rezimu jen prihlaseny uzivatel
@@ -1336,7 +1477,7 @@ static esp_err_t save_post_handler(httpd_req_t *req)
             return ESP_FAIL;
         }
         if (!same_origin(req)) {
-            return send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
+            return send_403(req, "Pozadavek odmitnut. Otevrete portal pres IP adresu zarizeni.");
         }
     }
     // 640 B: SSID(32) + heslo(64) po URL-encode (%xx = 3 B/znak) se do 255 nevejde.
@@ -1345,7 +1486,7 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     if (total >= (int)sizeof(buf)) {
         // Delsi telo by se parsovalo jen zcasti (pole za hranici by vypadalo jako
         // chybejici). Platny formular se sem vejde vzdy.
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too long");
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Formular je prilis dlouhy.");
         return ESP_FAIL;
     }
     int cap = (total < (int)sizeof(buf) - 1) ? total : (int)sizeof(buf) - 1;
@@ -1424,13 +1565,13 @@ static esp_err_t save_post_handler(httpd_req_t *req)
 static esp_err_t reconfig_post_handler(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        return send_403(req, "not available in setup mode");
+        return send_403(req, "V rezimu nastaveni WiFi to neni dostupne.");
     }
     if (!auth_ok(req)) {
         return send_401(req);
     }
     if (!same_origin(req)) {
-        return send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
+        return send_403(req, "Pozadavek odmitnut. Otevrete portal pres IP adresu zarizeni.");
     }
     if (!gate_acquire()) {
         return send_message_page(req, "Zarizeni prave nahrava nebo odesila. "
@@ -1486,7 +1627,7 @@ static esp_err_t captive_404_handler(httpd_req_t *req, httpd_err_code_t err)
 {
     (void)err;
     if (s_state != SVC_WIFI_PROVISIONING) {
-        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "not found");
+        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Stranka neexistuje.");
     }
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
@@ -1548,7 +1689,7 @@ static void start_httpd(void)
         return;
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 16;
+    cfg.max_uri_handlers = 24;
     // Sockets are shared with uploads, DNS, time and the audio server (see
     // CONFIG_LWIP_MAX_SOCKETS); an idle browser connection gives way to a new one.
     cfg.max_open_sockets = 4;
@@ -1568,6 +1709,8 @@ static void start_httpd(void)
         { .uri = "/wifi",     .method = HTTP_GET,  .handler = wifi_get_handler },
         { .uri = "/server",   .method = HTTP_GET,  .handler = server_get_handler },
         { .uri = "/server",   .method = HTTP_POST, .handler = server_post_handler },
+        { .uri = "/types",    .method = HTTP_GET,  .handler = types_get_handler },
+        { .uri = "/types",    .method = HTTP_POST, .handler = types_post_handler },
     };
     esp_err_t err = ESP_OK;
     for (size_t i = 0; err == ESP_OK && i < sizeof(all) / sizeof(all[0]); i++) {

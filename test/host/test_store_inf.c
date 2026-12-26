@@ -10,6 +10,13 @@ static int s_fail = 0;
 
 int main(void)
 {
+    // a key whose value does not fit is still there
+    static const char two[] = "v=1\ntag=Todo\nempty=\n";
+    CHECK(store_inf_has(two, sizeof(two) - 1, "tag"));
+    CHECK(store_inf_has(two, sizeof(two) - 1, "empty"));
+    CHECK(!store_inf_has(two, sizeof(two) - 1, "ta"));
+    CHECK(!store_inf_has(two, sizeof(two) - 1, "type"));
+
     char b[STORE_INF_MAX + 1] = "";
     char v[80];
 

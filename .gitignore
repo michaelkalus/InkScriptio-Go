@@ -58,3 +58,6 @@ CLAUDE.md
 /test/host/test_http_range
 /test/host/test_rec_ticket
 /test/host/test_server_form
+/test/host/test_types_cfg
+/test/host/test_types_policy
+/test/host/test_types_form

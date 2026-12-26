@@ -380,6 +380,28 @@ store_inf_status_t svc_store_inf_get(const char *wav_name, const char *key,
     return st;
 }
 
+store_inf_status_t svc_store_inf_get_many(const char *wav_name,
+                                          const store_inf_field_t *f, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        f[i].out[0] = '\0';
+    }
+    char p[STORE_PATH_MAX];
+    if (!svc_store_sibling_path(wav_name, STORE_INF, p, sizeof(p)) || !lock()) {
+        return STORE_INF_IO_ERROR;
+    }
+    size_t len;
+    store_inf_status_t st = inf_load(p, &len);
+    for (size_t i = 0; st == STORE_INF_OK && i < n; i++) {
+        if (!store_inf_get(s_inf, len, f[i].key, f[i].out, f[i].cap) &&
+            store_inf_has(s_inf, len, f[i].key)) {
+            strlcpy(f[i].out, "?", f[i].cap);
+        }
+    }
+    unlock();
+    return st;
+}
+
 bool svc_store_inf_set(const char *wav_name, const char *const kv[][2], size_t n)
 {
     char p[STORE_PATH_MAX];
