@@ -322,6 +322,10 @@ msgid "LOW BATTERY"
 msgstr "SLABÁ BATERIE"
 
 #: components/svc_wifi/svc_wifi.c
+msgid "Language"
+msgstr "Jazyk"
+
+#: components/svc_wifi/svc_wifi.c
 msgid "Left-handed (default)"
 msgstr "Levák (výchozí)"
 

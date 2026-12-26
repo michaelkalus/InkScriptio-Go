@@ -319,6 +319,10 @@ msgid "LOW BATTERY"
 msgstr ""
 
 #: components/svc_wifi/svc_wifi.c
+msgid "Language"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
 msgid "Left-handed (default)"
 msgstr ""
 

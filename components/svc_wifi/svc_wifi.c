@@ -11,6 +11,7 @@
 #include "svc_inkscriptio.h"
 #include "fs_replace.h"
 #include "i18n.h"
+#include "svc_lang.h"
 
 #include <string.h>
 #include <errno.h>
@@ -520,6 +521,7 @@ static const char *msg_long_form(void)   { return _("The form is too long."); }
 static const char *msg_no_memory(void)   { return _("Not enough memory, try again."); }
 static const char *msg_busy(void)        { return _("The device is recording or uploading. Try again in a moment."); }
 static const char *msg_card_write(void)  { return _("Writing to the SD card failed. The settings have not changed."); }
+static const char *msg_nvs_write(void)   { return _("Saving to the device memory failed. Try again."); }
 static const char *msg_saved(void)       { return _("Saved. The device is restarting..."); }
 
 static void send_back(page_t *p, const char *href)
@@ -623,6 +625,19 @@ static void send_wifi_form(page_t *p)
     page_el(p, "<button>", _("Save and connect"), "</button></form>");
 }
 
+// The other languages, for the first page of setup mode.
+static void send_lang_buttons(page_t *p)
+{
+    page_send(p, "<form class=p method=POST action=/lang>");
+    for (int i = 0; i < i18n_count(); i++) {
+        if (i != i18n_current()) {
+            page_el(p, "<button class=q name=lang value=", i18n_code(i), ">");
+            page_el(p, "", i18n_name(i), "</button>");
+        }
+    }
+    page_send(p, "</form>");
+}
+
 // Root: naskenuje okolni WiFi a nabidne SSID jako seznam (datalist) - uzivatel
 // vybere nebo dopise skryte SSID a zada jen heslo.
 static esp_err_t root_get_handler(httpd_req_t *req)
@@ -641,6 +656,7 @@ static esp_err_t root_get_handler(httpd_req_t *req)
 
     // Provisioning (AP) -> scan okolnich siti + setup formular.
     page_begin(&p, req, "InkScriptio Go - Wi-Fi");
+    send_lang_buttons(&p);
     send_wifi_form(&p);
     return page_end(&p);
 }
@@ -875,8 +891,14 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
     }
     free(cfg);
 
-    page_el(&p, "<form class=card method=POST action=/settings><label for=o>", _("Display orientation"),
-            "</label><select id=o name=orientation><option value=left");
+    page_el(&p, "<form class=card method=POST action=/settings><label for=l>", _("Language"),
+            i18n_current() != 0 ? " / Language" : "");
+    page_send(&p, "</label><select id=l name=lang>");
+    for (int i = 0; i < i18n_count(); i++) {
+        page_el(&p, "<option value=", i18n_code(i), i == i18n_current() ? " selected>" : ">");
+        page_el(&p, "", i18n_name(i), "</option>");
+    }
+    page_el(&p, "</select><label for=o>", _("Display orientation"), "</label><select id=o name=orientation><option value=left");
     page_el(&p, left ? " selected>" : ">", _("Left-handed (default)"), "</option><option value=right");
     page_el(&p, left ? ">" : " selected>", _("Right-handed (turned by 180 degrees)"), "</option></select>");
     page_el(&p, "<label for=g>", _("Microphone gain in dB (empty = no change)"), "</label>"
@@ -913,10 +935,21 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
     return page_end(&p);
 }
 
+static bool lang_exists(const char *code)
+{
+    for (int i = 0; i < i18n_count(); i++) {
+        if (strcmp(code, i18n_code(i)) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // Vysledek zpracovani formulare: NULL = ulozeno, jinak text chyby (nic se nezmenilo).
 static const char *settings_apply(const char *body, size_t len)
 {
-    char orient[8], web[8], conf[4], gain[8], p1[DEVCFG_PASS_MAX + 2], p2[DEVCFG_PASS_MAX + 2];
+    char lang[16], orient[8], web[8], conf[4], gain[8], p1[DEVCFG_PASS_MAX + 2], p2[DEVCFG_PASS_MAX + 2];
+    int r_l = form_field(body, len, "lang", lang, sizeof(lang));
     int r_o = form_field(body, len, "orientation", orient, sizeof(orient));
     int r_w = form_field(body, len, "web_portal", web, sizeof(web));
     int r_c = form_field(body, len, "confirm_off", conf, sizeof(conf));
@@ -939,7 +972,7 @@ static const char *settings_apply(const char *body, size_t len)
         }
         snprintf(limit_txt[i], sizeof(limit_txt[i]), "%d", limits[i]);
     }
-    if (r_o < 0 || !devcfg_valid_orientation(orient) || r_w < 0 || !devcfg_valid_onoff(web) ||
+    if (r_l <= 0 || !lang_exists(lang) || r_o < 0 || !devcfg_valid_orientation(orient) || r_w < 0 || !devcfg_valid_onoff(web) ||
         r_c == FORM_BAD || r_g == FORM_BAD) {
         return msg_bad_form();
     }
@@ -980,6 +1013,8 @@ static const char *settings_apply(const char *body, size_t len)
     // 3) Zmenit jen klice, jejichz ucinna hodnota se lisi (ostatni radky beze zmeny).
     int changes = 0;
     if (err == NULL) {
+        const bool new_lang = strcmp(lang, i18n_code(i18n_current())) != 0;
+        bool lang_on_card = false;
         char v[DEVCFG_LINE_MAX + 4];
         bool left = !devcfg_get(a, (size_t)n, "orientation", v, sizeof(v)) || strcmp(v, "left") == 0;
         bool web_on = !devcfg_get(a, (size_t)n, "web_portal", v, sizeof(v)) || strcmp(v, "off") != 0;
@@ -991,9 +1026,12 @@ static const char *settings_apply(const char *body, size_t len)
         if (web_on && !want_web && !(r_c > 0 && strcmp(conf, "1") == 0)) {
             err = _("Tick the box to confirm turning the portal off.");
         }
-        const char *keys[4 + LIMIT_COUNT];
-        const char *vals[4 + LIMIT_COUNT];
+        const char *keys[5 + LIMIT_COUNT];
+        const char *vals[5 + LIMIT_COUNT];
         if (err == NULL) {
+            // The card decides about the language when it is there, otherwise NVS.
+            lang_on_card = devcfg_get(a, (size_t)n, SVC_LANG_KEY, v, sizeof(v));
+            if (new_lang && lang_on_card) { keys[changes] = SVC_LANG_KEY; vals[changes++] = lang; }
             if (left != want_left) { keys[changes] = "orientation"; vals[changes++] = orient; }
             if (web_on != want_web) { keys[changes] = "web_portal"; vals[changes++] = web; }
             if (r_g > 0 && !gain_same) { keys[changes] = "mic_gain"; vals[changes++] = gain; }
@@ -1004,7 +1042,7 @@ static const char *settings_apply(const char *body, size_t len)
                     vals[changes++] = limit_txt[i];
                 }
             }
-            if (changes == 0) {
+            if (changes == 0 && !new_lang) {
                 err = _("Nothing has changed.");
             }
         }
@@ -1018,15 +1056,25 @@ static const char *settings_apply(const char *body, size_t len)
             }
             char *t = src; src = dst; dst = t;
         }
+        const bool lang_nvs_first = err == NULL && new_lang && !lang_on_card;
+        if (lang_nvs_first && !svc_lang_store(lang)) {
+            err = msg_nvs_write();
+        }
         // 4) Zapis s obnovou po vypadku (viz fs_replace.h).
-        if (err == NULL) {
+        if (err == NULL && changes > 0) {
             fs_replace_result_t r = fs_replace_commit(DEVICE_TXT, src, (size_t)n);
             if (r == FS_REPLACE_FAILED) {
                 err = msg_card_write();
+                if (lang_nvs_first) {
+                    svc_lang_store(i18n_code(i18n_current()));      // nothing has changed
+                }
             } else if (r == FS_REPLACE_PENDING) {
                 // Zmena je potvrzena v logu; dokonci ji obnova pri startu.
                 ESP_LOGW(TAG, "settings: prepis device.txt selhal, dokonci se po restartu");
             }
+        }
+        if (err == NULL && new_lang && lang_on_card) {
+            svc_lang_store(lang);   // for the day the card is not there; it logs a failure
         }
     }
     free(a);
@@ -1065,6 +1113,77 @@ static bool form_post_allowed(httpd_req_t *req, esp_err_t *ret)
         return false;
     }
     return true;
+}
+
+// Stores the language chosen in setup mode, NULL = stored. Same order as in
+// settings_apply: a key on the card decides, otherwise NVS.
+static const char *lang_save(const char *code)
+{
+    char v[DEVCFG_LINE_MAX + 4];
+    char *a = malloc(2 * (DEVICE_TXT_MAX + 1));
+    if (a == NULL) {
+        return msg_no_memory();
+    }
+    char *b = a + DEVICE_TXT_MAX + 1;
+    const char *err = NULL;
+    bool on_card = false;
+    int n = fs_replace_recover(DEVICE_TXT) ? fs_read_all(DEVICE_TXT, a, DEVICE_TXT_MAX + 1) : FS_READ_ERROR;
+    if (n == FS_READ_ERROR) {
+        err = _("The portal cannot change device.txt. Edit it on the SD card.");
+    } else if (n > 0 && devcfg_get(a, (size_t)n, SVC_LANG_KEY, v, sizeof(v))) {
+        on_card = true;
+        int m = devcfg_editable(a, (size_t)n)
+                    ? devcfg_set(a, (size_t)n, SVC_LANG_KEY, code, b, DEVICE_TXT_MAX + 1) : -1;
+        if (m < 0) {
+            err = _("The portal cannot change device.txt. Edit it on the SD card.");
+        } else if (fs_replace_commit(DEVICE_TXT, b, (size_t)m) == FS_REPLACE_FAILED) {
+            err = msg_card_write();
+        }
+    }
+    free(a);
+    if (err == NULL && !svc_lang_store(code) && !on_card) {
+        err = msg_nvs_write();
+    }
+    return err;
+}
+
+// Setup mode has no password: only from its own page, and only for a known language.
+static esp_err_t lang_post_handler(httpd_req_t *req)
+{
+    if (s_state != SVC_WIFI_PROVISIONING) {
+        return page_error(req, "404 Not Found", _("The page does not exist."));
+    }
+    if (!same_origin(req)) {
+        return send_403(req, msg_origin());
+    }
+    char body[64], ctype[48], code[16];
+    size_t total = req->content_len, got = 0;
+    if (total >= sizeof(body) ||
+        hdr_get(req, "Content-Type", ctype, sizeof(ctype)) != ESP_OK ||
+        strncasecmp(ctype, "application/x-www-form-urlencoded", 33) != 0) {
+        return page_error(req, "400 Bad Request", msg_bad_form());
+    }
+    while (got < total) {
+        int r = httpd_req_recv(req, body + got, total - got);
+        if (r <= 0) {
+            return ESP_FAIL;
+        }
+        got += (size_t)r;
+    }
+    if (!form_valid(body, got) || form_field(body, got, "lang", code, sizeof(code)) <= 0 ||
+        !lang_exists(code)) {
+        return page_error(req, "400 Bad Request", msg_bad_form());
+    }
+    svc_wifi_portal_used();
+    const char *err = lang_save(code);
+    if (err != NULL) {
+        return send_message_page(req, err, "/");
+    }
+    i18n_select(code);      // the display follows within seconds
+    ESP_LOGI(TAG, "language %s", code);
+    httpd_resp_set_status(req, "303 See Other");
+    httpd_resp_set_hdr(req, "Location", "/");
+    return httpd_resp_sendstr(req, "");
 }
 
 static esp_err_t settings_post_handler(httpd_req_t *req)
@@ -1539,7 +1658,7 @@ static esp_err_t save_post_handler(httpd_req_t *req)
         gate_release();
         // Neresetuj - jinak by uzivatel skoncil v nekonecne provisioning smycce.
         ESP_LOGE(TAG, "creds_save failed: %s", esp_err_to_name(err));
-        return send_message_page(req, _("Saving to the device memory failed. Try again."), "/");
+        return send_message_page(req, msg_nvs_write(), "/");
     }
     ESP_LOGI(TAG, "credentials saved for '%s', restarting", ssid);
     // Restart se planuje i kdyz odeslani stranky selze (credentials uz jsou ulozene).
@@ -1691,6 +1810,7 @@ static void start_httpd(void)
     static const httpd_uri_t all[] = {
         { .uri = "/",         .method = HTTP_GET,  .handler = root_get_handler },
         { .uri = "/save",     .method = HTTP_POST, .handler = save_post_handler },
+        { .uri = "/lang",     .method = HTTP_POST, .handler = lang_post_handler },
         { .uri = "/reconfig", .method = HTTP_POST, .handler = reconfig_post_handler },
         { .uri = "/settings", .method = HTTP_GET,  .handler = settings_get_handler },
         { .uri = "/settings", .method = HTTP_POST, .handler = settings_post_handler },
