@@ -101,6 +101,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_types_policy
 	./test_types_form
 	bash ./test_sd_presun.sh
+	python3 test_i18n_tool.py
 
 test_job_index: $(JOBIDX_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(JOBIDX_SRC)
