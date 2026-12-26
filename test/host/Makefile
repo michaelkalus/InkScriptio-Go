@@ -55,8 +55,10 @@ TYPES_INC = -I../../components/svc_types/include
 TCFG_SRC = ../../components/svc_types/types_cfg.c test_types_cfg.c
 TFORM_SRC = ../../components/svc_wifi/types_form.c ../../components/svc_wifi/formenc.c ../../components/svc_types/types_cfg.c ../../components/svc_fsutil/fnv1a.c test_types_form.c
 TPOL_SRC = ../../components/svc_types/types_policy.c ../../components/svc_types/types_cfg.c test_types_policy.c
+I18N_INC = -I../../components/i18n -I../../components/i18n/include
+I18N_SRC = ../../components/i18n/i18n.c test_i18n.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_auto_sleep test_dev_limits test_batlog_core test_wav_rescue test_batt_guard test_batt_pct test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease test_del_policy test_rec_text test_rec_catalog test_http_range test_rec_ticket test_server_form test_types_cfg test_types_policy test_types_form
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_auto_sleep test_dev_limits test_batlog_core test_wav_rescue test_batt_guard test_batt_pct test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease test_del_policy test_rec_text test_rec_catalog test_http_range test_rec_ticket test_server_form test_types_cfg test_types_policy test_types_form test_i18n
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -101,7 +103,9 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_types_policy
 	./test_types_form
 	bash ./test_sd_presun.sh
+	./test_i18n
 	python3 test_i18n_tool.py
+	python3 ../../tools/i18n.py check --complete cs
 
 test_job_index: $(JOBIDX_SRC)
 	$(CC) $(CFLAGS) $(INC) -o $@ $(JOBIDX_SRC)
@@ -223,5 +227,8 @@ test_types_form: $(TFORM_SRC)
 test_types_policy: $(TPOL_SRC)
 	$(CC) $(CFLAGS) $(TYPES_INC) -o $@ $(TPOL_SRC)
 
+test_i18n: $(I18N_SRC)
+	$(CC) $(CFLAGS) $(I18N_INC) -o $@ $(I18N_SRC)
+
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_auto_sleep test_dev_limits test_batlog_core test_wav_rescue test_batt_guard test_batt_pct test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease test_del_policy test_rec_text test_rec_catalog test_http_range test_rec_ticket test_server_form test_types_cfg test_types_policy test_types_form
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_auto_sleep test_dev_limits test_batlog_core test_wav_rescue test_batt_guard test_batt_pct test_card_watch test_store_name test_store_inf test_mic_level test_devpass test_rec_lease test_del_policy test_rec_text test_rec_catalog test_http_range test_rec_ticket test_server_form test_types_cfg test_types_policy test_types_form test_i18n

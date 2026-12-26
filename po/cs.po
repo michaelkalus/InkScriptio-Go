@@ -1,0 +1,9 @@
+# Czech translation of InkScriptio Go.
+msgid ""
+msgstr ""
+"Project-Id-Version: InkScriptio Go\n"
+"Language: cs\n"
+"X-Language-Name: Čeština\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
