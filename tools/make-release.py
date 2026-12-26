@@ -19,11 +19,14 @@ import sys
 import tempfile
 import zipfile
 
+import i18n
+
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 BOARD = "waveshare-esp32-s3-lcd-1.54"
 DRY_RUN_VERSION = "0.0.0"               # pull requests, never released
 CHIP, CHIP_NAME, FLASH_SIZE = "esp32s3", "ESP32-S3", "16MB"
 NVS_OFFSET, NVS_SIZE = 0x9000, 0x6000   # od prvniho vydani zavazne
+LANG_OFFSET, LANG_SIZE = 0x310000, 0x1000   # fixed too, the installer writes the language there
 SECTOR = 4096                           # zapis maze cele sektory
 FORBIDDEN_MIN = 4
 IMAGE_CHIP_ID, IMAGE_FLASH = 9, 4       # hlavicka obrazu: ESP32-S3, 16 MB
@@ -90,6 +93,8 @@ def check_layout(parts, table):
     rows = partitions(table)
     if [r[2:] for r in rows if r[:2] == (1, 2)] != [(NVS_OFFSET, NVS_SIZE)]:
         raise ReleaseError("oddil NVS neni na zavaznem miste")
+    if [r[2:] for r in rows if r[:2] == (1, 0x40)] != [(LANG_OFFSET, LANG_SIZE)]:
+        raise ReleaseError("oddil LANG neni na zavaznem miste")
     app = next(p for p in parts if p["role"] == "app")
     slot = [r[3] for r in rows if r[:2] == (0, 0) and r[2] == app["offset"]]
     if len(slot) != 1 or app["size"] > slot[0]:
@@ -119,6 +124,15 @@ def load_parts(build):
         parts.append({"role": role, "file": name, "offset": offset,
                       "size": len(data), "sha256": hashlib.sha256(data).hexdigest()})
     return parts, files
+
+
+def languages():
+    """Languages in the firmware, for the choice in the web installer."""
+    try:
+        catalogs = i18n.read_catalogs(i18n.extract(i18n.read_sources()))
+    except i18n.I18nError as e:
+        raise ReleaseError(f"preklady: {e}") from None
+    return [{"code": "en", "name": "English"}] + [{"code": c.code, "name": c.name} for c in catalogs]
 
 
 def check_image(path, version):
@@ -180,7 +194,10 @@ def make_release(a, folder):
     catalog = {
         "schema": 1, "version": a.version, "commit": a.commit, "released": a.released,
         "boards": [{"id": BOARD, "chip": CHIP_NAME, "flashSize": FLASH_SIZE,
-                    "nvs": {"offset": NVS_OFFSET, "size": NVS_SIZE}, "parts": parts}],
+                    "nvs": {"offset": NVS_OFFSET, "size": NVS_SIZE},
+                    "language": {"offset": LANG_OFFSET, "size": LANG_SIZE,
+                                 "languages": languages()},
+                    "parts": parts}],
     }
     with open(os.path.join(folder, "release.json"), "w", encoding="utf-8") as f:
         json.dump(catalog, f, indent=2)
