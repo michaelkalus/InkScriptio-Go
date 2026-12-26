@@ -55,6 +55,8 @@ CLAUDE.md
 /test/host/test_del_policy
 /test/host/test_rec_text
 /test/host/test_rec_catalog
+/test/host/test_http_range
+/test/host/test_rec_ticket
 /test/host/test_server_form
 /test/host/test_types_cfg
 /test/host/test_types_policy

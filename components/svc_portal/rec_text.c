@@ -204,3 +204,13 @@ void rec_date(time_t utc, char *out, size_t cap)
                  (u.tm_year + 1900) % 10000, u.tm_hour % 100, u.tm_min % 100);
     }
 }
+
+void rec_duration(uint32_t wav_size, char *out, size_t cap)
+{
+    unsigned s = wav_size > 44 ? (unsigned)((wav_size - 44) / 32000) : 0;
+    if (s >= 3600) {
+        snprintf(out, cap, "%u:%02u:%02u", s / 3600, s / 60 % 60, s % 60);
+    } else {
+        snprintf(out, cap, "%u:%02u", s / 60, s % 60);
+    }
+}

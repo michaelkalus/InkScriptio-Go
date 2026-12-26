@@ -484,6 +484,16 @@ static bool op_ready(rec_lease_t *t, store_id_t id)
     return rec_lease_claim_ready(t, id);
 }
 
+static bool op_wanted(rec_lease_t *t, store_id_t id)
+{
+    return rec_lease_wanted(t, id);
+}
+
+bool svc_store_use_wanted(const char *wav_name)
+{
+    return lease_do(wav_name, op_wanted);
+}
+
 bool svc_store_use_begin(const char *wav_name)
 {
     return lease_do(wav_name, rec_lease_share);

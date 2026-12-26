@@ -133,8 +133,27 @@ static void test_date(void)
     CHECK(date_is(1798761600, "01.01.2027 01:00"));
 }
 
+static bool dur_is(uint32_t size, const char *want)
+{
+    char d[16];
+    rec_duration(size, d, sizeof(d));
+    return strcmp(d, want) == 0;
+}
+
+// 16 kHz mono 16 bit = 32000 B/s after a 44 B header
+static void test_duration(void)
+{
+    CHECK(dur_is(0, "0:00"));
+    CHECK(dur_is(44, "0:00"));
+    CHECK(dur_is(44 + 32000u * 59, "0:59"));
+    CHECK(dur_is(44 + 32000u * 60 - 1, "0:59"));
+    CHECK(dur_is(44 + 32000u * 95, "1:35"));
+    CHECK(dur_is(44 + 32000u * 3725, "1:02:05"));
+}
+
 int main(void)
 {
+    test_duration();
     test_date();
     test_split();
     test_find();

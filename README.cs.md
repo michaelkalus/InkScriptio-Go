@@ -54,7 +54,7 @@ přepisovací server, který provozujete sami.
 | Přepis | InkScriptio, nebo vlastní server s rozhraním kompatibilním s OpenAI; přepis se uloží vedle nahrávky |
 | Na zařízení | Seznam nahrávek se stavem, čtení přepisu, přepínání typu nahrávky tlačítkem |
 | Typy nahrávek | Až 8 vlastních (na začátku Meeting a Todo); každý se posílá jako tag a určuje, jestli si server po přepisu nechá zvuk. Kopie na SD kartě zůstává vždy |
-| Webový portál | Stažení nahrávek a přepisů, nastavení serveru, WiFi a zařízení; chrání ho heslo, které má každé zařízení jiné |
+| Webový portál | Přehrávání nahrávek v prohlížeči, stažení nahrávek a přepisů, nastavení serveru, WiFi a zařízení; chrání ho heslo, které má každé zařízení jiné |
 | Baterie | Displej při nahrávání i nečinnosti zhasne a zařízení se samo uspí |
 
 Úkoly se nahrávají a přepisují. Odesílání do úkolovníku zatím součástí není.

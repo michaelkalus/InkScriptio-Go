@@ -11,7 +11,10 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
+#include "audio_srv.h"
 #include "formenc.h"
 #include "portal_html.h"
 #include "portal_page.h"
@@ -642,6 +645,45 @@ static void send_retry(page_t *p, const char *wav, const del_view_t *v)
                  "placeny prepis.</p><button class=q>Ziskat prepis znovu</button></form>");
 }
 
+// Player and WAV download. The audio server sends one transfer at a time, so a
+// running download (even from another device) keeps playback waiting silently:
+// the page says so and offers to stop it.
+static void send_player(page_t *p, httpd_req_t *req, const char *wav)
+{
+    char url[AUDIO_URL_MAX], busy[16], line[320];
+    int pct;
+    uint32_t id;
+    if (!audio_srv_url(req, wav, false, url, sizeof(url))) {
+        page_send(p, "<p class=mut>Prehravani ted neni dostupne.</p>");
+        return;
+    }
+    page_send(p, "<audio id=a controls controlslist=nodownload preload=none style='width:100%' src=\"");
+    page_send(p, url);
+    page_send(p, "\"></audio><p id=e class=w hidden></p><script>"
+                 "(function(){var a=document.getElementById('a'),e=document.getElementById('e'),t;"
+                 "function say(s){clearTimeout(t);e.textContent=s;e.hidden=!s}"
+                 "a.onplay=a.onwaiting=function(){clearTimeout(t);t=setTimeout(function(){"
+                 "say('Zvuk se zatim nenacetl. Nactete stranku znovu, ukaze se, jestli se prave "
+                 "neco stahuje.')},3000)};"
+                 "a.onplaying=function(){say('')};a.onpause=function(){clearTimeout(t)};"
+                 "a.onerror=function(){say('Zvuk ted nejde prehrat. Zarizeni mozna prave nahrava, "
+                 "nebo spi (probudite ho tlacitkem PWR). Zkuste to za chvili a nactete stranku znovu.')}})()</script>");
+    if (audio_srv_download(busy, &pct, &id)) {
+        snprintf(line, sizeof(line), "<form method=post action=/audio-stop><p class=w>Prave se "
+                 "stahuje %.*s (%d %%). Prehrat pujde, az to skonci.</p>"
+                 "<input type=hidden name=n value=%.*s><input type=hidden name=s value=%08lx>"
+                 "<button class=q>Zastavit stahovani</button></form>",
+                 base_len(busy), busy, pct, base_len(wav), wav, (unsigned long)id);
+        page_send(p, line);
+    }
+    if (audio_srv_url(req, wav, true, url, sizeof(url))) {
+        page_send(p, "<p class=mut>Behem stahovani zvuku nejde prehravat.</p>"
+                     "<a class='btn q' href=\"");
+        page_send(p, url);
+        page_send(p, "\">Stahnout WAV</a> ");
+    }
+}
+
 static esp_err_t detail_get_handler(httpd_req_t *req)
 {
     if (!svc_wifi_portal_guard(req)) {
@@ -664,11 +706,12 @@ static esp_err_t detail_get_handler(httpd_req_t *req)
         return v.io_error ? error_page(req, "503 Service Unavailable", "SD karta neni dostupna.")
                           : error_page(req, "404 Not Found", "Tahle nahravka v zarizeni uz neni.");
     }
-    char date[24], size[16], line[320];
+    char date[24], size[16], dur[16], line[320];
     const int bl = base_len(wav);
     rec_date(v.wav ? (time_t)v.wav_time : saved_date(wav, (time_t)v.txt_time), date, sizeof(date));
     make_title(wav, v.txt, date, d->title, sizeof(d->title));
     portal_fmt_size(v.wav_size, size, sizeof(size));
+    rec_duration(v.wav_size, dur, sizeof(dur));
 
     page_t p;
     page_begin_nav(&p, req, "Nahravka", PAGE_RECORDINGS);
@@ -678,16 +721,15 @@ static esp_err_t detail_get_handler(httpd_req_t *req)
     char label[TYPE_NAME_MAX + 1];
     svc_types_label(wav, label, sizeof(label));
     page_send_esc(&p, label);
-    snprintf(line, sizeof(line), "%s%s &middot; %s &middot; %.*s</p>",
+    snprintf(line, sizeof(line), "%s%s &middot; %s%s%s &middot; %.*s</p>",
              date[0] ? " &middot; " : "", date,
-             v.wav ? size : "bez zvuku", bl, wav);
+             v.wav ? size : "bez zvuku", v.wav ? " &middot; " : "", v.wav ? dur : "", bl, wav);
     page_send(&p, line);
     if (v.io_error) {
         page_send(&p, "<p class=w>Cast udaju se z SD karty nepodarilo precist.</p>");
     }
     if (v.wav) {
-        snprintf(line, sizeof(line), "<a class='btn q' href=\"/rec?f=%s\">Stahnout WAV</a> ", wav);
-        page_send(&p, line);
+        send_player(&p, req, wav);
     }
     if (v.txt) {
         snprintf(line, sizeof(line), "<a class='btn q' href=\"/rec?f=%.*s.txt\">Stahnout TXT</a> ", bl, wav);
@@ -744,7 +786,8 @@ static esp_err_t download_get_handler(httpd_req_t *req)
     if (buf == NULL) {
         return no_memory(req);
     }
-    // Jen zvuk a prepis; jmeno se sklada znovu z cisla (zadna cesta ani tajemstvi).
+    // Only audio and transcript; the name is built again from the number, so it
+    // can never be a path or a file with secrets.
     char f[24], name[24], path[STORE_PATH_MAX];
     store_id_t id;
     store_ext_t ext;
@@ -757,6 +800,12 @@ static esp_err_t download_get_handler(httpd_req_t *req)
     }
     snprintf(name, sizeof(name), "%s_%04d.%s", id.kind == STORE_KIND_TASK ? "task" : "rec",
              id.index % 10000, ext == STORE_WAV ? "wav" : "txt");
+    if (ext == STORE_WAV) {     // audio only ever leaves through the audio server
+        char url[AUDIO_URL_MAX];
+        free(buf);
+        return audio_srv_url(req, name, true, url, sizeof(url)) ? redirect(req, url)
+            : error_page(req, "503 Service Unavailable", "Stahovani zvuku ted neni dostupne.");
+    }
     if (!svc_store_file_path(name, path, sizeof(path)) || !svc_store_use_begin(name)) {
         free(buf);
         return error_page(req, "503 Service Unavailable", "Nahravka se prave maze.");
@@ -768,7 +817,7 @@ static esp_err_t download_get_handler(httpd_req_t *req)
     } else {
         char disp[64];
         snprintf(disp, sizeof(disp), "attachment; filename=\"%s\"", name);
-        httpd_resp_set_type(req, ext == STORE_WAV ? "audio/wav" : "text/plain; charset=utf-8");
+        httpd_resp_set_type(req, "text/plain; charset=utf-8");
         httpd_resp_set_hdr(req, "Content-Disposition", disp);
         httpd_resp_set_hdr(req, "Cache-Control", "no-store");
         r = ESP_OK;
@@ -1034,6 +1083,24 @@ static esp_err_t redo_post_handler(httpd_req_t *req)
         : change_error(req, r, "Zmenu se nepodarilo zapsat, zkontrolujte SD kartu.");
 }
 
+// Same checks as a change of a recording; "n" is the page to return to.
+static esp_err_t audio_stop_post_handler(httpd_req_t *req)
+{
+    change_form_t c;
+    esp_err_t ret;
+    if (!read_change(req, &c, &ret)) {
+        return ret;
+    }
+    audio_srv_stop_download(c.stamp);
+    char wav[16];
+    int pct;
+    uint32_t id;
+    for (int i = 0; i < 50 && audio_srv_download(wav, &pct, &id) && id == c.stamp; i++) {
+        vTaskDelay(pdMS_TO_TICKS(20));      // so that the page no longer shows it
+    }
+    return to_detail(req, c.wav);
+}
+
 // ---------------- Registrace ----------------
 
 static esp_err_t register_pages(httpd_handle_t h)
@@ -1045,6 +1112,7 @@ static esp_err_t register_pages(httpd_handle_t h)
         { .uri = "/delete",     .method = HTTP_GET,  .handler = delete_get_handler },
         { .uri = "/delete",     .method = HTTP_POST, .handler = delete_post_handler },
         { .uri = "/redo",       .method = HTTP_POST, .handler = redo_post_handler },
+        { .uri = "/audio-stop", .method = HTTP_POST, .handler = audio_stop_post_handler },
     };
     for (size_t i = 0; i < sizeof(pages) / sizeof(pages[0]); i++) {
         esp_err_t err = httpd_register_uri_handler(h, &pages[i]);
@@ -1057,5 +1125,5 @@ static esp_err_t register_pages(httpd_handle_t h)
 
 void svc_portal_init(void)
 {
-    svc_wifi_set_portal_ext(register_pages);
+    svc_wifi_set_portal_ext(register_pages, audio_srv_start);
 }

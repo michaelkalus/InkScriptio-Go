@@ -29,6 +29,7 @@ void rec_lease_unshare(rec_lease_t *t, store_id_t id);
 bool rec_lease_claim(rec_lease_t *t, store_id_t id);     // false = uz maze jiny, nebo plno
 bool rec_lease_claim_ready(const rec_lease_t *t, store_id_t id);   // true = ctenari odesli
 void rec_lease_unclaim(rec_lease_t *t, store_id_t id);
+bool rec_lease_wanted(const rec_lease_t *t, store_id_t id);   // true = somebody claimed it
 
 #ifdef __cplusplus
 }

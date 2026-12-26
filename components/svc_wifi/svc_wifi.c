@@ -24,6 +24,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
+#include "freertos/semphr.h"
 #include "esp_wifi.h"
 #include "esp_netif.h"
 #include "esp_event.h"
@@ -60,6 +61,7 @@ static volatile bool s_netif_ready;   // esp_netif + STA/AP rozhrani existuji (n
 static httpd_handle_t s_httpd = NULL;
 static int s_retry = 0;
 static bool s_started = false;   // esp_wifi_start() uz probehl
+static SemaphoreHandle_t s_ps_lock = NULL;   // power save, see power_save_need
 static bool s_reconnecting = false;  // true = retryujeme ztracene NAVAZANE spojeni
                                      // (jina cap + NEpadat do portalu, viz handler)
 
@@ -217,7 +219,8 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
 esp_err_t svc_wifi_init(void)
 {
     s_events = xEventGroupCreate();
-    if (s_events == NULL) {
+    s_ps_lock = xSemaphoreCreateMutex();
+    if (s_events == NULL || s_ps_lock == NULL) {
         return ESP_ERR_NO_MEM;
     }
     ESP_ERROR_CHECK(esp_netif_init());
@@ -636,9 +639,12 @@ static void (*s_gate_release)(void) = NULL;
 static esp_err_t (*s_portal_ext)(httpd_handle_t) = NULL;
 static bool s_httpd_failed = false;   // web se nepodarilo spustit (displej to ukaze)
 
-void svc_wifi_set_portal_ext(esp_err_t (*reg)(httpd_handle_t))
+static void (*s_portal_started)(void) = NULL;
+
+void svc_wifi_set_portal_ext(esp_err_t (*reg)(httpd_handle_t), void (*started)(void))
 {
     s_portal_ext = reg;
+    s_portal_started = started;
 }
 
 void svc_wifi_portal_info(svc_wifi_portal_info_t *out)
@@ -1684,6 +1690,10 @@ static void start_httpd(void)
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.max_uri_handlers = 24;
+    // Sockets are shared with uploads, DNS, time and the audio server (see
+    // CONFIG_LWIP_MAX_SOCKETS); an idle browser connection gives way to a new one.
+    cfg.max_open_sockets = 4;
+    cfg.lru_purge_enable = true;
     cfg.stack_size = 8192;   // root handler ma na stacku ~1,6 kB scan bufferu
     if (httpd_start(&s_httpd, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "httpd_start failed");
@@ -1735,6 +1745,9 @@ static void start_web_if_enabled(void)
     }
     if (s_web_enabled) {
         start_httpd();
+        if (s_httpd != NULL && !s_httpd_failed && s_portal_started != NULL) {
+            s_portal_started();
+        }
     } else {
         ESP_LOGI(TAG, "web portal disabled (device.txt web_portal=off)");
     }
@@ -1864,16 +1877,32 @@ esp_err_t svc_wifi_reconnect(void)
     return esp_wifi_connect();
 }
 
-esp_err_t svc_wifi_set_high_throughput(bool on)
+// Upload and playback overlap, so power save returns only when neither needs the
+// radio. The lock keeps the last driver call in step with the last change.
+static esp_err_t power_save_need(unsigned who, bool on)
 {
+    static unsigned needs = 0;
     if (!s_started) {
-        return ESP_ERR_INVALID_STATE;   // driver jeste nebezi
+        return ESP_ERR_INVALID_STATE;   // driver not running yet
     }
-    esp_err_t r = esp_wifi_set_ps(on ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM);
+    xSemaphoreTake(s_ps_lock, portMAX_DELAY);
+    needs = on ? (needs | who) : (needs & ~who);
+    esp_err_t r = esp_wifi_set_ps(needs != 0 ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM);
+    xSemaphoreGive(s_ps_lock);
     if (r != ESP_OK) {
         ESP_LOGW(TAG, "esp_wifi_set_ps(%d) failed: %s", on, esp_err_to_name(r));
     }
     return r;
+}
+
+esp_err_t svc_wifi_set_high_throughput(bool on)
+{
+    return power_save_need(1, on);
+}
+
+esp_err_t svc_wifi_set_audio_throughput(bool on)
+{
+    return power_save_need(2, on);
 }
 
 svc_wifi_state_t svc_wifi_state(void)

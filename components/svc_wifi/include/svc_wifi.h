@@ -54,6 +54,8 @@ esp_err_t svc_wifi_reconnect(void);
 // false = zpet na default (WIFI_PS_MIN_MODEM). Volat v paru kolem prenosu.
 // Pred startem driveru vraci ESP_ERR_INVALID_STATE (nic nemeni).
 esp_err_t svc_wifi_set_high_throughput(bool on);
+// The same for sending a recording to the browser; independent of the upload.
+esp_err_t svc_wifi_set_audio_throughput(bool on);
 
 // Aktualni IP zarizeni (STA po pripojeni, nebo 192.168.4.1 v portal rezimu).
 // Vraci ESP_OK a naplni buf (napr. "192.168.1.42"), jinak chybu.
@@ -105,7 +107,8 @@ void svc_wifi_set_restart_gate(bool (*acquire)(void), void (*release)(void));
 
 // Dalsi stranky portalu: reg zaregistruje svoje adresy na prave spusteny server
 // (chyba = portal se nespusti). Volat pred svc_wifi_start().
-void svc_wifi_set_portal_ext(esp_err_t (*reg)(httpd_handle_t));
+// started: called once the portal runs in STA mode, never in setup mode.
+void svc_wifi_set_portal_ext(esp_err_t (*reg)(httpd_handle_t), void (*started)(void));
 
 // Pro handlery techto stranek. guard: false = pozadavek uz dostal odpoved 401
 // (heslo) nebo 403 (rezim nastaveni, kde portal heslo nema) - handler vrati ESP_OK.
