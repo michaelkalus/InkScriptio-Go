@@ -10,6 +10,7 @@
 
 #include "fs_replace.h"
 #include "hal_storage.h"
+#include "i18n.h"
 #include "svc_store.h"
 
 static const char *TAG = "svc_types";
@@ -232,7 +233,7 @@ void svc_types_label(const char *wav_name, char *out, size_t cap)
     rec_keys_t k;
     type_rec_t r;
     store_inf_status_t st = read_rec(wav_name, &k, &r);
-    const char *name = "Nahravka";
+    const char *name = _("Recording");
     if (st == STORE_INF_OK || st == STORE_INF_MISSING) {
         int i = types_find(&s_cfg, types_rec_id(&r, s_cfg.first));
         if (i >= 0) {
@@ -240,7 +241,7 @@ void svc_types_label(const char *wav_name, char *out, size_t cap)
         } else if (types_name_ok(k.tag)) {
             name = k.tag;
         } else if (types_is_legacy(&r, s_cfg.first)) {
-            name = r.is_task ? "Ukol" : "Schuzka";
+            name = r.is_task ? _("Task") : _("Meeting");
         }
     }
     snprintf(out, cap, "%s", name);

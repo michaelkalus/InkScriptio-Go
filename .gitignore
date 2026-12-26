@@ -66,3 +66,4 @@ CLAUDE.md
 
 # compiled by Poedit next to a translation
 /po/*.mo
+__pycache__/

@@ -173,7 +173,7 @@ test_auto_sleep: $(ASLEEP_SRC)
 	$(CC) $(CFLAGS) -I../../components/svc_screen/include -o $@ $(ASLEEP_SRC)
 
 test_dev_limits: $(LIMITS_SRC)
-	$(CC) $(CFLAGS) $(PORTAL_INC) -o $@ $(LIMITS_SRC)
+	$(CC) $(CFLAGS) $(PORTAL_INC) $(I18N_INC) -o $@ $(LIMITS_SRC)
 
 test_batlog_core: $(BATLOG_SRC)
 	$(CC) $(CFLAGS) -I../../components/svc_batlog/include -o $@ $(BATLOG_SRC)

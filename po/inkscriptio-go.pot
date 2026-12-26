@@ -10,9 +10,35 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#: components/svc_portal/svc_portal.c
+#, c-format
+msgid "%.*s is just being downloaded (%d %%). Playback will work when it ends."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+#, c-format
+msgid "%d-%d of %d"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "0 to 42, at most one decimal place. Higher = louder, but more noise."
+msgstr ""
+
+#: components/svc_wifi/dev_limits.c
+msgid "1 to 240, 0 = never. It does not sleep while recording, uploading or charging. The PWR button wakes it."
+msgstr ""
+
 #. max 22 characters
 #: components/mode_tasks/mode_tasks.c
 msgid "1. Join the network"
+msgstr ""
+
+#: components/svc_wifi/dev_limits.c
+msgid "10 to 240. Then the recording is saved and ends. An hour of audio has about 110 MB, InkScriptio accepts 200 MB by default (about 109 minutes)."
+msgstr ""
+
+#: components/svc_wifi/dev_limits.c
+msgid "10 to 3600, 0 = never. The first press only turns the display on."
 msgstr ""
 
 #. max 22 characters
@@ -20,13 +46,68 @@ msgstr ""
 msgid "2. Open the settings"
 msgstr ""
 
+#: components/svc_wifi/dev_limits.c
+msgid "5 to 600, 0 = never. Recording continues."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "8 to 47 characters, no spaces or accented letters. The user name stays admin. The connection is not encrypted."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "A new transcript of this recording is not possible now."
+msgstr ""
+
 #. max 22 characters
 #: components/svc_jobs/svc_jobs.c
 msgid "API OFF"
 msgstr ""
 
+#: components/svc_wifi/svc_wifi.c
+msgid "Add a type"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Address"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+#, c-format
+msgid "After saving, the device restarts and connects to the chosen network. If that fails (wrong password, network out of range), it starts setup mode - the network %s."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "All"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Allow unencrypted http (only for another transcription service in the home network or VPN; recordings and the token then travel readable)"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "An unfinished file was left next to the recording after a power failure. Put the SD card in a computer, first run a disk check on it and then delete the files of this recording ending with .part or .tmp in the folders recordings, transcripts and system."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Another transcription service (OpenAI API)"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Another transcription service does not use tags or deletion."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Another transcription service may not need a token."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "At least one type must remain."
+msgstr ""
+
 #. max 20 characters
 #: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
+#: components/svc_wifi/svc_wifi.c
 msgid "Back"
 msgstr ""
 
@@ -40,6 +121,42 @@ msgstr ""
 msgid "CARD UNREADABLE"
 msgstr ""
 
+#: components/svc_portal/svc_portal.c
+msgid "Cancel the search"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Change Wi-Fi"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Choose a network"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Choose what to delete."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Connected to Wi-Fi"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Continue searching"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Copied"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Copy"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Copy this part"
+msgstr ""
+
 #. max 22 characters
 #: main/main.c
 msgid "DEVICE IS BUSY"
@@ -50,10 +167,79 @@ msgstr ""
 msgid "DONE"
 msgstr ""
 
+#: components/svc_wifi/svc_wifi.c
+#, c-format
+msgid "Default: %d."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Delete from the device"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Delete the network and restart"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Delete the recording"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Delete the type"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Delete..."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Deletes the saved network and restarts the device into setup mode."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Deleting did not finish, check the SD card."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Deleting the network from the device memory failed."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Display orientation"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Download TXT"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Download WAV"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Downloading audio is not available now."
+msgstr ""
+
 #. max 22 characters
 #: components/svc_jobs/svc_jobs.c
 #: main/main.c
 msgid "ERROR"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Enter at least 2 characters, at most 64 bytes."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Enter the token from InkScriptio."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Enter the token. It is needed again after a change of the address or service, so that the old token is not sent to another server."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Everything"
 msgstr ""
 
 #. max 17 characters
@@ -66,9 +252,21 @@ msgstr ""
 msgid "FULL"
 msgstr ""
 
+#: components/svc_portal/svc_portal.c
+msgid "From the start"
+msgstr ""
+
 #. max 22 characters
 #: main/main.c
 msgid "GOOD SOUND"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Get the transcript again"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "I understand: a portal that is off can be turned on only by editing device.txt on the SD card"
 msgstr ""
 
 #. max 20 characters
@@ -86,17 +284,70 @@ msgid ""
 "michaelkalus/InkScriptio"
 msgstr ""
 
+#: components/svc_portal/svc_portal.c
+msgid "InkScriptio returns the original transcript if it still has it. Otherwise it makes a new one. With OpenAI the audio is sent again and a new, paid transcript is made."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Invalid address. It must start with https:// and have at most 127 characters. Unencrypted http:// can be allowed only for another transcription service."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Invalid character in the network name or password."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+#: components/svc_wifi/svc_wifi.c
+msgid "Invalid form."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Invalid name of the recording."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Is the network not in the list? Type its name below."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Keep the audio on the server"
+msgstr ""
+
 #. max 17 characters
 #: main/main.c
 msgid "LOW BATTERY"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Left-handed (default)"
+msgstr ""
+
+#: components/svc_wifi/dev_limits.c
+msgid "Longest recording (min)"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Looking for networks nearby, one moment..."
 msgstr ""
 
 #: components/ui/ui_browse.c
 msgid "MENU"
 msgstr ""
 
+#: components/svc_types/svc_types.c
+msgid "Meeting"
+msgstr ""
+
 #: main/main.c
 msgid "Memory error"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Microphone gain in dB (empty = no change)"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Missing"
 msgstr ""
 
 #. max 17 characters
@@ -114,6 +365,42 @@ msgstr ""
 msgid "NO SOUND?"
 msgstr ""
 
+#: components/svc_wifi/svc_wifi.c
+msgid "Name"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Network name"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "New password again"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "New portal password (empty = no change)"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "New type"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Newer"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Next part"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "No audio"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "No network found. Load the page again or type the name of the network below."
+msgstr ""
+
 #: components/mode_tasks/mode_tasks.c
 msgid ""
 "No network.\n"
@@ -122,12 +409,60 @@ msgid ""
 msgstr ""
 
 #. max 22 characters
+#: components/svc_portal/svc_portal.c
 #: components/ui/ui_browse.c
 msgid "No recordings"
 msgstr ""
 
 #: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
 msgid "No transcript"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "No transcript: the device has no server set up."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Not available in Wi-Fi setup mode."
+msgstr ""
+
+#: components/svc_portal/audio_srv.c
+#: components/svc_portal/svc_portal.c
+#: components/svc_wifi/svc_wifi.c
+msgid "Not enough memory, try again."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Not entered"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Not set up"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Note:"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Nothing found yet."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Nothing found."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Nothing has changed, the saved settings still apply. The device will not restart."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Nothing has changed, the saved types still apply. The device will not restart."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Nothing has changed."
 msgstr ""
 
 #. max 22 characters
@@ -135,9 +470,58 @@ msgstr ""
 msgid "ON THE WEB"
 msgstr ""
 
+#: components/svc_wifi/svc_wifi.c
+msgid "Off"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Older"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+#, c-format
+msgid "Older files in the root folder of the SD card: %d. Move them in a computer with the script sd-presun.sh."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "On"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Only delete the saved network"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Only the 2000 newest recordings are shown."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Only the audio"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Only the transcript"
+msgstr ""
+
 #. max 22 characters
 #: components/mode_tasks/mode_tasks.c
 msgid "Open the portal"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Other"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Password"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Playback does not work while audio is being downloaded."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Playback is not available now."
 msgstr ""
 
 #. max 20 characters
@@ -150,9 +534,29 @@ msgstr ""
 msgid "READING CARD"
 msgstr ""
 
+#: components/svc_portal/svc_portal.c
+#: components/svc_types/svc_types.c
+msgid "Recording"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Recording types"
+msgstr ""
+
 #. max 20 characters
 #: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
+#: components/svc_wifi/portal_page.c
 msgid "Recordings"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+#: components/svc_wifi/svc_wifi.c
+msgid "Request refused. Open the portal at the IP address of the device."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Right-handed (turned by 180 degrees)"
 msgstr ""
 
 #. max 22 characters
@@ -174,11 +578,93 @@ msgid ""
 "IP: %s"
 msgstr ""
 
+#: components/svc_wifi/svc_wifi.c
+msgid "Save and connect"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Save and restart"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Saved"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Saved. The device is restarting..."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Saving to the device memory failed. Try again."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Search"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Search in transcripts"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+#, c-format
+msgid "Searched %d of %d"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Selected, copy it"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Server"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Service"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Set up"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Set up the server"
+msgstr ""
+
+#: components/svc_wifi/portal_page.c
+#: components/svc_wifi/svc_wifi.c
+msgid "Settings"
+msgstr ""
+
 #: main/main.c
 msgid ""
 "Settings cannot be read.\n"
 "Recordings on the card are safe.\n"
 "Help: inkscriptio.cz/en/go"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Show password"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Sign in to continue."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Sign in to the network"
+msgstr ""
+
+#: components/svc_wifi/dev_limits.c
+msgid "Sleep when idle (min)"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Some data could not be read from the SD card."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Stop the download"
 msgstr ""
 
 #. max 22 characters
@@ -194,6 +680,136 @@ msgstr ""
 #. max 22 characters
 #: main/main.c
 msgid "TYPE ERROR"
+msgstr ""
+
+#: components/svc_types/svc_types.c
+msgid "Task"
+msgstr ""
+
+#: components/svc_portal/audio_srv.c
+#: components/svc_portal/svc_portal.c
+msgid "The SD card is not available."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The audio cannot be played now. The device may be recording or asleep (the PWR button wakes it). Try again in a moment and load the page again."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The audio has not loaded yet. Load the page again, it shows whether something is just being downloaded."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The audio is no longer in the device. By deleting the transcript you may lose the recording completely."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The audio on the SD card always stays. The change applies to new recordings. Deleting a type deletes no recording, the type only disappears from the list on the display. In the portal such recordings are under Other."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The auxiliary file of the recording is damaged, so it is not uploaded automatically."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The change could not be written, check the SD card."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The data about the recording could not be read from the SD card, so it cannot be deleted now."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The device does not know whether the recording is also on the server. It is deleted only from the device; if it is on the server, it stays there."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The device is recording or uploading. Try again in a moment."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The device is recording or working with the recording, try again in a moment."
+msgstr ""
+
+#: components/svc_portal/audio_srv.c
+msgid "The device is recording, going to sleep or restarting. Try again later."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+#: components/svc_wifi/svc_wifi.c
+msgid "The form is too long."
+msgstr ""
+
+#: components/svc_portal/audio_srv.c
+msgid "The link is no longer valid. Open the page of the recording again."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The list of types has changed in the meantime. Load the page again."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The list of types on the SD card is damaged. The default types apply, saving replaces it."
+msgstr ""
+
+#: components/svc_wifi/dev_limits.c
+msgid "The longest recording must be 10 to 240 minutes."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The microphone gain must be a number from 0 to 42 (at most one decimal place)."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The name must have 1 to 16 characters: letters without accents, digits, space, - and _."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The name of the type is sent to the server as a tag. If the audio is not kept, the server deletes it after a successful transcription."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The network name is missing or too long."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The network name or password is too long."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The page does not exist."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The password can have at most 63 characters (64 only as a hexadecimal key)."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The password is too long or contains an invalid character."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The password must have 8 to 47 characters, no spaces or accented letters."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The passwords do not match."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The portal cannot change device.txt (no SD card, the file is larger than 2 kB, has a line longer than 60 characters or is not plain ASCII/UTF-8 without BOM). Edit it on the SD card."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The portal cannot change device.txt. Edit it on the SD card."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The portal cannot change server.txt (no SD card, the file is larger than 2 kB or is not plain text without BOM). Edit it on the SD card."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The portal cannot change server.txt. Edit it on the SD card."
 msgstr ""
 
 #: components/mode_tasks/mode_tasks.c
@@ -216,12 +832,153 @@ msgid ""
 "(device.txt: web_portal=off)"
 msgstr ""
 
-#: components/mode_tasks/mode_tasks.c
-msgid "The transcript is on the web"
+#: components/svc_wifi/svc_wifi.c
+msgid "The previous change of the server could not be finished (SD card error). Check the SD card and restart the device."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The recording has changed in the meantime, nothing was deleted."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The recording is already on InkScriptio. It is deleted only from the device and stays on the server."
+msgstr ""
+
+#: components/svc_portal/audio_srv.c
+#: components/svc_portal/svc_portal.c
+msgid "The recording is just being deleted."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The recording is still waiting for its transcript. It can be deleted when the transcript is ready."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The recording was uploaded to InkScriptio. The device does not check whether it is still there. It is deleted only from the device and stays on the server."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The saved network is deleted, the device restarts into setup mode. If there is a wifi.txt on the SD card, it is used again at start."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The saved token is not shown for security reasons. Fill this in only to change the token, address or service."
+msgstr ""
+
+#: components/svc_wifi/dev_limits.c
+msgid "The time to sleep must be 1 to 240 minutes, or 0."
+msgstr ""
+
+#: components/svc_wifi/dev_limits.c
+msgid "The time to turn the display off when idle must be 10 to 3600 s, or 0."
+msgstr ""
+
+#: components/svc_wifi/dev_limits.c
+msgid "The time to turn the display off while recording must be 5 to 600 s, or 0."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The token contains a space or an invalid character."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The token is too long (at most 95 characters) or contains an invalid character."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The token stays only in the device on the SD card (server.txt) and is sent only to the server entered above. The connection to this portal is not encrypted. Instead of using the form you can edit server.txt on the SD card in a computer."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The transcript could not be read to the end."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The transcript is empty. By deleting the audio you may lose the recording completely."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The transcript is from OpenAI, InkScriptio has no copy."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The transcript is not ready yet."
 msgstr ""
 
 #: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
+msgid "The transcript is on the web"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The transcript is only on the InkScriptio website, the device did not download it."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The transcript was deleted from the device."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "The transcription server is not set up yet."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "There is no transcript in the device. By deleting the audio you may lose the recording completely."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "This file is not in the device."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "This recording cannot be deleted now."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "This recording does not exist."
+msgstr ""
+
+#: components/svc_portal/audio_srv.c
+#: components/svc_portal/svc_portal.c
+msgid "This recording is no longer in the device."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Tick the box to confirm turning the portal off."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Token"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "Transcript"
+msgstr ""
+
+#: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
 msgid "Transcription failed"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+#, c-format
+msgid "Transcripts that could not be read: %d"
+msgstr ""
+
+#: components/svc_wifi/dev_limits.c
+msgid "Turn the display off when idle (s)"
+msgstr ""
+
+#: components/svc_wifi/dev_limits.c
+msgid "Turn the display off while recording (s)"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Two types have the same name."
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Unknown error."
 msgstr ""
 
 #. max 22 characters
@@ -230,7 +987,12 @@ msgid "WEAK SOUND"
 msgstr ""
 
 #: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
 msgid "Waiting for transcription"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Web portal"
 msgstr ""
 
 #: components/mode_tasks/mode_tasks.c
@@ -247,12 +1009,17 @@ msgid ""
 "+/KEY: QR codes"
 msgstr ""
 
+#: components/svc_wifi/svc_wifi.c
+msgid "Writing to the SD card failed. The settings have not changed."
+msgstr ""
+
 #. max 12 characters
 #: components/ui/ui_browse.c
 msgid "[WORKING]"
 msgstr ""
 
 #: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
 msgid "[empty transcript]"
 msgstr ""
 
@@ -262,6 +1029,10 @@ msgstr ""
 
 #: components/mode_tasks/mode_tasks.c
 msgid "[read error]"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "device.txt would be too large. Edit it on the SD card."
 msgstr ""
 
 #: components/mode_tasks/mode_tasks.c
@@ -286,4 +1057,28 @@ msgid ""
 "or in device.txt)\n"
 "\n"
 "+/KEY: QR code"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "no audio"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "nothing stays in the device"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "server.txt would be too large. Edit it on the SD card."
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "the audio stays and is not uploaded again by itself"
+msgstr ""
+
+#: components/svc_portal/svc_portal.c
+msgid "the transcript stays"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "there is a wifi.txt on the SD card - at start its network goes before the one saved here."
 msgstr ""

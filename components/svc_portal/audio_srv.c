@@ -18,6 +18,7 @@
 #include "mbedtls/md.h"
 
 #include "formenc.h"
+#include "i18n.h"
 #include "http_range.h"
 #include "rec_ticket.h"
 #include "svc_portal.h"
@@ -251,7 +252,7 @@ static const char *send_body(xfer_t *x)
 static esp_err_t refuse(httpd_req_t *req, const char *status, const char *text)
 {
     httpd_resp_set_status(req, status);
-    httpd_resp_set_type(req, "text/plain");
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     // NULL sends the length only: HEAD must never have a body
     return httpd_resp_send(req, req->method == HTTP_HEAD ? NULL : text, (ssize_t)strlen(text));
@@ -268,7 +269,7 @@ static esp_err_t answer(httpd_req_t *req, xfer_t *x)
 {
     struct stat st;
     if (fstat(x->file, &st) != 0) {
-        return refuse(req, "503 Service Unavailable", "SD karta neni dostupna.");
+        return refuse(req, "503 Service Unavailable", _("The SD card is not available."));
     }
     const uint32_t size = (uint32_t)st.st_size;
     char hdr[RANGE_HDR_MAX + 1], range[48], disp[48];
@@ -363,31 +364,31 @@ static esp_err_t audio_handler(httpd_req_t *req)
              rec_ticket_ok(k, &sc, uptime_s(), mac);
     }
     if (!ok) {
-        refuse(req, "403 Forbidden", "Odkaz uz neplati. Otevrete stranku nahravky znovu.");
+        refuse(req, "403 Forbidden", _("The link is no longer valid. Open the page of the recording again."));
         // never wait for a body: a slow one would block playback for everybody
         return req->content_len > 0 ? ESP_FAIL : ESP_OK;
     }
     if (!memory_ready()) {
         ESP_LOGW(TAG, "not enough memory for a transfer");
-        return refuse(req, "503 Service Unavailable", "Malo pameti, zkuste to za chvili.");
+        return refuse(req, "503 Service Unavailable", _("Not enough memory, try again."));
     }
     // begin() decides and marks the transfer as running in one step, so sleep and
     // restart either refuse it here or wait for end().
     if (!s_gate.begin()) {
         return refuse(req, "503 Service Unavailable",
-                      "Zarizeni prave nahrava, uspava se nebo se restartuje. Zkuste to potom.");
+                      _("The device is recording, going to sleep or restarting. Try again later."));
     }
     esp_err_t err;
     char path[STORE_PATH_MAX];
     if (!svc_store_card_ok() || !svc_store_file_path(wav, path, sizeof(path))) {
-        err = refuse(req, "503 Service Unavailable", "SD karta neni dostupna.");
+        err = refuse(req, "503 Service Unavailable", _("The SD card is not available."));
     } else if (!svc_store_use_begin(wav)) {
-        err = refuse(req, "503 Service Unavailable", "Nahravka se prave maze.");
+        err = refuse(req, "503 Service Unavailable", _("The recording is just being deleted."));
     } else {
         xfer_t x = { .wav = wav, .download = sc.download };
         x.file = open(path, O_RDONLY);
         if (x.file < 0) {
-            err = refuse(req, "404 Not Found", "Tahle nahravka v zarizeni uz neni.");
+            err = refuse(req, "404 Not Found", _("This recording is no longer in the device."));
         } else {
             err = answer(req, &x);
             close(x.file);

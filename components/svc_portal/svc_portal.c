@@ -16,6 +16,7 @@
 
 #include "audio_srv.h"
 #include "formenc.h"
+#include "i18n.h"
 #include "portal_html.h"
 #include "portal_page.h"
 #include "rec_catalog.h"
@@ -82,7 +83,7 @@ static time_t saved_date(const char *wav, time_t fallback)
     return fallback;
 }
 
-// Nadpis: zacatek prepisu, jinak "(prazdny prepis)" nebo typ a datum.
+// Title: the start of the transcript, or that it is empty, or the type and date.
 static void make_title(const char *wav, bool has_txt, const char *date, char *out, size_t cap)
 {
     char *head = has_txt ? malloc(TITLE_READ + 1) : NULL;
@@ -94,7 +95,7 @@ static void make_title(const char *wav, bool has_txt, const char *date, char *ou
             return;
         }
         if (n >= 0) {
-            strlcpy(out, "(prazdny prepis)", cap);
+            strlcpy(out, _("[empty transcript]"), cap);
             return;
         }
     }
@@ -103,14 +104,14 @@ static void make_title(const char *wav, bool has_txt, const char *date, char *ou
     snprintf(out, cap, "%s %s", label, date[0] != '\0' ? date : wav);
 }
 
-static const char *state_badge(job_ui_state_t st)
+static void send_badge(page_t *p, job_ui_state_t st)
 {
     switch (st) {
-    case JOB_UI_DONE:   return "";
-    case JOB_UI_ON_WEB: return "<span class='b ok'>Prepis je na webu</span>";
-    case JOB_UI_NO_TXT: return "<span class='b mut'>Bez prepisu</span>";
-    case JOB_UI_ERROR:  return "<span class='b bad'>Prepis selhal</span>";
-    default:            return "<span class='b wait'>Ceka na prepis</span>";
+    case JOB_UI_DONE:   break;
+    case JOB_UI_ON_WEB: page_el(p, "<span class='b ok'>", _("The transcript is on the web"), "</span>"); break;
+    case JOB_UI_NO_TXT: page_el(p, "<span class='b mut'>", _("No transcript"), "</span>"); break;
+    case JOB_UI_ERROR:  page_el(p, "<span class='b bad'>", _("Transcription failed"), "</span>"); break;
+    default:            page_el(p, "<span class='b wait'>", _("Waiting for transcription"), "</span>"); break;
     }
 }
 
@@ -118,16 +119,22 @@ static esp_err_t error_page(httpd_req_t *req, const char *status, const char *te
 {
     page_t p;
     httpd_resp_set_status(req, status);
-    page_begin_nav(&p, req, "Nahravky", PAGE_RECORDINGS);
-    page_send(&p, "<div class=card>");
-    page_send(&p, text);        // konstanta z kodu
-    page_send(&p, "</div><p><a href=/recordings>&larr; Nahravky</a></p>");
+    page_begin_nav(&p, req, _("Recordings"), PAGE_RECORDINGS);
+    page_el(&p, "<div class=card>", text, "</div>");
+    page_el(&p, "<p><a href=/recordings>&larr; ", _("Recordings"), "</a></p>");
     return page_end(&p);
 }
 
+// Texts used in more places.
+static const char *msg_no_memory(void)  { return _("Not enough memory, try again."); }
+static const char *msg_no_card(void)    { return _("The SD card is not available."); }
+static const char *msg_gone(void)       { return _("This recording is no longer in the device."); }
+static const char *msg_deleting(void)   { return _("The recording is just being deleted."); }
+static const char *msg_busy(void)       { return _("The device is recording or working with the recording, try again in a moment."); }
+
 static esp_err_t no_memory(httpd_req_t *req)
 {
-    return error_page(req, "500 Internal Server Error", "Malo pameti, zkuste to znovu.");
+    return error_page(req, "500 Internal Server Error", msg_no_memory());
 }
 
 static esp_err_t redirect(httpd_req_t *req, const char *to)
@@ -156,7 +163,7 @@ static bool query_rec(httpd_req_t *req, char *q, size_t cap, size_t *qn, char wa
     char base[16];
     *qn = query_load(req, q, cap);
     if (form_field(q, *qn, "n", base, sizeof(base)) <= 0 || !wav_from_base(base, wav)) {
-        error_page(req, "404 Not Found", "Tahle nahravka neexistuje.");
+        error_page(req, "404 Not Found", _("This recording does not exist."));
         return false;
     }
     return true;
@@ -287,9 +294,7 @@ static void send_link(page_t *p, list_t *l, int filter, const char *cls, char di
         page_send(p, dir == 'a' ? "&amp;a=" : "&amp;b=");
         page_send(p, key);
     }
-    page_send(p, "\">");
-    page_send(p, text);
-    page_send(p, "</a>");
+    page_el(p, dir == 'a' ? "\">&larr; " : "\">", text, dir == 'b' ? " &rarr;</a>" : "</a>");
 }
 
 static void send_row(page_t *p, list_t *l, const rec_item_t *it)
@@ -307,16 +312,16 @@ static void send_row(page_t *p, list_t *l, const rec_item_t *it)
     portal_fmt_size(it->size, size, sizeof(size));
     svc_types_label(wav, label, sizeof(label));
     page_send(p, "<br><span class=mut>");
-    page_send_esc(p, label);
+    page_text(p, label);
     snprintf(l->line, sizeof(l->line), "%s%s%s%s</span></a>",
              date[0] ? " &middot; " : "", date,
              has_wav ? " &middot; " : "", has_wav ? size : "");
     page_send(p, l->line);
     if (!has_txt) {
-        page_send(p, state_badge(svc_jobs_item_state(wav)));
+        send_badge(p, svc_jobs_item_state(wav));
     }
     if (!has_wav) {
-        page_send(p, "<span class='b mut'>Bez zvuku</span>");
+        page_el(p, "<span class='b mut'>", _("No audio"), "</span>");
     }
     page_send(p, "</li>");
 }
@@ -414,27 +419,27 @@ static void send_search(page_t *p, list_t *l, int filter, const search_t *s)
     }
     bool rest = s->done < s->total;
     if (s->hits == 0) {
-        page_send(p, rest ? "<p class=mut>Zatim nic nenalezeno.</p>"
-                          : "<p class=mut>Nic nenalezeno.</p>");
+        page_el(p, "<p class=mut>", rest ? _("Nothing found yet.") : _("Nothing found."), "</p>");
     }
     if (s->errors > 0) {
-        snprintf(l->line, sizeof(l->line), "<p class=w>%d prepisu neslo precist.</p>", s->errors);
-        page_send(p, l->line);
+        page_send(p, "<p class=w>");
+        page_textf(p, _("Transcripts that could not be read: %d"), s->errors);
+        page_send(p, "</p>");
     }
-    snprintf(l->line, sizeof(l->line), "<div class=p><span>Prohledano %d z %d</span>",
-             s->done, s->total);
-    page_send(p, l->line);
+    page_send(p, "<div class=p><span>");
+    page_textf(p, _("Searched %d of %d"), s->done, s->total);
+    page_send(p, "</span>");
     if (rest && s->last >= 0) {
-        send_link(p, l, filter, "", 'b', &s_cat.it[s->last], "Pokracovat v hledani");
+        send_link(p, l, filter, "", 'b', &s_cat.it[s->last], _("Continue searching"));
     }
-    page_send(p, "<a href=/recordings>Zrusit hledani</a></div>");
+    page_el(p, "<a href=/recordings>", _("Cancel the search"), "</a></div>");
 }
 
 static void send_list(page_t *p, list_t *l, int filter)
 {
     const rec_page_t *g = &l->page;
     if (g->total == 0) {
-        page_send(p, "<p class=mut>Zadne nahravky.</p>");
+        page_el(p, "<p class=mut>", _("No recordings"), "</p>");
         return;
     }
     page_send(p, "<ul class=l>");
@@ -443,13 +448,13 @@ static void send_list(page_t *p, list_t *l, int filter)
     }
     page_send(p, "</ul><div class=p>");
     if (g->newer) {
-        send_link(p, l, filter, "", 'a', &s_cat.it[g->idx[0]], "&larr; Novejsi");
+        send_link(p, l, filter, "", 'a', &s_cat.it[g->idx[0]], _("Newer"));
     }
-    snprintf(l->line, sizeof(l->line), "<span class=mut>%d-%d z %d</span>",
-             g->first, g->first + g->n - 1, g->total);
-    page_send(p, l->line);
+    page_send(p, "<span class=mut>");
+    page_textf(p, _("%d-%d of %d"), g->first, g->first + g->n - 1, g->total);
+    page_send(p, "</span>");
     if (g->older) {
-        send_link(p, l, filter, "", 'b', &s_cat.it[g->idx[g->n - 1]], "Starsi &rarr;");
+        send_link(p, l, filter, "", 'b', &s_cat.it[g->idx[g->n - 1]], _("Older"));
     }
     page_send(p, "</div>");
 }
@@ -501,40 +506,41 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
     }
 
     page_t p;
-    page_begin_nav(&p, req, "Nahravky", PAGE_RECORDINGS);
+    page_begin_nav(&p, req, _("Recordings"), PAGE_RECORDINGS);
     if (cr != CAT_IO && svc_wifi_portal_server_missing()) {
-        page_send(&p, "<p class=card>Jeste nastavte server pro prepis. "
-                      "<a href=/server>Nastavit server</a></p>");
+        page_el(&p, "<p class=card>", _("The transcription server is not set up yet."), " ");
+        page_el(&p, "<a href=/server>", _("Set up the server"), "</a></p>");
     }
     int root = svc_store_root_files();
     if (root > 0) {
-        snprintf(l->line, sizeof(l->line),
-                 "<p class=card>V koreni SD karty je %d starsich souboru. Presunte je v "
-                 "pocitaci skriptem sd-presun.sh.</p>", root);
-        page_send(&p, l->line);
+        page_send(&p, "<p class=card>");
+        page_textf(&p, _("Older files in the root folder of the SD card: %d. Move them in a computer with "
+                         "the script sd-presun.sh."), root);
+        page_send(&p, "</p>");
     }
     page_send(&p, "<form class=s action=/recordings><input type=hidden name=t value=");
     char id[8];
     page_send(&p, filter_value(filter, id));
-    page_send(&p, "><input name=q type=search maxlength=64 aria-label='Hledat v prepisech' "
-                  "placeholder='Hledat v prepisech...' value=\"");
+    page_el(&p, "><input name=q type=search maxlength=64 aria-label=\"", _("Search in transcripts"),
+            "\" placeholder=\"");
+    page_el(&p, "", _("Search in transcripts"), "...\" value=\"");
     page_send_esc_n(&p, l->find, strlen(l->find));
-    page_send(&p, "\"><button>Hledat</button></form><div class=p>");
-    send_link(&p, l, FILTER_ALL, filter == FILTER_ALL ? " class=on" : "", 0, NULL, "Vse");
+    page_el(&p, "\"><button>", _("Search"), "</button></form><div class=p>");
+    send_link(&p, l, FILTER_ALL, filter == FILTER_ALL ? " class=on" : "", 0, NULL, _("All"));
     const types_cfg_t *types = svc_types_cfg();
-    for (int i = 0; i < types->n; i++) {    // names have no HTML characters (types_name_ok)
+    for (int i = 0; i < types->n; i++) {
         const rec_type_t *t = &types->t[i];
         send_link(&p, l, t->id, filter == t->id ? " class=on" : "", 0, NULL, t->name);
     }
-    send_link(&p, l, TYPE_OTHER, filter == TYPE_OTHER ? " class=on" : "", 0, NULL, "Ostatni");
+    send_link(&p, l, TYPE_OTHER, filter == TYPE_OTHER ? " class=on" : "", 0, NULL, _("Other"));
     page_send(&p, "</div>");
     if (bad_find) {
-        page_send(&p, "<p class=w>Zadejte aspon 2 znaky, nejvys 64 bajtu.</p>");
+        page_el(&p, "<p class=w>", _("Enter at least 2 characters, at most 64 bytes."), "</p>");
     }
     if (cr == CAT_NO_MEM) {
-        page_send(&p, "<p class=w>Malo pameti, zkuste to znovu.</p>");
+        page_el(&p, "<p class=w>", msg_no_memory(), "</p>");
     } else if (cr == CAT_IO) {
-        page_send(&p, "<p class=w>SD karta neni dostupna.</p>");
+        page_el(&p, "<p class=w>", msg_no_card(), "</p>");
     } else {
         if (find) {
             send_search(&p, l, filter, &s);
@@ -542,7 +548,7 @@ static esp_err_t recordings_get_handler(httpd_req_t *req)
             send_list(&p, l, filter);
         }
         if (s_cat.more) {
-            page_send(&p, "<p class=mut>Zobrazeno 2000 nejnovejsich nahravek.</p>");
+            page_el(&p, "<p class=mut>", _("Only the 2000 newest recordings are shown."), "</p>");
         }
     }
     free(l);
@@ -562,7 +568,7 @@ static uint32_t send_txt(page_t *p, char *io, const char *wav, uint32_t off, uin
 {
     char path[STORE_PATH_MAX];
     if (!svc_store_sibling_path(wav, STORE_TXT, path, sizeof(path)) || !svc_store_use_begin(wav)) {
-        page_send(p, "<p class=w>Nahravka se prave maze.</p>");
+        page_el(p, "<p class=w>", msg_deleting(), "</p>");
         return 0;
     }
     uint32_t pos = off;
@@ -595,7 +601,7 @@ static uint32_t send_txt(page_t *p, char *io, const char *wav, uint32_t off, uin
     }
     svc_store_use_end(wav);
     if (!ok) {
-        page_send(p, "<p class=w>Prepis se nepodarilo precist cely.</p>");
+        page_el(p, "<p class=w>", _("The transcript could not be read to the end."), "</p>");
         return 0;
     }
     return pos < size ? pos : 0;
@@ -604,14 +610,14 @@ static uint32_t send_txt(page_t *p, char *io, const char *wav, uint32_t off, uin
 static const char *no_txt_text(const del_view_t *v)
 {
     switch (v->state) {
-    case JOB_UI_ON_WEB: return "Prepis je jen na webu InkScriptio, zarizeni ho nestahlo.";
-    case JOB_UI_ERROR:  return "Prepis se nepodaril.";
+    case JOB_UI_ON_WEB: return _("The transcript is only on the InkScriptio website, the device did not download it.");
+    case JOB_UI_ERROR:  return _("Transcription failed");
     case JOB_UI_NO_TXT:
-        return v->inf_bad ? "Pomocny soubor nahravky je poskozeny, proto se sama neodesle."
-                          : "Prepis byl ze zarizeni smazany.";
+        return v->inf_bad ? _("The auxiliary file of the recording is damaged, so it is not uploaded automatically.")
+                          : _("The transcript was deleted from the device.");
     default:
-        return v->no_server ? "Prepis neni: zarizeni nema nastaveny server."
-                            : "Prepis jeste neni hotovy.";
+        return v->no_server ? _("No transcript: the device has no server set up.")
+                            : _("The transcript is not ready yet.");
     }
 }
 
@@ -640,9 +646,9 @@ static void send_retry(page_t *p, const char *wav, const del_view_t *v)
         return;
     }
     send_stamp_form(p, "/redo", wav, v);
-    page_send(p, "<p class=mut>InkScriptio vrati puvodni prepis, pokud ho jeste ma. Jinak "
-                 "vznikne novy. Pri pouziti OpenAI se zvuk odesle znovu a vznikne novy, "
-                 "placeny prepis.</p><button class=q>Ziskat prepis znovu</button></form>");
+    page_el(p, "<p class=mut>", _("InkScriptio returns the original transcript if it still has it. Otherwise it "
+            "makes a new one. With OpenAI the audio is sent again and a new, paid transcript is made."), "</p>");
+    page_el(p, "<button class=q>", _("Get the transcript again"), "</button></form>");
 }
 
 // Player and WAV download. The audio server sends one transfer at a time, so a
@@ -654,33 +660,36 @@ static void send_player(page_t *p, httpd_req_t *req, const char *wav)
     int pct;
     uint32_t id;
     if (!audio_srv_url(req, wav, false, url, sizeof(url))) {
-        page_send(p, "<p class=mut>Prehravani ted neni dostupne.</p>");
+        page_el(p, "<p class=mut>", _("Playback is not available now."), "</p>");
         return;
     }
     page_send(p, "<audio id=a controls controlslist=nodownload preload=none style='width:100%' src=\"");
     page_send(p, url);
-    page_send(p, "\"></audio><p id=e class=w hidden></p><script>"
+    // The script takes its texts from the attributes, where they are escaped.
+    page_el(p, "\" data-w=\"", _("The audio has not loaded yet. Load the page again, it shows whether something is "
+            "just being downloaded."), "\"");
+    page_el(p, " data-e=\"", _("The audio cannot be played now. The device may be recording or asleep (the PWR "
+            "button wakes it). Try again in a moment and load the page again."), "\"></audio>");
+    page_send(p, "<p id=e class=w hidden></p><script>"
                  "(function(){var a=document.getElementById('a'),e=document.getElementById('e'),t;"
                  "function say(s){clearTimeout(t);e.textContent=s;e.hidden=!s}"
                  "a.onplay=a.onwaiting=function(){clearTimeout(t);t=setTimeout(function(){"
-                 "say('Zvuk se zatim nenacetl. Nactete stranku znovu, ukaze se, jestli se prave "
-                 "neco stahuje.')},3000)};"
+                 "say(a.dataset.w)},3000)};"
                  "a.onplaying=function(){say('')};a.onpause=function(){clearTimeout(t)};"
-                 "a.onerror=function(){say('Zvuk ted nejde prehrat. Zarizeni mozna prave nahrava, "
-                 "nebo spi (probudite ho tlacitkem PWR). Zkuste to za chvili a nactete stranku znovu.')}})()</script>");
+                 "a.onerror=function(){say(a.dataset.e)}})()</script>");
     if (audio_srv_download(busy, &pct, &id)) {
-        snprintf(line, sizeof(line), "<form method=post action=/audio-stop><p class=w>Prave se "
-                 "stahuje %.*s (%d %%). Prehrat pujde, az to skonci.</p>"
-                 "<input type=hidden name=n value=%.*s><input type=hidden name=s value=%08lx>"
-                 "<button class=q>Zastavit stahovani</button></form>",
-                 base_len(busy), busy, pct, base_len(wav), wav, (unsigned long)id);
-        page_send(p, line);
+        page_send(p, "<form method=post action=/audio-stop><p class=w>");
+        page_textf(p, _("%.*s is just being downloaded (%d %%). Playback will work when it ends."),
+                   base_len(busy), busy, pct);
+        snprintf(line, sizeof(line), "</p><input type=hidden name=n value=%.*s>"
+                 "<input type=hidden name=s value=%08lx><button class=q>", base_len(wav), wav, (unsigned long)id);
+        page_el(p, line, _("Stop the download"), "</button></form>");
     }
     if (audio_srv_url(req, wav, true, url, sizeof(url))) {
-        page_send(p, "<p class=mut>Behem stahovani zvuku nejde prehravat.</p>"
-                     "<a class='btn q' href=\"");
+        page_el(p, "<p class=mut>", _("Playback does not work while audio is being downloaded."), "</p>");
+        page_send(p, "<a class='btn q' href=\"");
         page_send(p, url);
-        page_send(p, "\">Stahnout WAV</a> ");
+        page_el(p, "\">", _("Download WAV"), "</a> ");
     }
 }
 
@@ -703,8 +712,8 @@ static esp_err_t detail_get_handler(httpd_req_t *req)
     svc_jobs_view(wav, &v);
     if (!v.wav && !v.txt) {
         free(d);
-        return v.io_error ? error_page(req, "503 Service Unavailable", "SD karta neni dostupna.")
-                          : error_page(req, "404 Not Found", "Tahle nahravka v zarizeni uz neni.");
+        return v.io_error ? error_page(req, "503 Service Unavailable", msg_no_card())
+                          : error_page(req, "404 Not Found", msg_gone());
     }
     char date[24], size[16], dur[16], line[320];
     const int bl = base_len(wav);
@@ -714,59 +723,58 @@ static esp_err_t detail_get_handler(httpd_req_t *req)
     rec_duration(v.wav_size, dur, sizeof(dur));
 
     page_t p;
-    page_begin_nav(&p, req, "Nahravka", PAGE_RECORDINGS);
-    page_send(&p, "<p><a href=/recordings>&larr; Nahravky</a></p><div class=card><h2>");
+    page_begin_nav(&p, req, _("Recording"), PAGE_RECORDINGS);
+    page_el(&p, "<p><a href=/recordings>&larr; ", _("Recordings"), "</a></p><div class=card><h2>");
     page_send_esc_n(&p, d->title, strlen(d->title));
     page_send(&p, "</h2><p class=mut>");
     char label[TYPE_NAME_MAX + 1];
     svc_types_label(wav, label, sizeof(label));
-    page_send_esc(&p, label);
-    snprintf(line, sizeof(line), "%s%s &middot; %s%s%s &middot; %.*s</p>",
-             date[0] ? " &middot; " : "", date,
-             v.wav ? size : "bez zvuku", v.wav ? " &middot; " : "", v.wav ? dur : "", bl, wav);
+    page_text(&p, label);
+    snprintf(line, sizeof(line), "%s%s &middot; ", date[0] ? " &middot; " : "", date);
+    page_el(&p, line, v.wav ? size : _("no audio"), "");
+    snprintf(line, sizeof(line), "%s%s &middot; %.*s</p>", v.wav ? " &middot; " : "", v.wav ? dur : "", bl, wav);
     page_send(&p, line);
     if (v.io_error) {
-        page_send(&p, "<p class=w>Cast udaju se z SD karty nepodarilo precist.</p>");
+        page_el(&p, "<p class=w>", _("Some data could not be read from the SD card."), "</p>");
     }
     if (v.wav) {
         send_player(&p, req, wav);
     }
     if (v.txt) {
-        snprintf(line, sizeof(line), "<a class='btn q' href=\"/rec?f=%.*s.txt\">Stahnout TXT</a> ", bl, wav);
-        page_send(&p, line);
+        snprintf(line, sizeof(line), "<a class='btn q' href=\"/rec?f=%.*s.txt\">", bl, wav);
+        page_el(&p, line, _("Download TXT"), "</a> ");
     }
-    snprintf(line, sizeof(line), "<a class='btn q' href=\"/delete?n=%.*s\">Smazat...</a></div>", bl, wav);
-    page_send(&p, line);
+    snprintf(line, sizeof(line), "<a class='btn q' href=\"/delete?n=%.*s\">", bl, wav);
+    page_el(&p, line, _("Delete..."), "</a></div>");
 
     if (!v.txt) {
-        page_send(&p, "<p class=card>");
-        page_send(&p, no_txt_text(&v));
-        page_send(&p, "</p>");
+        page_el(&p, "<p class=card>", no_txt_text(&v), "</p>");
         send_retry(&p, wav, &v);
     } else {
         uint32_t off = parse_offset(d->q, qn, v.txt_size);
         bool parts = off > 0 || v.txt_size > TXT_PART;
-        page_send(&p, "<div class=card><div class=p><b>Prepis</b>"
-                      "<button class=q style='margin:0 0 0 auto' onclick=\"var r=document.createRange(),"
-                      "s=getSelection();r.selectNodeContents(document.getElementById('t'));"
-                      "s.removeAllRanges();s.addRange(r);this.textContent="
-                      "document.execCommand('copy')?'Zkopirovano':'Oznaceno, zkopirujte'\">");
-        page_send(&p, parts ? "Kopirovat tuto cast</button></div>" : "Kopirovat</button></div>");
+        page_el(&p, "<div class=card><div class=p><b>", _("Transcript"), "</b>");
+        page_el(&p, "<button class=q style='margin:0 0 0 auto' data-c=\"", _("Copied"), "\"");
+        page_el(&p, " data-m=\"", _("Selected, copy it"), "\" onclick=\"var r=document.createRange(),"
+                "s=getSelection();r.selectNodeContents(document.getElementById('t'));"
+                "s.removeAllRanges();s.addRange(r);this.textContent="
+                "document.execCommand('copy')?this.dataset.c:this.dataset.m\">");
+        page_el(&p, "", parts ? _("Copy this part") : _("Copy"), "</button></div>");
         uint32_t next = v.txt_size > 0 ? send_txt(&p, d->io, wav, off, v.txt_size) : 0;
         if (v.txt_size == 0) {
-            page_send(&p, "<p class=mut>(prazdny prepis)</p>");
+            page_el(&p, "<p class=mut>", _("[empty transcript]"), "</p>");
         }
         page_send(&p, "</div>");
         if (parts) {
             page_send(&p, "<div class=p>");
             if (off > 0) {
-                snprintf(line, sizeof(line), "<a href=\"/r?n=%.*s\">Od zacatku</a>", bl, wav);
-                page_send(&p, line);
+                snprintf(line, sizeof(line), "<a href=\"/r?n=%.*s\">", bl, wav);
+                page_el(&p, line, _("From the start"), "</a>");
             }
             if (next > 0) {
-                snprintf(line, sizeof(line), "<a href=\"/r?n=%.*s&amp;o=%lu\">Dalsi cast &rarr;</a>",
-                         bl, wav, (unsigned long)next);
-                page_send(&p, line);
+                snprintf(line, sizeof(line), "<a href=\"/r?n=%.*s&amp;o=%lu\">", bl, wav,
+                         (unsigned long)next);
+                page_el(&p, line, _("Next part"), " &rarr;</a>");
             }
             page_send(&p, "</div>");
         }
@@ -795,8 +803,7 @@ static esp_err_t download_get_handler(httpd_req_t *req)
     if (form_field(buf, qn, "f", f, sizeof(f)) <= 0 || !store_name_parse(f, &id, &ext) ||
         (ext != STORE_WAV && ext != STORE_TXT)) {
         free(buf);
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Neplatny nazev nahravky.");
-        return ESP_FAIL;
+        return page_error(req, "400 Bad Request", _("Invalid name of the recording."));
     }
     snprintf(name, sizeof(name), "%s_%04d.%s", id.kind == STORE_KIND_TASK ? "task" : "rec",
              id.index % 10000, ext == STORE_WAV ? "wav" : "txt");
@@ -804,16 +811,16 @@ static esp_err_t download_get_handler(httpd_req_t *req)
         char url[AUDIO_URL_MAX];
         free(buf);
         return audio_srv_url(req, name, true, url, sizeof(url)) ? redirect(req, url)
-            : error_page(req, "503 Service Unavailable", "Stahovani zvuku ted neni dostupne.");
+            : error_page(req, "503 Service Unavailable", _("Downloading audio is not available now."));
     }
     if (!svc_store_file_path(name, path, sizeof(path)) || !svc_store_use_begin(name)) {
         free(buf);
-        return error_page(req, "503 Service Unavailable", "Nahravka se prave maze.");
+        return error_page(req, "503 Service Unavailable", msg_deleting());
     }
     esp_err_t r;
     FILE *file = fopen(path, "rb");
     if (file == NULL) {
-        r = error_page(req, "404 Not Found", "Tenhle soubor v zarizeni neni.");
+        r = error_page(req, "404 Not Found", _("This file is not in the device."));
     } else {
         char disp[64];
         snprintf(disp, sizeof(disp), "attachment; filename=\"%s\"", name);
@@ -847,31 +854,32 @@ static esp_err_t download_get_handler(httpd_req_t *req)
 typedef struct {
     del_what_t what;
     const char *value;
-    const char *text;
+    const char *name;       // through i18n_tr(), like the note
+    const char *note;
 } del_opt_t;
 
 static const del_opt_t s_opts[] = {
-    { DEL_ALL, "all", "<b>Vse</b> - v zarizeni nezustane nic" },
-    { DEL_WAV, "wav", "<b>Jen zvuk</b> - prepis zustane" },
-    { DEL_TXT, "txt", "<b>Jen prepis</b> - zvuk zustane a sam se znovu neodesle" },
+    { DEL_ALL, "all", N_("Everything"),          N_("nothing stays in the device") },
+    { DEL_WAV, "wav", N_("Only the audio"),      N_("the transcript stays") },
+    { DEL_TXT, "txt", N_("Only the transcript"), N_("the audio stays and is not uploaded again by itself") },
 };
 #define OPT_COUNT (sizeof(s_opts) / sizeof(s_opts[0]))
 
 static const char *blocked_text(const del_view_t *v)
 {
     if (v->io_error) {
-        return "Udaje o nahravce se z SD karty nepodarilo precist, proto ji ted smazat nejde.";
+        return _("The data about the recording could not be read from the SD card, so it cannot be deleted now.");
     }
     // busy prvni: rozepsany .tmp fronty neni zbytek po vypadku
     if (v->busy) {
-        return "Zarizeni prave nahrava nebo s nahravkou pracuje, zkuste to za chvili.";
+        return msg_busy();
     }
     if (v->leftover) {
-        return "Vedle nahravky zustal nedokonceny soubor po vypadku. Vlozte SD kartu do pocitace, "
-               "nejdriv na ni spustte kontrolu disku a pak ve slozkach recordings, transcripts "
-               "a system smazte soubory teto nahravky koncici na .part nebo .tmp.";
+        return _("An unfinished file was left next to the recording after a power failure. Put the SD card in a "
+                 "computer, first run a disk check on it and then delete the files of this recording ending "
+                 "with .part or .tmp in the folders recordings, transcripts and system.");
     }
-    return "Nahravka jeste ceka na prepis. Smazat pujde, az bude prepis hotovy.";
+    return _("The recording is still waiting for its transcript. It can be deleted when the transcript is ready.");
 }
 
 // Co je na serveru, tvrdi stranka jen podle toho, co ma zarizeni zapsane.
@@ -879,19 +887,21 @@ static void send_server_note(page_t *p, const char *wav, const del_view_t *v)
 {
     char job[64];
     if (v->openai) {
-        page_send(p, "<p class=mut>Prepis je z OpenAI, InkScriptio kopii nema.</p>");
+        page_el(p, "<p class=mut>", _("The transcript is from OpenAI, InkScriptio has no copy."), "</p>");
         return;
     }
+    const char *text;
     if (v->state == JOB_UI_ON_WEB) {    // server ji uz mel, cislo ulohy zarizeni nezna
-        page_send(p, "<p class=mut>Nahravka uz je na InkScriptio. "
-                     "Maze se jen ze zarizeni, na serveru zustane.</p>");
-        return;
+        text = _("The recording is already on InkScriptio. It is deleted only from the device and stays on "
+                 "the server.");
+    } else if (svc_store_inf_get(wav, "job", job, sizeof(job)) == STORE_INF_OK && job[0] != '\0') {
+        text = _("The recording was uploaded to InkScriptio. The device does not check whether it is still "
+                 "there. It is deleted only from the device and stays on the server.");
+    } else {
+        text = _("The device does not know whether the recording is also on the server. It is deleted only "
+                 "from the device; if it is on the server, it stays there.");
     }
-    bool sent = svc_store_inf_get(wav, "job", job, sizeof(job)) == STORE_INF_OK && job[0] != '\0';
-    page_send(p, sent ? "<p class=mut>Nahravka se odeslala na InkScriptio. Jestli tam porad je, "
-                        "zarizeni neoveruje. Maze se jen ze zarizeni, na serveru zustane.</p>"
-                      : "<p class=mut>Zarizeni nevi, jestli je nahravka i na serveru. "
-                        "Maze se jen ze zarizeni, pokud na serveru je, zustane tam.</p>");
+    page_el(p, "<p class=mut>", text, "</p>");
 }
 
 static esp_err_t send_delete_page(httpd_req_t *req, const char *wav, const char *note)
@@ -899,7 +909,7 @@ static esp_err_t send_delete_page(httpd_req_t *req, const char *wav, const char 
     del_view_t v;
     svc_jobs_view(wav, &v);
     if (!v.wav && !v.txt && !v.io_error) {
-        return error_page(req, "404 Not Found", "Tahle nahravka v zarizeni uz neni.");
+        return error_page(req, "404 Not Found", msg_gone());
     }
     char date[24], title[88], line[256];
     const int bl = base_len(wav);
@@ -907,29 +917,25 @@ static esp_err_t send_delete_page(httpd_req_t *req, const char *wav, const char 
     make_title(wav, v.txt, date, title, sizeof(title));
 
     page_t p;
-    page_begin_nav(&p, req, "Smazat nahravku", PAGE_RECORDINGS);
-    snprintf(line, sizeof(line), "<p><a href=\"/r?n=%.*s\">&larr; Zpet</a></p>", bl, wav);
-    page_send(&p, line);
+    page_begin_nav(&p, req, _("Delete the recording"), PAGE_RECORDINGS);
+    snprintf(line, sizeof(line), "<p><a href=\"/r?n=%.*s\">&larr; ", bl, wav);
+    page_el(&p, line, _("Back"), "</a></p>");
     if (note != NULL) {
-        page_send(&p, "<p class=w>");
-        page_send(&p, note);
-        page_send(&p, "</p>");
+        page_el(&p, "<p class=w>", note, "</p>");
     }
     page_send(&p, "<p><b>");
     page_send_esc_n(&p, title, strlen(title));
     page_send(&p, "</b><br><span class=mut>");
     char label[TYPE_NAME_MAX + 1];
     svc_types_label(wav, label, sizeof(label));
-    page_send_esc(&p, label);
+    page_text(&p, label);
     snprintf(line, sizeof(line), "%s%s &middot; %.*s</span></p>",
              date[0] ? " &middot; " : "", date, bl, wav);
     page_send(&p, line);
 
     unsigned mask = del_allowed(&v);
     if (mask == 0) {
-        page_send(&p, "<p class=card>");
-        page_send(&p, blocked_text(&v));
-        page_send(&p, "</p>");
+        page_el(&p, "<p class=card>", blocked_text(&v), "</p>");
     } else {
         send_stamp_form(&p, "/delete", wav, &v);
         bool single = (mask & (mask - 1)) == 0;
@@ -940,20 +946,19 @@ static esp_err_t send_delete_page(httpd_req_t *req, const char *wav, const char 
             page_send(&p, single ? "<input type=hidden name=w value="
                                  : "<label class=c><input type=radio name=w required value=");
             page_send(&p, s_opts[i].value);
-            page_send(&p, single ? "><p>" : "><span>");
-            page_send(&p, s_opts[i].text);
-            page_send(&p, single ? "</p>" : "</span></label>");
+            page_el(&p, single ? "><p><b>" : "><span><b>", i18n_tr(s_opts[i].name), "</b> - ");
+            page_el(&p, "", i18n_tr(s_opts[i].note), single ? "</p>" : "</span></label>");
         }
         if (del_needs_warning(&v)) {
-            page_send(&p, v.wav && v.txt ? "<p class=w>Prepis je prazdny. Smazanim zvuku muzete "
-                                           "o nahravku prijit uplne.</p>"
-                        : v.wav ? "<p class=w>Prepis v zarizeni neni. Smazanim zvuku muzete "
-                                  "o nahravku prijit uplne.</p>"
-                                : "<p class=w>Zvuk uz v zarizeni neni. Smazanim prepisu muzete "
-                                  "o nahravku prijit uplne.</p>");
+            page_el(&p, "<p class=w>", v.wav && v.txt
+                ? _("The transcript is empty. By deleting the audio you may lose the recording completely.")
+                : v.wav
+                ? _("There is no transcript in the device. By deleting the audio you may lose the recording completely.")
+                : _("The audio is no longer in the device. By deleting the transcript you may lose the recording completely."),
+                "</p>");
         }
         send_server_note(&p, wav, &v);
-        page_send(&p, "<button class=sec>Smazat ze zarizeni</button></form>");
+        page_el(&p, "<button class=sec>", _("Delete from the device"), "</button></form>");
     }
     return page_end(&p);
 }
@@ -989,19 +994,19 @@ static bool read_change(httpd_req_t *req, change_form_t *c, esp_err_t *ret)
         return false;
     }
     if (!svc_wifi_portal_same_origin(req)) {
-        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN,
-                            "Pozadavek odmitnut. Otevrete portal pres IP adresu zarizeni.");
+        page_error(req, "403 Forbidden",
+                   _("Request refused. Open the portal at the IP address of the device."));
         return false;
     }
     char ctype[48] = "";
     static const char form[] = "application/x-www-form-urlencoded";
     if (httpd_req_get_hdr_value_str(req, "Content-Type", ctype, sizeof(ctype)) != ESP_OK ||
         strncasecmp(ctype, form, sizeof(form) - 1) != 0) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Neplatny formular.");
+        page_error(req, "400 Bad Request", _("Invalid form."));
         return false;
     }
     if (req->content_len > FORM_MAX) {
-        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Formular je prilis dlouhy.");
+        page_error(req, "413 Content Too Large", _("The form is too long."));
         return false;
     }
     char body[FORM_MAX + 1];
@@ -1020,7 +1025,7 @@ static bool read_change(httpd_req_t *req, change_form_t *c, esp_err_t *ret)
         !wav_from_base(base, c->wav) || form_field(body, got, "s", s, sizeof(s)) != 8 ||
         strspn(s, "0123456789abcdef") != 8 ||
         form_field(body, got, "w", c->what, sizeof(c->what)) == FORM_BAD) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Neplatny formular.");
+        page_error(req, "400 Bad Request", _("Invalid form."));
         return false;
     }
     c->stamp = (uint32_t)strtoul(s, NULL, 16);
@@ -1038,8 +1043,8 @@ static esp_err_t to_detail(httpd_req_t *req, const char *wav)
 static esp_err_t change_error(httpd_req_t *req, svc_del_result_t r, const char *io_text)
 {
     return error_page(req, r == SVC_DEL_IO ? "500 Internal Server Error" : "409 Conflict",
-        r == SVC_DEL_BUSY ? "Zarizeni prave nahrava nebo s nahravkou pracuje, zkuste to za chvili." :
-        r == SVC_DEL_IO   ? io_text : "Novy prepis teto nahravky ted ziskat nejde.");
+        r == SVC_DEL_BUSY ? msg_busy() :
+        r == SVC_DEL_IO   ? io_text : _("A new transcript of this recording is not possible now."));
 }
 
 static esp_err_t delete_post_handler(httpd_req_t *req)
@@ -1056,17 +1061,17 @@ static esp_err_t delete_post_handler(httpd_req_t *req)
         }
     }
     if (opt == NULL) {
-        return send_delete_page(req, c.wav, "Vyberte, co se ma smazat.");
+        return send_delete_page(req, c.wav, _("Choose what to delete."));
     }
     svc_del_result_t r = svc_jobs_delete(c.wav, opt->what, c.stamp);
     if (r == SVC_DEL_CHANGED) {
-        return send_delete_page(req, c.wav, "Nahravka se mezitim zmenila, nic se nesmazalo.");
+        return send_delete_page(req, c.wav, _("The recording has changed in the meantime, nothing was deleted."));
     }
     if (r == SVC_DEL_REFUSED) {     // stranka vypise i duvod
-        return send_delete_page(req, c.wav, "Tuhle nahravku ted smazat nejde.");
+        return send_delete_page(req, c.wav, _("This recording cannot be deleted now."));
     }
     if (r != SVC_DEL_OK) {
-        return change_error(req, r, "Mazani se nedokoncilo, zkontrolujte SD kartu.");
+        return change_error(req, r, _("Deleting did not finish, check the SD card."));
     }
     return opt->what == DEL_ALL ? redirect(req, "/recordings") : to_detail(req, c.wav);
 }
@@ -1080,7 +1085,7 @@ static esp_err_t redo_post_handler(httpd_req_t *req)
     }
     svc_del_result_t r = svc_jobs_retry_txt(c.wav, c.stamp);
     return (r == SVC_DEL_OK || r == SVC_DEL_CHANGED) ? to_detail(req, c.wav)
-        : change_error(req, r, "Zmenu se nepodarilo zapsat, zkontrolujte SD kartu.");
+        : change_error(req, r, _("The change could not be written, check the SD card."));
 }
 
 // Same checks as a change of a recording; "n" is the page to return to.
