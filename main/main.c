@@ -196,7 +196,7 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
             ESP_LOGI(TAG, "mode -> %s", next == APP_MODE_TASKS ? "UKOLY" : "MEETING");
         } else {
             ESP_LOGE(TAG, "mode: nvs commit selhal - rezim nezmenen");
-            ui_set_activity("MODE ERR");         // nebo obdobna UI indikace
+            ui_set_activity("CHYBA REZIMU");
         }
         return;
     }
@@ -320,7 +320,7 @@ static bool rec_snapshot(uint32_t *gen)
 static void sleep_abort(bool automatic)
 {
     if (!automatic) {
-        ui_set_activity("BUSY");
+        ui_set_activity("ZARIZENI PRACUJE");
     }
     xSemaphoreTake(s_rec_lock, portMAX_DELAY);
     s_sleep_committed = false;

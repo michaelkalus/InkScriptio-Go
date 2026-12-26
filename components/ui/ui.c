@@ -27,7 +27,7 @@ static lv_obj_t *s_splash = NULL;    // uvodni logo
 static volatile bool s_starting = false;   // viz ui_is_starting()
 static lv_obj_t *s_title = NULL;
 static lv_obj_t *s_rec = NULL;       // REC (nahravani)
-static lv_obj_t *s_trans = NULL;     // stav prepisu (UPLOAD/PREPIS/HOTOVO)
+static lv_obj_t *s_trans = NULL;     // transcription status (ODESILAM/PREPIS/HOTOVO)
 static lv_obj_t *s_queue = NULL;     // pocet cekajicich na prepis (fronta)
 static lv_obj_t *s_mode = NULL;      // titulek rezimu (MEETING/UKOLY)
 static lv_obj_t *s_net = NULL;
@@ -98,17 +98,18 @@ static void mic_set_hidden(bool hidden)
     }
 }
 
-// Barva stavoveho textu podle vyznamu (texty posila svc_jobs / main).
+// Status text color by meaning. The texts come from svc_jobs and main and must
+// match them exactly; "CHYBA" is a prefix (CHYBA KARTY, CHYBA REZIMU).
 static uint32_t activity_color(const char *text)
 {
     if (strcmp(text, "HOTOVO") == 0) {
         return GO_OK;
     }
-    if (strncmp(text, "CHYBA", 5) == 0 || strcmp(text, "MODE ERR") == 0 ||
-        strcmp(text, "PLNO") == 0 || strcmp(text, "NET?") == 0) {
+    if (strncmp(text, "CHYBA", 5) == 0 || strcmp(text, "PLNO") == 0 ||
+        strcmp(text, "BEZ SITE") == 0) {
         return GO_REC;
     }
-    return GO_WAIT;   // UPLOAD, PREPIS, BUSY
+    return GO_WAIT;   // ODESILAM, PREPIS, ZARIZENI PRACUJE
 }
 
 static const char *battery_symbol(int pct)
@@ -221,7 +222,7 @@ esp_err_t ui_init(bool left_handed)
     lv_obj_align(s_timer, LV_ALIGN_TOP_MID, 0, Y_TIMER);
     lv_obj_add_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
 
-    // Stav prepisu (UPLOAD/PREPIS/HOTOVO/...), barva podle vyznamu.
+    // Transcription status (ODESILAM/PREPIS/HOTOVO/...), color by meaning.
     s_trans = make_label(s_main, go_font_text, GO_WAIT);
     lv_obj_align(s_trans, LV_ALIGN_TOP_MID, 0, Y_ACTIVITY);
 
@@ -284,7 +285,7 @@ void ui_set_status(bool connected, bool portal, const char *ip,
     char buf[128];
     if (portal) {
         // Setup rezim: vse potrebne k pripojeni na portal
-        snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " SETUP\nAP: %s\nPW: %s\nIP: %s",
+        snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " NASTAVENI\nSit: %s\nHeslo: %s\nIP: %s",
                  ap_ssid ? ap_ssid : "?",
                  ap_pass ? ap_pass : "?",
                  (ip != NULL && ip[0] != '\0') ? ip : "192.168.4.1");

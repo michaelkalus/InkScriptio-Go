@@ -28,7 +28,7 @@ void ui_set_status(bool connected, bool portal, const char *ip,
 // Indikace nahravani (zobrazi "REC m:ss"; recording=false skryje).
 void ui_show_recording(bool recording, uint32_t seconds);
 
-// Stavovy text uprostred (napr. "UPLOAD", "PREPIS", "HOTOVO"). "" skryje.
+// Status text in the middle (e.g. "ODESILAM", "PREPIS", "HOTOVO"). "" hides it.
 void ui_set_activity(const char *text);
 
 // Ukazatel mikrofonu pod casem nahravani (dBFS, -60..0): vypln = aktualni
@@ -78,7 +78,7 @@ bool ui_show_menu(const char *const *items, int count, int selected);
 // count == 0 -> hlaska "Zadne nahravky".
 bool ui_show_browse_list(const ui_row_t *rows, int count, int selected_in_window,
                          int total, int first_index, bool is_meeting);
-// Detail: nova stranka (NUL-terminovana) vzdy od vrchu; [PROC] kdyz worker_busy.
+// Detail: new page (NUL-terminated), always from the top; [PRACUJE] when worker_busy.
 bool ui_browse_detail_show_page(const char *title, ui_item_state_t state, bool worker_busy,
                                 const char *page);
 // Detail bez textu prepisu (PENDING/ERROR/chyba cteni/prazdny).
