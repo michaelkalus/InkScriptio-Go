@@ -5,7 +5,8 @@
   i18n.py check              the .pot is up to date and every po/*.po is valid
   i18n.py generate --out F   write the C table for the firmware
 
-Texts in the code are English: _("text"), or N_("text") in static data. How to
+Texts in the code are English: _("text"), or N_("text") in static data. A
+comment "i18n: max=N" on the same or previous line limits the length. How to
 add a language is described in CONTRIBUTING.md. Uses the standard library only.
 """
 import argparse

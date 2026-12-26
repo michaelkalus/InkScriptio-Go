@@ -1,5 +1,7 @@
 #include "ui.h"
 
+#include "i18n.h"
+
 #include <stdio.h>
 #include <string.h>
 #include "esp_lvgl_port.h"
@@ -27,7 +29,7 @@ static lv_obj_t *s_splash = NULL;    // uvodni logo
 static volatile bool s_starting = false;   // viz ui_is_starting()
 static lv_obj_t *s_title = NULL;
 static lv_obj_t *s_rec = NULL;       // REC (nahravani)
-static lv_obj_t *s_trans = NULL;     // transcription status (ODESILAM/PREPIS/HOTOVO)
+static lv_obj_t *s_trans = NULL;     // transcription status (SENDING/TRANSCRIBING/DONE)
 static lv_obj_t *s_queue = NULL;     // pocet cekajicich na prepis (fronta)
 static lv_obj_t *s_mode = NULL;      // selected recording type
 static lv_obj_t *s_net = NULL;
@@ -37,7 +39,7 @@ static lv_obj_t *s_timer = NULL;     // velky cas nahravani
 static lv_obj_t *s_meter = NULL;     // ukazatel mikrofonu (podklad + dalsi v nem)
 static lv_obj_t *s_meter_fill[3];    // zelena / zluta / cervena cast
 static lv_obj_t *s_meter_peak = NULL;
-static lv_obj_t *s_mic_text = NULL;  // ZVUK DOBRY / ZVUK SLABY / TICHO? / MOC NAHLAS
+static lv_obj_t *s_mic_text = NULL;  // GOOD SOUND / WEAK SOUND / NO SOUND? / TOO LOUD
 
 // Svisle pozice (od horniho okraje) - viz design system, InkScriptio Go.
 #define Y_TITLE     84
@@ -62,6 +64,17 @@ static lv_obj_t *make_label(lv_obj_t *parent, const lv_font_t *font, uint32_t co
     lv_obj_set_style_text_font(l, font, 0);
     lv_obj_set_style_text_color(l, lv_color_hex(color), 0);
     lv_label_set_text(l, "");
+    return l;
+}
+
+// One centered line. A long translation ends with dots, never outside the display.
+static lv_obj_t *make_line(lv_obj_t *parent, const lv_font_t *font, uint32_t color, int y)
+{
+    lv_obj_t *l = make_label(parent, font, color);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_DOT);
+    lv_obj_set_size(l, GO_SCR_W - 2 * GO_INSET, lv_font_get_line_height(font));
+    lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(l, LV_ALIGN_TOP_MID, 0, y);
     return l;
 }
 
@@ -96,20 +109,6 @@ static void mic_set_hidden(bool hidden)
             lv_obj_clear_flag(all[i], LV_OBJ_FLAG_HIDDEN);
         }
     }
-}
-
-// Status text color by meaning. The texts come from svc_jobs and main and must
-// match them exactly; "CHYBA" is a prefix (CHYBA KARTY, CHYBA TYPU).
-static uint32_t activity_color(const char *text)
-{
-    if (strcmp(text, "HOTOVO") == 0) {
-        return GO_OK;
-    }
-    if (strncmp(text, "CHYBA", 5) == 0 || strcmp(text, "PLNO") == 0 ||
-        strcmp(text, "BEZ SITE") == 0) {
-        return GO_REC;
-    }
-    return GO_WAIT;   // ODESILAM, PREPIS, ZARIZENI PRACUJE
 }
 
 #define MODE_BAT_W 80      // battery icon and percent next to the type name
@@ -203,9 +202,8 @@ esp_err_t ui_init(bool left_handed)
     lv_obj_align(s_bat, LV_ALIGN_TOP_RIGHT, -GO_INSET, GO_INSET);
 
     // Klid: nazev produktu.
-    s_title = make_label(s_main, go_font_title, GO_TEXT_2);
+    s_title = make_line(s_main, go_font_title, GO_TEXT_2, Y_TITLE);
     lv_label_set_text(s_title, PRODUCT_NAME);
-    lv_obj_align(s_title, LV_ALIGN_TOP_MID, 0, Y_TITLE);
 
     // Nahravani: tecka + REC, pod tim velky cas. Skryte, dokud se nenahrava.
     s_rec = make_label(s_main, go_font_title, GO_REC);
@@ -227,9 +225,8 @@ esp_err_t ui_init(bool left_handed)
     lv_obj_align(s_timer, LV_ALIGN_TOP_MID, 0, Y_TIMER);
     lv_obj_add_flag(s_timer, LV_OBJ_FLAG_HIDDEN);
 
-    // Transcription status (ODESILAM/PREPIS/HOTOVO/...), color by meaning.
-    s_trans = make_label(s_main, go_font_text, GO_WAIT);
-    lv_obj_align(s_trans, LV_ALIGN_TOP_MID, 0, Y_ACTIVITY);
+    // Transcription status (SENDING/TRANSCRIBING/DONE/...).
+    s_trans = make_line(s_main, go_font_text, GO_WAIT, Y_ACTIVITY);
 
     // Ukazatel mikrofonu (jen pri nahravani): pruh a pod nim slovni hodnoceni.
     s_meter = make_rect(s_main, METER_W, METER_H, GO_LINE);
@@ -241,8 +238,7 @@ esp_err_t ui_init(bool left_handed)
         lv_obj_set_pos(s_meter_fill[i], meter_x(zone_from[i]), 0);
     }
     s_meter_peak = make_rect(s_meter, 2, METER_H, GO_TEXT);
-    s_mic_text = make_label(s_main, go_font_text, GO_OK);
-    lv_obj_align(s_mic_text, LV_ALIGN_TOP_MID, 0, Y_METER_TXT);
+    s_mic_text = make_line(s_main, go_font_text, GO_OK, Y_METER_TXT);
     mic_set_hidden(true);
 
     // Spodni radek: sit vlevo (v setup rezimu vic radku, roste nahoru),
@@ -287,16 +283,19 @@ void ui_set_status(bool connected, bool portal, const char *ip,
     if (!lvgl_port_lock(50)) {   // timeout - radeji preskoc update nez zaseknout task
         return;
     }
-    char buf[128];
+    char buf[400];
     if (portal) {
         // Setup rezim: vse potrebne k pripojeni na portal
-        snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " NASTAVENI\nSit: %s\nHeslo: %s\nIP: %s",
+        snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " ");
+        size_t n = strlen(buf);
+        snprintf(buf + n, sizeof(buf) - n, _("SETUP\nNetwork: %s\nPassword: %s\nIP: %s"),
                  ap_ssid ? ap_ssid : "?",
                  ap_pass ? ap_pass : "?",
                  (ip != NULL && ip[0] != '\0') ? ip : "192.168.4.1");
         // Setup: plna sirka (fronta vpravo je prazdna), at se nazev site nezalomi
         // a 4 radky nezasahnou do stavove hlasky nad nimi.
         lv_obj_set_width(s_net, GO_SCR_W - 2 * GO_INSET);
+        lv_obj_set_style_text_font(s_net, go_font_text, 0);   // the mono font is ASCII only
         lv_label_set_text(s_net, buf);
         lv_obj_set_style_text_color(s_net, lv_color_hex(GO_TEXT_2), 0);   // jediny obsah obrazovky
         lv_label_set_text(s_bat, "");
@@ -307,6 +306,7 @@ void ui_set_status(bool connected, bool portal, const char *ip,
             snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " ...");
         }
         lv_obj_set_width(s_net, GO_SCR_W - 2 * GO_INSET - QUEUE_W);
+        lv_obj_set_style_text_font(s_net, go_font_mono, 0);
         lv_label_set_text(s_net, buf);
         lv_obj_set_style_text_color(s_net, lv_color_hex(GO_MUTED), 0);
         snprintf(buf, sizeof(buf), "%s%d%% %s", charging ? LV_SYMBOL_CHARGE " " : "",
@@ -318,7 +318,7 @@ void ui_set_status(bool connected, bool portal, const char *ip,
     lvgl_port_unlock();
 }
 
-void ui_set_activity(const char *text)
+void ui_set_activity(const char *text, ui_act_tone_t tone)
 {
     if (s_trans == NULL) {
         return;
@@ -326,9 +326,9 @@ void ui_set_activity(const char *text)
     if (!lvgl_port_lock(50)) {   // timeout - radeji preskoc update nez zaseknout task
         return;
     }
-    const char *t = text != NULL ? text : "";
-    lv_label_set_text(s_trans, t);
-    lv_obj_set_style_text_color(s_trans, lv_color_hex(activity_color(t)), 0);
+    lv_label_set_text(s_trans, text != NULL ? text : "");
+    uint32_t color = tone == UI_ACT_OK ? GO_OK : tone == UI_ACT_ERROR ? GO_REC : GO_WAIT;
+    lv_obj_set_style_text_color(s_trans, lv_color_hex(color), 0);
     lvgl_port_unlock();
 }
 
@@ -428,8 +428,11 @@ void ui_show_mic(int peak_db, int hold_db, const char *text, ui_mic_tone_t tone)
     lv_obj_set_x(s_meter_peak, px > 0 ? px : 0);
 
     // Text jen pri zmene (kazde nastaveni znamena prekresleni).
+    // Compared with the last text, a label with dots does not return the whole one.
+    static const char *shown;
     const char *t = text != NULL ? text : "";
-    if (strcmp(lv_label_get_text(s_mic_text), t) != 0) {
+    if (shown != t) {
+        shown = t;
         lv_label_set_text(s_mic_text, t);
         lv_obj_set_style_text_color(s_mic_text, lv_color_hex(tone == UI_MIC_ERROR ? GO_REC :
                                     tone == UI_MIC_WARN ? GO_WAIT : GO_OK), 0);

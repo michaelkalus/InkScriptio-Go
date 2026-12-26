@@ -22,7 +22,7 @@ int main(void)
     assert(i18n_select("cs") && i18n_current() == 1);
     assert(strcmp(_("A"), "Aa") == 0);                  // first, last and between
     assert(strcmp(_("a"), "aa") == 0);
-    assert(strcmp(_(STATIC_TEXT), "Zpet") == 0);
+    assert(strcmp(i18n_tr(STATIC_TEXT), "Zpet") == 0);
     char b[16];
     snprintf(b, sizeof(b), _("Card %d"), 7);
     assert(strcmp(b, "Karta 7") == 0);

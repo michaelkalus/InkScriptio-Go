@@ -1,7 +1,7 @@
 // i18n - texts of the display and the portal in the selected language.
 //
 // Texts in the code are English. _("text") returns the translation, N_("text")
-// only marks a text in static data, which goes through _() when it is shown.
+// only marks a text in static data, which goes through i18n_tr() when shown.
 // tools/i18n.py collects the texts and compiles po/*.po into a table.
 #pragma once
 

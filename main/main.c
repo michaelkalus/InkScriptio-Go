@@ -33,6 +33,7 @@
 #include "hal_input.h"
 #include "hal_power.h"
 #include "hal_storage.h"
+#include "i18n.h"
 #include "hal_audio.h"
 #include "svc_recorder.h"
 #include "svc_wifi.h"
@@ -128,7 +129,7 @@ static void next_type(void)
         return;
     }
     if (!ok) {
-        ui_set_activity("CHYBA TYPU");
+        ui_set_activity(_("TYPE ERROR"), UI_ACT_ERROR);   // i18n: max=22
         return;
     }
     const rec_type_t type = svc_types_current();
@@ -342,7 +343,7 @@ static bool rec_snapshot(uint32_t *gen)
 static void sleep_abort(bool automatic)
 {
     if (!automatic) {
-        ui_set_activity("ZARIZENI PRACUJE");
+        ui_set_activity(_("DEVICE IS BUSY"), UI_ACT_WAIT);   // i18n: max=22
     }
     xSemaphoreTake(s_rec_lock, portMAX_DELAY);
     s_sleep_committed = false;
@@ -536,13 +537,14 @@ static void rec_mic_update(mic_monitor_t *mon, int *log_ms)
     }
     if (!svc_screen_is_off()) {
         if (mon->warn == MIC_WARN_LOUD) {
-            ui_show_mic(peak, mon->hold_db, "MOC NAHLAS", UI_MIC_ERROR);
+            ui_show_mic(peak, mon->hold_db, _("TOO LOUD"), UI_MIC_ERROR);   // i18n: max=22
         } else if (mon->warn == MIC_WARN_SILENCE) {
-            ui_show_mic(peak, mon->hold_db, "TICHO?", UI_MIC_WARN);
+            ui_show_mic(peak, mon->hold_db, _("NO SOUND?"), UI_MIC_WARN);   // i18n: max=22
         } else if (rate == MIC_RATE_WEAK) {
-            ui_show_mic(peak, mon->hold_db, "ZVUK SLABY", UI_MIC_WARN);
+            ui_show_mic(peak, mon->hold_db, _("WEAK SOUND"), UI_MIC_WARN);   // i18n: max=22
         } else {
-            ui_show_mic(peak, mon->hold_db, rate == MIC_RATE_GOOD ? "ZVUK DOBRY" : NULL, UI_MIC_OK);
+            // i18n: max=22
+            ui_show_mic(peak, mon->hold_db, rate == MIC_RATE_GOOD ? _("GOOD SOUND") : NULL, UI_MIC_OK);
         }
     }
 }
@@ -585,7 +587,8 @@ static void rec_task(void *arg)
         int idx = svc_jobs_next_index(prefix);   // durable NVS commit per nahravku
         if (idx < 1) {                            // -1 = preteceni/nvs chyba, -2 = karta
             ESP_LOGE(TAG, "nelze zalozit nahravku (%s) - index/nvs/karta (%d)", prefix, idx);
-            ui_set_activity(idx == -2 ? "CHYBA" : "PLNO");
+            // i18n: max=22
+            ui_set_activity(idx == -2 ? _("ERROR") : _("FULL"), UI_ACT_ERROR);
             rec_clear_if_gen(my_gen);
             rec_iteration_done();
             continue;
@@ -607,7 +610,7 @@ static void rec_task(void *arg)
             rec_clear_if_gen(my_gen);
             svc_jobs_set_active(NULL);
             ui_show_recording(false, 0);
-            ui_set_activity("CHYBA");
+            ui_set_activity(_("ERROR"), UI_ACT_ERROR);
             rec_iteration_done();
             continue;
         }
@@ -626,7 +629,7 @@ static void rec_task(void *arg)
         int mic_log_ms = 0;
         while (rec_is_recording()) {
             if (svc_recorder_write() != ESP_OK) {
-                ui_set_activity("CHYBA");
+                ui_set_activity(_("ERROR"), UI_ACT_ERROR);
                 break;   // chyba SD/audio -> ukonci nahravku
             }
             rec_mic_update(&mic, &mic_log_ms);
@@ -703,7 +706,7 @@ static void status_task(void *arg)
             }
             if (returned && restart_gate_acquire()) {
                 ESP_LOGW(TAG, "SD karta je zpet - restart");
-                ui_set_notice("NACITAM KARTU");
+                ui_set_notice(_("READING CARD"));   // i18n: max=17
                 vTaskDelay(pdMS_TO_TICKS(500));
                 esp_restart();
             }
@@ -713,10 +716,10 @@ static void status_task(void *arg)
         // presune v pocitaci (tools/sd-presun.sh). Trvale to hlasi web portal.
         bool root_note = svc_store_root_files() > 0 &&
                          esp_timer_get_time() < ROOT_NOTICE_S * 1000000LL;
-        const char *notice = card.state == CARD_MISSING ? "CHYBI KARTA" :
-                             card.state == CARD_UNREADABLE ? "KARTA NEJDE CIST" :
-                             s_low_batt ? "SLABA BATERIE" :
-                             root_note ? "SOUBORY V KORENI" : NULL;
+        const char *notice = card.state == CARD_MISSING ? _("NO CARD") :                  // i18n: max=17
+                             card.state == CARD_UNREADABLE ? _("CARD UNREADABLE") :   // i18n: max=17
+                             s_low_batt ? _("LOW BATTERY") :           // i18n: max=17
+                             root_note ? _("FILES IN ROOT") : NULL;    // i18n: max=17
         if (notice != shown && ui_set_notice(notice)) {
             shown = notice;
             if (notice != NULL) {
@@ -770,10 +773,15 @@ static void status_task(void *arg)
 #define NVS_FAILED_SLEEP_MS  (5 * 60 * 1000)
 static void nvs_failed_halt(void)
 {
-    ui_show_info("Chyba pameti",
-                 "Nastaveni nelze precist.\n"
-                 "Nahravky na karte jsou v poradku.\n"
-                 "Postup: inkscriptio.cz/cs/go");
+    // The language is one of the settings that cannot be read.
+    const char *const text = N_("Settings cannot be read.\n"
+                                "Recordings on the card are safe.\n"
+                                "Help: inkscriptio.cz/en/go");
+    char both[400];
+    i18n_select("cs");
+    snprintf(both, sizeof(both), "%s\n\n%s", text, i18n_tr(text));
+    i18n_select("en");
+    ui_show_info(_("Memory error"), both);
     vTaskDelay(pdMS_TO_TICKS(NVS_FAILED_SLEEP_MS));
     hal_power_deep_sleep();   // nevraci se
 }
@@ -782,6 +790,9 @@ void app_main(void)
 {
     ESP_LOGI(TAG, "firmware %s, deska %s", esp_app_get_description()->version,
              go_board_desc.board);
+
+    // The portal is not translated yet, so there is no choice of language either.
+    i18n_select("cs");
 
     // Ulozici vrstva (NVS pro konfiguraci)
     bool nvs_ok = (hal_storage_nvs_init() == ESP_OK);
