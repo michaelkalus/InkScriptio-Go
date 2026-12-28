@@ -982,6 +982,10 @@ msgid "Two types have the same name."
 msgstr ""
 
 #: components/svc_wifi/svc_wifi.c
+msgid "Undo"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
 msgid "Unknown error."
 msgstr ""
 
@@ -1011,6 +1015,10 @@ msgid ""
 "http://%s\n"
 "\n"
 "+/KEY: QR codes"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Will be deleted when you save."
 msgstr ""
 
 #: components/svc_wifi/svc_wifi.c
