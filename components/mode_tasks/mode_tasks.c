@@ -419,13 +419,13 @@ static int info_page_fix(const info_view_t *v, int page)
     return (page >= 1 && page <= v->qr_n) ? page : 0;
 }
 
-// Co ma byt na displeji (pro zjisteni zmeny pri obnove): data QR nebo text.
+// What the display should show, to notice a change: title and data of the QR code, or the text.
 static void info_key(const info_view_t *v, int page, char *key, size_t cap)
 {
     if (page >= 1) {
-        snprintf(key, cap, "QR%d:%s", page, v->qr[page - 1]);
+        snprintf(key, cap, "QR%d:%s:%s", page, v->qr_title[page - 1], v->qr[page - 1]);
     } else {
-        strlcpy(key, v->text, cap);
+        snprintf(key, cap, "%s:%s", v->title, v->text);
     }
 }
 

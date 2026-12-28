@@ -40,9 +40,11 @@ make -C test/host
   not in separate mass edits.
 - Source and configuration files contain ASCII characters only. Only the
   translations in `po/*.po` use other characters.
-- Texts on the display are written in English as `_("text")` and translated in
-  `po/`. After a change run `python3 tools/i18n.py extract` and update
-  `po/cs.po`. The web portal is still in Czech without diacritics.
+- Texts on the display and in the web portal are written in English as
+  `_("text")` and translated in `po/`. After a change run
+  `python3 tools/i18n.py extract` and update `po/cs.po`.
+- In the portal, send texts with `page_text`, `page_textf` or `page_el`, which
+  escape them. `page_send` is only for HTML from the code.
 - Colors on the display come from `components/ui/include/ui_theme.h`.
 - Do not add a required cloud service. The device sends recordings only to the
   server its owner has set up.

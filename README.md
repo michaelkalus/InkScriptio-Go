@@ -55,6 +55,7 @@ transcription server.
 | On the device | List of recordings with their status, transcript reader, a button to switch the recording type |
 | Recording types | Up to 8 of your own (Meeting and Todo to start with); each one is sent as a tag and decides whether the server keeps the audio after transcription. The copy on the SD card always stays |
 | Web portal | Recordings to play in the browser, recordings and transcripts to download, server, Wi-Fi and device settings, protected by a password unique to each device |
+| Languages | English and Czech on the display and in the portal; [another one](CONTRIBUTING.md#add-a-language) is a single translated file |
 | Battery | The display turns off while recording and when idle; the device goes to sleep by itself |
 
 Tasks are recorded and transcribed. Sending them to a task tracker is not
@@ -92,8 +93,10 @@ transcription server. No firmware has been released yet, so for now
 
 1. **Connect to Wi-Fi.** Without a saved network the device starts its own
    network, `InkScriptio-Go-Setup`, and shows the password and address on the
-   display. Join it, open the address and pick your Wi-Fi. Or put a `wifi.txt`
-   file on the SD card:
+   display. Join it, open the address and pick your Wi-Fi. A button at the top of
+   the page switches the language; later it is in the portal settings or in
+   `device.txt` (`ui_language=en`). A new device starts in English. Or put a
+   `wifi.txt` file on the SD card:
 
    ```ini
    ssid=YourNetwork
@@ -126,8 +129,7 @@ of audio. For longer recordings raise `API_MAX_UPLOAD_MB` on the server.
 | Wake up | press **PWR** |
 
 When the display is off, the first short press only turns it on. Holding **PWR**
-starts or stops recording even in the dark. The device interface is currently in
-Czech.
+starts or stops recording even in the dark.
 
 ## Privacy and data flow
 

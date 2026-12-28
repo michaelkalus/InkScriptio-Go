@@ -37,6 +37,8 @@
 #include "hal_audio.h"
 #include "svc_recorder.h"
 #include "svc_wifi.h"
+#include "svc_lang.h"
+#include "devcfg.h"
 #include "svc_inkscriptio.h"
 #include "svc_jobs.h"
 #include "svc_store.h"
@@ -271,6 +273,16 @@ static bool meeting_keeps_audio(void)
     bool keep = (r == ESP_OK) ? !cfg->delete_after : svc_wifi_portal_server_missing();
     free(cfg);
     return keep;
+}
+
+static void select_language(void)
+{
+    const size_t cap = 2048 + 1;        // the same limit as in the portal
+    char v[DEVCFG_LINE_MAX + 4];
+    char *cfg = malloc(cap);
+    int n = (cfg != NULL) ? fs_read_all(HAL_STORAGE_MOUNT_POINT "/device.txt", cfg, cap) : -1;
+    svc_lang_boot(n > 0 && devcfg_get(cfg, (size_t)n, SVC_LANG_KEY, v, sizeof(v)) ? v : NULL);
+    free(cfg);
 }
 
 // Casove limity z /sdcard/device.txt; chybejici nebo neplatne = vychozi.
@@ -791,14 +803,12 @@ void app_main(void)
     ESP_LOGI(TAG, "firmware %s, deska %s", esp_app_get_description()->version,
              go_board_desc.board);
 
-    // The portal is not translated yet, so there is no choice of language either.
-    i18n_select("cs");
-
     // Ulozici vrstva (NVS pro konfiguraci)
     bool nvs_ok = (hal_storage_nvs_init() == ESP_OK);
     // Heslo zarizeni (sit nastaveni + portal): hned po NVS a PRED ADC/I2S/WiFi -
     // pri prvnim spusteni si na chvili zapina vnitrni zdroj entropie.
     if (nvs_ok) {
+        svc_lang_first_boot();      // before the first write to NVS
         svc_wifi_device_pass_init();
     }
 
@@ -816,6 +826,7 @@ void app_main(void)
         svc_wifi_set_web_locked(true);
     }
 
+    select_language();      // before the first text on the display
     read_limits();
 
     // Slozky na karte a nejvyssi cisla nahravek.

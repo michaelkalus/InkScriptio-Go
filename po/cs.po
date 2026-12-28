@@ -8,23 +8,104 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
+#: components/svc_portal/svc_portal.c
+#, c-format
+msgid "%.*s is just being downloaded (%d %%). Playback will work when it ends."
+msgstr "Právě se stahuje %.*s (%d %%). Přehrát půjde, až to skončí."
+
+#: components/svc_portal/svc_portal.c
+#, c-format
+msgid "%d-%d of %d"
+msgstr "%d-%d z %d"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "0 to 42, at most one decimal place. Higher = louder, but more noise."
+msgstr "0 až 42, nejvýš jedno desetinné místo. Vyšší = hlasitější, ale víc šumu."
+
+#: components/svc_wifi/dev_limits.c
+msgid "1 to 240, 0 = never. It does not sleep while recording, uploading or charging. The PWR button wakes it."
+msgstr "1 až 240, 0 = vypnuto. Neuspí se při nahrávání, odesílání ani nabíjení. Probudí ho tlačítko PWR."
+
 #. max 22 characters
 #: components/mode_tasks/mode_tasks.c
 msgid "1. Join the network"
 msgstr "1. Připojit k síti"
+
+#: components/svc_wifi/dev_limits.c
+msgid "10 to 240. Then the recording is saved and ends. An hour of audio takes about 110 MB, InkScriptio accepts 200 MB by default (about 109 minutes)."
+msgstr "10 až 240. Pak se nahrávka uloží a skončí. Hodina zvuku má asi 110 MB, InkScriptio ve výchozím nastavení přijme 200 MB (asi 109 minut)."
+
+#: components/svc_wifi/dev_limits.c
+msgid "10 to 3600, 0 = never. The first press only turns the display on."
+msgstr "10 až 3600, 0 = nezhasínat. První stisk displej jen rozsvítí."
 
 #. max 22 characters
 #: components/mode_tasks/mode_tasks.c
 msgid "2. Open the settings"
 msgstr "2. Otevřít nastavení"
 
+#: components/svc_wifi/dev_limits.c
+msgid "5 to 600, 0 = never. Recording continues."
+msgstr "5 až 600, 0 = nezhasínat. Nahrávání běží dál."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "8 to 47 characters, no spaces or accented letters. The user name stays admin. The connection is not encrypted."
+msgstr "8 až 47 znaků, bez mezer a diakritiky. Jméno zůstává admin. Spojení není šifrované."
+
+#: components/svc_portal/svc_portal.c
+msgid "A new transcript of this recording is not possible now."
+msgstr "Nový přepis této nahrávky teď získat nejde."
+
 #. max 22 characters
 #: components/svc_jobs/svc_jobs.c
 msgid "API OFF"
 msgstr "API VYPNUTÉ"
 
+#: components/svc_wifi/svc_wifi.c
+msgid "Add a type"
+msgstr "Přidat typ"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Address"
+msgstr "Adresa"
+
+#: components/svc_wifi/svc_wifi.c
+#, c-format
+msgid "After saving, the device restarts and connects to the chosen network. If that fails (wrong password, network out of range), it starts setup mode - the network %s."
+msgstr "Po uložení se zařízení restartuje a připojí k vybrané síti. Když se připojení nepovede (špatné heslo, síť mimo dosah), spustí režim nastavení - síť %s."
+
+#: components/svc_portal/svc_portal.c
+msgid "All"
+msgstr "Vše"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Allow unencrypted http (only for another transcription service in the home network or VPN; recordings and the token then travel readable)"
+msgstr "Povolit nešifrované http (jen jiný přepisovač v domácí síti nebo VPN; nahrávky a token pak jdou sítí čitelně)"
+
+#: components/svc_portal/svc_portal.c
+msgid "An unfinished file was left next to the recording after a power failure. Put the SD card in a computer, first run a disk check on it and then delete the files of this recording ending with .part or .tmp in the folders recordings, transcripts and system."
+msgstr "Vedle nahrávky zůstal nedokončený soubor po výpadku. Vložte SD kartu do počítače, nejdřív na ní spusťte kontrolu disku a pak ve složkách recordings, transcripts a system smažte soubory této nahrávky končící na .part nebo .tmp."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Another transcription service (OpenAI API)"
+msgstr "Jiný přepisovač (OpenAI API)"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Another transcription service does not use tags or deletion."
+msgstr "Jiný přepisovač tagy ani mazání nepoužívá."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Another transcription service may not need a token."
+msgstr "Jiný přepisovač token nemusí vyžadovat."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "At least one type must remain."
+msgstr "Aspoň jeden typ musí zůstat."
+
 #. max 20 characters
 #: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
+#: components/svc_wifi/svc_wifi.c
 msgid "Back"
 msgstr "Zpět"
 
@@ -38,6 +119,46 @@ msgstr "CHYBA KARTY"
 msgid "CARD UNREADABLE"
 msgstr "KARTA NEJDE ČÍST"
 
+#: components/svc_portal/svc_portal.c
+msgid "Cancel the search"
+msgstr "Zrušit hledání"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Change Wi-Fi"
+msgstr "Změnit WiFi"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Choose a network"
+msgstr "Vyberte síť"
+
+#: components/svc_portal/svc_portal.c
+msgid "Choose what to delete."
+msgstr "Vyberte, co se má smazat."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Configured"
+msgstr "Nastaveno"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Connected to Wi-Fi"
+msgstr "Připojeno k WiFi"
+
+#: components/svc_portal/svc_portal.c
+msgid "Continue searching"
+msgstr "Pokračovat v hledání"
+
+#: components/svc_portal/svc_portal.c
+msgid "Copied"
+msgstr "Zkopírováno"
+
+#: components/svc_portal/svc_portal.c
+msgid "Copy"
+msgstr "Kopírovat"
+
+#: components/svc_portal/svc_portal.c
+msgid "Copy this part"
+msgstr "Kopírovat tuto část"
+
 #. max 22 characters
 #: main/main.c
 msgid "DEVICE IS BUSY"
@@ -48,11 +169,80 @@ msgstr "ZAŘÍZENÍ PRACUJE"
 msgid "DONE"
 msgstr "HOTOVO"
 
+#: components/svc_wifi/svc_wifi.c
+#, c-format
+msgid "Default: %d."
+msgstr "Výchozí: %d."
+
+#: components/svc_portal/svc_portal.c
+msgid "Delete from the device"
+msgstr "Smazat ze zařízení"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Delete the network and restart"
+msgstr "Smazat síť a restartovat"
+
+#: components/svc_portal/svc_portal.c
+msgid "Delete the recording"
+msgstr "Smazat nahrávku"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Delete the type"
+msgstr "Smazat typ"
+
+#: components/svc_portal/svc_portal.c
+msgid "Delete..."
+msgstr "Smazat..."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Deletes the saved network and restarts the device into setup mode."
+msgstr "Smaže uloženou síť a restartuje zařízení do režimu nastavení."
+
+#: components/svc_portal/svc_portal.c
+msgid "Deleting did not finish, check the SD card."
+msgstr "Mazání se nedokončilo, zkontrolujte SD kartu."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Deleting the network from the device memory failed."
+msgstr "Smazání sítě z paměti zařízení selhalo."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Display orientation"
+msgstr "Orientace displeje"
+
+#: components/svc_portal/svc_portal.c
+msgid "Download TXT"
+msgstr "Stáhnout TXT"
+
+#: components/svc_portal/svc_portal.c
+msgid "Download WAV"
+msgstr "Stáhnout WAV"
+
+#: components/svc_portal/svc_portal.c
+msgid "Downloading audio is not available now."
+msgstr "Stahování zvuku teď není dostupné."
+
 #. max 22 characters
 #: components/svc_jobs/svc_jobs.c
 #: main/main.c
 msgid "ERROR"
 msgstr "CHYBA"
+
+#: components/svc_portal/svc_portal.c
+msgid "Enter at least 2 characters, at most 64 bytes."
+msgstr "Zadejte aspoň 2 znaky, nejvýš 64 bajtů."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Enter the token from InkScriptio."
+msgstr "Zadejte token z InkScriptio."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Enter the token. It is needed again after a change of the address or service, so that the old token is not sent to another server."
+msgstr "Zadejte token. Při změně adresy nebo služby je potřeba znovu, aby se původní token neposlal na jiný server."
+
+#: components/svc_portal/svc_portal.c
+msgid "Everything"
+msgstr "Vše"
 
 #. max 17 characters
 #: main/main.c
@@ -64,10 +254,22 @@ msgstr "SOUBORY V KOŘENI"
 msgid "FULL"
 msgstr "PLNO"
 
+#: components/svc_portal/svc_portal.c
+msgid "From the start"
+msgstr "Od začátku"
+
 #. max 22 characters
 #: main/main.c
 msgid "GOOD SOUND"
 msgstr "ZVUK DOBRÝ"
+
+#: components/svc_portal/svc_portal.c
+msgid "Get the transcript again"
+msgstr "Získat přepis znovu"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "I understand: a portal that is off can be turned on only by editing device.txt on the SD card"
+msgstr "Rozumím: vypnutý portál půjde zapnout jen úpravou device.txt na SD kartě"
 
 #. max 20 characters
 #: components/mode_tasks/mode_tasks.c
@@ -89,18 +291,75 @@ msgstr ""
 "github.com/\n"
 "michaelkalus/InkScriptio"
 
+#: components/svc_portal/svc_portal.c
+msgid "InkScriptio returns the original transcript if it still has it. Otherwise it makes a new one. With OpenAI the audio is sent again and a new, paid transcript is made."
+msgstr "InkScriptio vrátí původní přepis, pokud ho ještě má. Jinak vznikne nový. Při použití OpenAI se zvuk odešle znovu a vznikne nový, placený přepis."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Invalid address. It must start with https:// and have at most 127 characters. Unencrypted http:// can be allowed only for another transcription service."
+msgstr "Neplatná adresa. Musí začínat https:// a mít nejvýš 127 znaků. Nešifrované http:// jde povolit jen pro jiný přepisovač."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Invalid character in the network name or password."
+msgstr "Neplatný znak v názvu sítě nebo hesle."
+
+#: components/svc_portal/svc_portal.c
+#: components/svc_wifi/svc_wifi.c
+msgid "Invalid form."
+msgstr "Neplatný formulář."
+
+#: components/svc_portal/svc_portal.c
+msgid "Invalid name of the recording."
+msgstr "Neplatný název nahrávky."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Is the network not in the list? Type its name below."
+msgstr "Síť v seznamu není? Napište její název níže."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Keep the audio on the server"
+msgstr "Ukládat zvuk na serveru"
+
 #. max 17 characters
 #: main/main.c
 msgid "LOW BATTERY"
 msgstr "SLABÁ BATERIE"
 
+#: components/svc_wifi/svc_wifi.c
+msgid "Language"
+msgstr "Jazyk"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Left-handed (default)"
+msgstr "Levák (výchozí)"
+
+#: components/svc_wifi/dev_limits.c
+msgid "Longest recording (min)"
+msgstr "Nejdelší nahrávka (min)"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Looking for networks nearby, one moment..."
+msgstr "Hledám okolní sítě, chvilku strpení..."
+
 #: components/ui/ui_browse.c
 msgid "MENU"
 msgstr "MENU"
 
+#: components/svc_types/svc_types.c
+msgid "Meeting"
+msgstr "Schůzka"
+
 #: main/main.c
 msgid "Memory error"
 msgstr "Chyba paměti"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Microphone gain in dB (empty = no change)"
+msgstr "Zisk mikrofonu v dB (prázdné = beze změny)"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Missing"
+msgstr "Chybí"
 
 #. max 17 characters
 #: main/main.c
@@ -117,6 +376,42 @@ msgstr "BEZ SÍTĚ"
 msgid "NO SOUND?"
 msgstr "TICHO?"
 
+#: components/svc_wifi/svc_wifi.c
+msgid "Name"
+msgstr "Název"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Network name"
+msgstr "Název sítě"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "New password again"
+msgstr "Nové heslo znovu"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "New portal password (empty = no change)"
+msgstr "Nové heslo portálu (prázdné = beze změny)"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "New type"
+msgstr "Nový typ"
+
+#: components/svc_portal/svc_portal.c
+msgid "Newer"
+msgstr "Novější"
+
+#: components/svc_portal/svc_portal.c
+msgid "Next part"
+msgstr "Další část"
+
+#: components/svc_portal/svc_portal.c
+msgid "No audio"
+msgstr "Bez zvuku"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "No network found. Load the page again or type the name of the network below."
+msgstr "Žádná síť nenalezena. Načtěte stránku znovu nebo napište název sítě níže."
+
 #: components/mode_tasks/mode_tasks.c
 msgid ""
 "No network.\n"
@@ -128,23 +423,120 @@ msgstr ""
 "po připojení k WiFi."
 
 #. max 22 characters
+#: components/svc_portal/svc_portal.c
 #: components/ui/ui_browse.c
 msgid "No recordings"
 msgstr "Žádné nahrávky"
 
 #: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
 msgid "No transcript"
 msgstr "Bez přepisu"
+
+#: components/svc_portal/svc_portal.c
+msgid "No transcript: the device has no server set up."
+msgstr "Přepis není: zařízení nemá nastavený server."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Not available in Wi-Fi setup mode."
+msgstr "V režimu nastavení WiFi to není dostupné."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Not configured"
+msgstr "Není nastaveno"
+
+#: components/svc_portal/audio_srv.c
+#: components/svc_portal/svc_portal.c
+#: components/svc_wifi/svc_wifi.c
+msgid "Not enough memory, try again."
+msgstr "Málo paměti, zkuste to znovu."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Not entered"
+msgstr "Není zadán"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Note:"
+msgstr "Pozor:"
+
+#: components/svc_portal/svc_portal.c
+msgid "Nothing found yet."
+msgstr "Zatím nic nenalezeno."
+
+#: components/svc_portal/svc_portal.c
+msgid "Nothing found."
+msgstr "Nic nenalezeno."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Nothing has changed, the saved settings still apply. The device will not restart."
+msgstr "Nic se nezměnilo, uložené nastavení platí dál. Zařízení se nerestartuje."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Nothing has changed, the saved types still apply. The device will not restart."
+msgstr "Nic se nezměnilo, uložené typy platí dál. Zařízení se nerestartuje."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Nothing has changed."
+msgstr "Žádná změna."
 
 #. max 22 characters
 #: components/svc_jobs/svc_jobs.c
 msgid "ON THE WEB"
 msgstr "NA WEBU"
 
+#: components/svc_wifi/svc_wifi.c
+msgid "Off"
+msgstr "Vypnutý"
+
+#: components/svc_portal/svc_portal.c
+msgid "Older"
+msgstr "Starší"
+
+#: components/svc_portal/svc_portal.c
+#, c-format
+msgid "Older files in the root folder of the SD card: %d. Move them in a computer with the script sd-presun.sh."
+msgstr "Starší soubory v kořeni SD karty: %d. Přesuňte je v počítači skriptem sd-presun.sh."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "On"
+msgstr "Zapnutý"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Only delete the saved network"
+msgstr "Jen smazat uloženou síť"
+
+#: components/svc_portal/svc_portal.c
+msgid "Only the 2000 newest recordings are shown."
+msgstr "Zobrazeno je jen 2000 nejnovějších nahrávek."
+
+#: components/svc_portal/svc_portal.c
+msgid "Only the audio"
+msgstr "Jen zvuk"
+
+#: components/svc_portal/svc_portal.c
+msgid "Only the transcript"
+msgstr "Jen přepis"
+
 #. max 22 characters
 #: components/mode_tasks/mode_tasks.c
 msgid "Open the portal"
 msgstr "Otevřít portál"
+
+#: components/svc_portal/svc_portal.c
+msgid "Other"
+msgstr "Ostatní"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Password"
+msgstr "Heslo"
+
+#: components/svc_portal/svc_portal.c
+msgid "Playback does not work while audio is being downloaded."
+msgstr "Během stahování zvuku nejde přehrávat."
+
+#: components/svc_portal/svc_portal.c
+msgid "Playback is not available now."
+msgstr "Přehrávání teď není dostupné."
 
 #. max 20 characters
 #: components/mode_tasks/mode_tasks.c
@@ -156,10 +548,30 @@ msgstr "Portál"
 msgid "READING CARD"
 msgstr "NAČÍTÁM KARTU"
 
+#: components/svc_portal/svc_portal.c
+#: components/svc_types/svc_types.c
+msgid "Recording"
+msgstr "Nahrávka"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Recording types"
+msgstr "Typy nahrávek"
+
 #. max 20 characters
 #: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
+#: components/svc_wifi/portal_page.c
 msgid "Recordings"
 msgstr "Nahrávky"
+
+#: components/svc_portal/svc_portal.c
+#: components/svc_wifi/svc_wifi.c
+msgid "Request refused. Open the portal at the IP address of the device."
+msgstr "Požadavek odmítnut. Otevřete portál přes IP adresu zařízení."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Right-handed (turned by 180 degrees)"
+msgstr "Pravák (otočeno o 180 stupňů)"
 
 #. max 22 characters
 #: components/svc_jobs/svc_jobs.c
@@ -184,6 +596,60 @@ msgstr ""
 "Heslo: %s\n"
 "IP: %s"
 
+#: components/svc_wifi/svc_wifi.c
+msgid "Save and connect"
+msgstr "Uložit a připojit"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Save and restart"
+msgstr "Uložit a restartovat"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Saved"
+msgstr "Uložen"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Saved. The device is restarting..."
+msgstr "Uloženo. Zařízení se restartuje..."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Saving to the device memory failed. Try again."
+msgstr "Uložení do paměti zařízení selhalo. Zkuste to znovu."
+
+#: components/svc_portal/svc_portal.c
+msgid "Search"
+msgstr "Hledat"
+
+#: components/svc_portal/svc_portal.c
+msgid "Search in transcripts"
+msgstr "Hledat v přepisech"
+
+#: components/svc_portal/svc_portal.c
+#, c-format
+msgid "Searched %d of %d"
+msgstr "Prohledáno %d z %d"
+
+#: components/svc_portal/svc_portal.c
+msgid "Selected, copy it"
+msgstr "Označeno, zkopírujte"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Server"
+msgstr "Server"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Service"
+msgstr "Služba"
+
+#: components/svc_portal/svc_portal.c
+msgid "Set up the server"
+msgstr "Nastavit server"
+
+#: components/svc_wifi/portal_page.c
+#: components/svc_wifi/svc_wifi.c
+msgid "Settings"
+msgstr "Nastavení"
+
 #: main/main.c
 msgid ""
 "Settings cannot be read.\n"
@@ -193,6 +659,30 @@ msgstr ""
 "Nastavení nelze přečíst.\n"
 "Nahrávky na kartě jsou v pořádku.\n"
 "Postup: inkscriptio.cz/cs/go"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Show password"
+msgstr "Zobrazit heslo"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Sign in to continue."
+msgstr "Je potřeba se přihlásit."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Sign in to the network"
+msgstr "Přihlášení"
+
+#: components/svc_wifi/dev_limits.c
+msgid "Sleep when idle (min)"
+msgstr "Uspat při nečinnosti (min)"
+
+#: components/svc_portal/svc_portal.c
+msgid "Some data could not be read from the SD card."
+msgstr "Část údajů se z SD karty nepodařilo přečíst."
+
+#: components/svc_portal/svc_portal.c
+msgid "Stop the download"
+msgstr "Zastavit stahování"
 
 #. max 22 characters
 #: main/main.c
@@ -208,6 +698,136 @@ msgstr "PŘEPIS"
 #: main/main.c
 msgid "TYPE ERROR"
 msgstr "CHYBA TYPU"
+
+#: components/svc_types/svc_types.c
+msgid "Task"
+msgstr "Úkol"
+
+#: components/svc_portal/audio_srv.c
+#: components/svc_portal/svc_portal.c
+msgid "The SD card is not available."
+msgstr "SD karta není dostupná."
+
+#: components/svc_portal/svc_portal.c
+msgid "The audio cannot be played now. The device may be recording or asleep (the PWR button wakes it). Try again in a moment and load the page again."
+msgstr "Zvuk teď nejde přehrát. Zařízení možná právě nahrává, nebo spí (probudíte ho tlačítkem PWR). Zkuste to za chvíli a načtěte stránku znovu."
+
+#: components/svc_portal/svc_portal.c
+msgid "The audio has not loaded yet. Load the page again, it shows whether something is just being downloaded."
+msgstr "Zvuk se zatím nenačetl. Načtěte stránku znovu, ukáže se, jestli se právě něco stahuje."
+
+#: components/svc_portal/svc_portal.c
+msgid "The audio is no longer in the device. By deleting the transcript you may lose the recording completely."
+msgstr "Zvuk už v zařízení není. Smazáním přepisu můžete o nahrávku přijít úplně."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The audio on the SD card always stays. The change applies to new recordings. Deleting a type deletes no recording, the type only disappears from the list on the display. In the portal such recordings are under Other."
+msgstr "Zvuk na SD kartě zůstává vždy. Změna platí pro nové nahrávky. Smazání typu nesmaže žádnou nahrávku, jen už nebude v seznamu na displeji. V portálu ji najdete pod Ostatní."
+
+#: components/svc_portal/svc_portal.c
+msgid "The auxiliary file of the recording is damaged, so it is not uploaded automatically."
+msgstr "Pomocný soubor nahrávky je poškozený, proto se sama neodešle."
+
+#: components/svc_portal/svc_portal.c
+msgid "The change could not be written, check the SD card."
+msgstr "Změnu se nepodařilo zapsat, zkontrolujte SD kartu."
+
+#: components/svc_portal/svc_portal.c
+msgid "The data about the recording could not be read from the SD card, so it cannot be deleted now."
+msgstr "Údaje o nahrávce se z SD karty nepodařilo přečíst, proto ji teď smazat nejde."
+
+#: components/svc_portal/svc_portal.c
+msgid "The device does not know whether the recording is also on the server. It is deleted only from the device; if it is on the server, it stays there."
+msgstr "Zařízení neví, jestli je nahrávka i na serveru. Maže se jen ze zařízení, pokud na serveru je, zůstane tam."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The device is recording or uploading. Try again in a moment."
+msgstr "Zařízení právě nahrává nebo odesílá. Zkuste to za chvíli."
+
+#: components/svc_portal/svc_portal.c
+msgid "The device is recording or working with the recording, try again in a moment."
+msgstr "Zařízení právě nahrává nebo s nahrávkou pracuje, zkuste to za chvíli."
+
+#: components/svc_portal/audio_srv.c
+msgid "The device is recording, going to sleep or restarting. Try again later."
+msgstr "Zařízení právě nahrává, uspává se nebo se restartuje. Zkuste to potom."
+
+#: components/svc_portal/svc_portal.c
+#: components/svc_wifi/svc_wifi.c
+msgid "The form is too long."
+msgstr "Formulář je příliš dlouhý."
+
+#: components/svc_portal/audio_srv.c
+msgid "The link is no longer valid. Open the page of the recording again."
+msgstr "Odkaz už neplatí. Otevřete stránku nahrávky znovu."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The list of types has changed in the meantime. Load the page again."
+msgstr "Seznam typů se mezitím změnil. Načtěte stránku znovu."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The list of types on the SD card is damaged. The default types apply, saving replaces it."
+msgstr "Seznam typů na SD kartě je poškozený. Platí výchozí typy, uložením ho nahradíte."
+
+#: components/svc_wifi/dev_limits.c
+msgid "The longest recording must be 10 to 240 minutes."
+msgstr "Nejdelší nahrávka musí být 10 až 240 minut."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The microphone gain must be a number from 0 to 42 (at most one decimal place)."
+msgstr "Zisk mikrofonu musí být číslo 0 až 42 (nejvýš jedno desetinné místo)."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The name must have 1 to 16 characters: letters without accents, digits, space, - and _."
+msgstr "Název musí mít 1 až 16 znaků: písmena bez diakritiky, číslice, mezera, - a _."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The name of the type is sent to the server as a tag. If the audio is not kept, the server deletes it after a successful transcription."
+msgstr "Název typu se posílá na server jako tag. Bez ukládání se zvuk na serveru smaže po úspěšném přepisu."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The network name is missing or too long."
+msgstr "Název sítě chybí nebo je příliš dlouhý."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The network name or password is too long."
+msgstr "Název sítě nebo heslo je příliš dlouhé."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The page does not exist."
+msgstr "Stránka neexistuje."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The password can have at most 63 characters (64 only as a hexadecimal key)."
+msgstr "Heslo může mít nejvýš 63 znaků (64 jen jako hexadecimální klíč)."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The password is too long or contains an invalid character."
+msgstr "Heslo je příliš dlouhé nebo obsahuje neplatný znak."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The password must have 8 to 47 characters, no spaces or accented letters."
+msgstr "Heslo musí mít 8 až 47 znaků, bez mezer a diakritiky."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The passwords do not match."
+msgstr "Hesla se neshodují."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The portal cannot change device.txt (no SD card, the file is larger than 2 kB, has a line longer than 60 characters or is not plain ASCII/UTF-8 without BOM). Edit it on the SD card."
+msgstr "Soubor device.txt nejde z webu upravit (chybí SD karta, soubor je větší než 2 kB, má řádek delší než 60 znaků nebo není v čistém ASCII/UTF-8 bez BOM). Upravte ho přímo na SD kartě."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The portal cannot change device.txt. Edit it on the SD card."
+msgstr "Soubor device.txt nejde z webu upravit. Upravte ho na SD kartě."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The portal cannot change server.txt (no SD card, the file is larger than 2 kB or is not plain text without BOM). Edit it on the SD card."
+msgstr "Soubor server.txt nejde z webu upravit (chybí SD karta, soubor je větší než 2 kB nebo není v čistém textu bez BOM). Upravte ho přímo na SD kartě."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The portal cannot change server.txt. Edit it on the SD card."
+msgstr "Soubor server.txt nejde z webu upravit. Upravte ho na SD kartě."
 
 #: components/mode_tasks/mode_tasks.c
 msgid ""
@@ -237,13 +857,154 @@ msgstr ""
 "Portál je vypnutý\n"
 "(device.txt: web_portal=off)"
 
+#: components/svc_wifi/svc_wifi.c
+msgid "The previous change of the server could not be finished (SD card error). Check the SD card and restart the device."
+msgstr "Předchozí změnu serveru nejde dokončit (chyba SD karty). Zkontrolujte SD kartu a zařízení restartujte."
+
+#: components/svc_portal/svc_portal.c
+msgid "The recording has changed in the meantime, nothing was deleted."
+msgstr "Nahrávka se mezitím změnila, nic se nesmazalo."
+
+#: components/svc_portal/svc_portal.c
+msgid "The recording is already on InkScriptio. It is deleted only from the device and stays on the server."
+msgstr "Nahrávka už je na InkScriptio. Maže se jen ze zařízení, na serveru zůstane."
+
+#: components/svc_portal/audio_srv.c
+#: components/svc_portal/svc_portal.c
+msgid "The recording is just being deleted."
+msgstr "Nahrávka se právě maže."
+
+#: components/svc_portal/svc_portal.c
+msgid "The recording is still waiting for its transcript. It can be deleted when the transcript is ready."
+msgstr "Nahrávka ještě čeká na přepis. Smazat půjde, až bude přepis hotový."
+
+#: components/svc_portal/svc_portal.c
+msgid "The recording was uploaded to InkScriptio. The device does not check whether it is still there. It is deleted only from the device and stays on the server."
+msgstr "Nahrávka se odeslala na InkScriptio. Jestli tam pořád je, zařízení neověřuje. Maže se jen ze zařízení, na serveru zůstane."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The saved network is deleted, the device restarts into setup mode. If there is a wifi.txt on the SD card, it is used again at start."
+msgstr "Uložená síť je smazaná, zařízení se restartuje do režimu nastavení. Pokud je na SD kartě wifi.txt, použije se při startu znovu."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The saved token is not shown for security reasons. Fill this in only to change the token, address or service."
+msgstr "Uložený token se z bezpečnostních důvodů nezobrazuje. Vyplňte jen při změně tokenu, adresy nebo služby."
+
+#: components/svc_wifi/dev_limits.c
+msgid "The time to sleep must be 1 to 240 minutes, or 0."
+msgstr "Uspání musí být 1 až 240 minut, nebo 0."
+
+#: components/svc_wifi/dev_limits.c
+msgid "The time to turn the display off when idle must be 10 to 3600 s, or 0."
+msgstr "Zhasnutí displeje při nečinnosti musí být 10 až 3600 s, nebo 0."
+
+#: components/svc_wifi/dev_limits.c
+msgid "The time to turn the display off while recording must be 5 to 600 s, or 0."
+msgstr "Zhasnutí displeje při nahrávání musí být 5 až 600 s, nebo 0."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The token contains a space or an invalid character."
+msgstr "Token obsahuje mezeru nebo nepovolený znak."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The token is too long (at most 95 characters) or contains an invalid character."
+msgstr "Token je příliš dlouhý (nejvýš 95 znaků) nebo obsahuje neplatný znak."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "The token stays only in the device on the SD card (server.txt) and is sent only to the server entered above. The connection to this portal is not encrypted. Instead of using the form you can edit server.txt on the SD card in a computer."
+msgstr "Token zůstává jen v zařízení na SD kartě (server.txt) a posílá se jen na server zadaný výše. Spojení s tímto portálem není šifrované. Místo formuláře můžete server.txt upravit přímo na SD kartě v počítači."
+
+#: components/svc_portal/svc_portal.c
+msgid "The transcript could not be read to the end."
+msgstr "Přepis se nepodařilo přečíst celý."
+
+#: components/svc_portal/svc_portal.c
+msgid "The transcript is empty. By deleting the audio you may lose the recording completely."
+msgstr "Přepis je prázdný. Smazáním zvuku můžete o nahrávku přijít úplně."
+
+#: components/svc_portal/svc_portal.c
+msgid "The transcript is from OpenAI, InkScriptio has no copy."
+msgstr "Přepis je z OpenAI, InkScriptio kopii nemá."
+
+#: components/svc_portal/svc_portal.c
+msgid "The transcript is not ready yet."
+msgstr "Přepis ještě není hotový."
+
 #: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
 msgid "The transcript is on the web"
 msgstr "Přepis je na webu"
 
+#: components/svc_portal/svc_portal.c
+msgid "The transcript is only on the InkScriptio website, the device did not download it."
+msgstr "Přepis je jen na webu InkScriptio, zařízení ho nestáhlo."
+
+#: components/svc_portal/svc_portal.c
+msgid "The transcript was deleted from the device."
+msgstr "Přepis byl ze zařízení smazaný."
+
+#: components/svc_portal/svc_portal.c
+msgid "The transcription server is not set up yet."
+msgstr "Server pro přepis ještě není nastavený."
+
+#: components/svc_portal/svc_portal.c
+msgid "There is no transcript in the device. By deleting the audio you may lose the recording completely."
+msgstr "Přepis v zařízení není. Smazáním zvuku můžete o nahrávku přijít úplně."
+
+#: components/svc_portal/svc_portal.c
+msgid "This file is not in the device."
+msgstr "Tenhle soubor v zařízení není."
+
+#: components/svc_portal/svc_portal.c
+msgid "This recording cannot be deleted now."
+msgstr "Tuhle nahrávku teď smazat nejde."
+
+#: components/svc_portal/svc_portal.c
+msgid "This recording does not exist."
+msgstr "Tahle nahrávka neexistuje."
+
+#: components/svc_portal/audio_srv.c
+#: components/svc_portal/svc_portal.c
+msgid "This recording is no longer in the device."
+msgstr "Tahle nahrávka v zařízení už není."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Tick the box to confirm turning the portal off."
+msgstr "Vypnutí portálu je potřeba potvrdit zaškrtnutím."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Token"
+msgstr "Token"
+
+#: components/svc_portal/svc_portal.c
+msgid "Transcript"
+msgstr "Přepis"
+
 #: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
 msgid "Transcription failed"
 msgstr "Chyba přepisu"
+
+#: components/svc_portal/svc_portal.c
+#, c-format
+msgid "Transcripts that could not be read: %d"
+msgstr "Přepisy, které nešlo přečíst: %d"
+
+#: components/svc_wifi/dev_limits.c
+msgid "Turn the display off when idle (s)"
+msgstr "Zhasnout displej při nečinnosti (s)"
+
+#: components/svc_wifi/dev_limits.c
+msgid "Turn the display off while recording (s)"
+msgstr "Zhasnout displej při nahrávání (s)"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Two types have the same name."
+msgstr "Dva typy mají stejný název."
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Unknown error."
+msgstr "Neznámá chyba."
 
 #. max 22 characters
 #: main/main.c
@@ -251,8 +1012,13 @@ msgid "WEAK SOUND"
 msgstr "ZVUK SLABÝ"
 
 #: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
 msgid "Waiting for transcription"
 msgstr "Čeká na přepis"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Web portal"
+msgstr "Webový portál"
 
 #: components/mode_tasks/mode_tasks.c
 #, c-format
@@ -277,12 +1043,17 @@ msgstr ""
 "\n"
 "+/KEY: QR kódy"
 
+#: components/svc_wifi/svc_wifi.c
+msgid "Writing to the SD card failed. The settings have not changed."
+msgstr "Zápis na SD kartu selhal. Nastavení se nezměnilo."
+
 #. max 12 characters
 #: components/ui/ui_browse.c
 msgid "[WORKING]"
 msgstr "[PRACUJE]"
 
 #: components/mode_tasks/mode_tasks.c
+#: components/svc_portal/svc_portal.c
 msgid "[empty transcript]"
 msgstr "[prázdný přepis]"
 
@@ -293,6 +1064,10 @@ msgstr "[konec]"
 #: components/mode_tasks/mode_tasks.c
 msgid "[read error]"
 msgstr "[chyba čtení]"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "device.txt would be too large. Edit it on the SD card."
+msgstr "Soubor device.txt by byl příliš velký. Upravte ho na SD kartě."
 
 #: components/mode_tasks/mode_tasks.c
 #, c-format
@@ -331,3 +1106,27 @@ msgstr ""
 "nebo v device.txt)\n"
 "\n"
 "+/KEY: QR kód"
+
+#: components/svc_portal/svc_portal.c
+msgid "no audio"
+msgstr "bez zvuku"
+
+#: components/svc_portal/svc_portal.c
+msgid "nothing stays in the device"
+msgstr "v zařízení nezůstane nic"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "server.txt would be too large. Edit it on the SD card."
+msgstr "Soubor server.txt by byl příliš velký. Upravte ho na SD kartě."
+
+#: components/svc_portal/svc_portal.c
+msgid "the audio stays and is not uploaded again by itself"
+msgstr "zvuk zůstane a sám se znovu neodešle"
+
+#: components/svc_portal/svc_portal.c
+msgid "the transcript stays"
+msgstr "přepis zůstane"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "there is a wifi.txt on the SD card - at start its network goes before the one saved here."
+msgstr "na SD kartě je wifi.txt - síť z něj má při startu přednost před sítí uloženou zde."

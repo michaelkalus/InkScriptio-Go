@@ -55,6 +55,7 @@ přepisovací server, který provozujete sami.
 | Na zařízení | Seznam nahrávek se stavem, čtení přepisu, přepínání typu nahrávky tlačítkem |
 | Typy nahrávek | Až 8 vlastních (na začátku Meeting a Todo); každý se posílá jako tag a určuje, jestli si server po přepisu nechá zvuk. Kopie na SD kartě zůstává vždy |
 | Webový portál | Přehrávání nahrávek v prohlížeči, stažení nahrávek a přepisů, nastavení serveru, WiFi a zařízení; chrání ho heslo, které má každé zařízení jiné |
+| Jazyky | Angličtina a čeština na displeji i v portálu; [další jazyk](CONTRIBUTING.md#add-a-language) je jeden přeložený soubor |
 | Baterie | Displej při nahrávání i nečinnosti zhasne a zařízení se samo uspí |
 
 Úkoly se nahrávají a přepisují. Odesílání do úkolovníku zatím součástí není.
@@ -91,15 +92,17 @@ a server pro přepis. Hotový firmware zatím nevyšel, takže je potřeba ho
 
 1. **Připojte WiFi.** Bez uložené sítě zařízení spustí vlastní síť
    `InkScriptio-Go-Setup` a na displeji ukáže heslo a adresu. Připojte se k ní,
-   otevřete adresu a vyberte svou WiFi. Nebo dejte na SD kartu soubor
-   `wifi.txt`:
+   otevřete adresu a vyberte svou WiFi. Nové zařízení začíná anglicky, na češtinu
+   ho přepne tlačítko nahoře na stránce, později nastavení portálu nebo řádek
+   `ui_language=cs` v souboru `device.txt`. Nebo dejte na
+   SD kartu soubor `wifi.txt`:
 
    ```ini
    ssid=NazevSite
    pass=HesloSite
    ```
 
-2. **Otevřete portál zařízení.** **MENU → Portal** na zařízení ukáže adresu,
+2. **Otevřete portál zařízení.** **MENU → Portál** na zařízení ukáže adresu,
    jméno a heslo.
 3. **Nastavte server.** Na stránce serveru v portálu zadejte adresu svého
    InkScriptia (`https://`) a API klíč, který v něm vytvoříte.
