@@ -1506,16 +1506,20 @@ static esp_err_t types_get_handler(httpd_req_t *req)
     for (int i = 0; i < TYPES_MAX; i++) {
         const rec_type_t *t = (i < c->n) ? &c->t[i] : NULL;
         snprintf(line, sizeof(line), "<div class='card row'><input type=hidden name=id%d value=%u>"
-                 "<label for=n%d>", i, t != NULL ? t->id : 0u, i);
+                 "<div><label for=n%d>", i, t != NULL ? t->id : 0u, i);
         page_el(&p, line, t != NULL ? _("Name") : _("New type"), "</label>");
         snprintf(line, sizeof(line), "<input id=n%d name=name%d maxlength=16 value=\"", i, i);
         page_el(&p, line, t != NULL ? t->name : "", "\">");
         snprintf(line, sizeof(line), "<label class=c><input type=checkbox name=keep%d value=1%s> ", i,
                  t != NULL && t->keep ? " checked" : "");
-        page_el(&p, line, _("Keep the audio on the server"), "</label>");
+        page_el(&p, line, _("Keep the audio on the server"), "</label></div>");
         if (t != NULL) {
+            // The script replaces the checkbox with a button, the form stays the same.
             snprintf(line, sizeof(line), "<label class=c><input type=checkbox name=del%d value=1> ", i);
             page_el(&p, line, _("Delete the type"), "</label>");
+            page_el(&p, "<p hidden><b></b><br>", _("Will be deleted when you save."), "</p>");
+            page_el(&p, "<button type=button class='q del' hidden data-u=\"", _("Undo"), "\">");
+            page_el(&p, "", _("Delete the type"), "</button>");
         }
         page_send(&p, "</div>");
     }
@@ -1525,7 +1529,13 @@ static esp_err_t types_get_handler(httpd_req_t *req)
              "b=document.getElementById('add');", c->n);
     page_send(&p, line);
     page_send(&p, "function s(){r.forEach(function(e,i){e.hidden=i>=n});b.hidden=n>=r.length}"
-                  "b.onclick=function(){n++;s();r[n-1].querySelector('[maxlength]').focus()};s()"
+                  "b.onclick=function(){n++;s();r[n-1].querySelector('[maxlength]').focus()};s();");
+    page_send(&p, "document.querySelectorAll('.del').forEach(function(d){var e=d.parentNode,t=d.textContent,"
+                  "c=e.querySelector('[name^=del]'),m=e.querySelector('p');"
+                  "function u(){var x=c.checked;e.querySelector('div').hidden=x;m.hidden=!x;"
+                  "m.firstChild.textContent=e.querySelector('[maxlength]').value;"
+                  "d.textContent=x?d.dataset.u:t}"
+                  "c.parentNode.hidden=true;d.hidden=false;d.onclick=function(){c.checked=!c.checked;u()};u()})"
                   "})()</script>");
     page_el(&p, "<p class=mut>", svc_inkscriptio_provider() == SVC_PROVIDER_OPENAI
         ? _("Another transcription service does not use tags or deletion.")

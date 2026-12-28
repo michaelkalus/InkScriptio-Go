@@ -1003,6 +1003,10 @@ msgid "Two types have the same name."
 msgstr "Dva typy mají stejný název."
 
 #: components/svc_wifi/svc_wifi.c
+msgid "Undo"
+msgstr "Vrátit"
+
+#: components/svc_wifi/svc_wifi.c
 msgid "Unknown error."
 msgstr "Neznámá chyba."
 
@@ -1042,6 +1046,10 @@ msgstr ""
 "http://%s\n"
 "\n"
 "+/KEY: QR kódy"
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Will be deleted when you save."
+msgstr "Smaže se po uložení."
 
 #: components/svc_wifi/svc_wifi.c
 msgid "Writing to the SD card failed. The settings have not changed."
