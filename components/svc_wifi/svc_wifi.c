@@ -1758,16 +1758,17 @@ static esp_err_t wifi_get_handler(httpd_req_t *req)
     return page_end(&p);
 }
 
-// ---------------- Captive portal (jen rezim nastaveni) ----------------
+// ---------------- Unknown addresses and captive portal ----------------
 
-// Neznama adresa v rezimu nastaveni = test pripojeni telefonu/pocitace
-// (captive.apple.com/hotspot-detect.html, /generate_204...). Presmerovani na
-// portal jim rekne "tady je prihlasovaci stranka" a system ji sam otevre.
-static esp_err_t captive_404_handler(httpd_req_t *req, httpd_err_code_t err)
+// An unknown address, or the address of a form opened as a page. In setup mode
+// it is the connection test of a phone or computer
+// (captive.apple.com/hotspot-detect.html, /generate_204...): the redirect tells
+// it that there is a sign-in page and the system opens the portal by itself.
+static esp_err_t unknown_page_handler(httpd_req_t *req, httpd_err_code_t err)
 {
-    (void)err;
     if (s_state != SVC_WIFI_PROVISIONING) {
-        page_error(req, "404 Not Found", _("The page does not exist."));
+        page_error(req, err == HTTPD_405_METHOD_NOT_ALLOWED ? "405 Method Not Allowed" : "404 Not Found",
+                   _("The page does not exist."));
         return req->content_len == 0 ? ESP_OK : ESP_FAIL;       // a body stays unread
     }
     httpd_resp_set_status(req, "302 Found");
@@ -1873,6 +1874,9 @@ static void start_httpd(void)
         }
         return;
     }
+    // Without these the server answers in its own English words.
+    httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, unknown_page_handler);
+    httpd_register_err_handler(s_httpd, HTTPD_405_METHOD_NOT_ALLOWED, unknown_page_handler);
     s_httpd_failed = false;
 }
 
@@ -1952,7 +1956,6 @@ esp_err_t svc_wifi_start_portal(void)
         ESP_LOGE(TAG, "sit nastaveni bezi bez stranky nastaveni (httpd se nespustil)");
         return ESP_FAIL;
     }
-    httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, captive_404_handler);
     static bool s_dns_started = false;
     if (!s_dns_started) {
         s_dns_started = xTaskCreate(captive_dns_task, "captive_dns", 3072, NULL, 4, NULL) == pdPASS;
