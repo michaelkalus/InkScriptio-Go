@@ -39,6 +39,8 @@ static lv_obj_t *s_timer = NULL;     // velky cas nahravani
 static lv_obj_t *s_meter = NULL;     // ukazatel mikrofonu (podklad + dalsi v nem)
 static lv_obj_t *s_meter_fill[3];    // zelena / zluta / cervena cast
 static lv_obj_t *s_meter_peak = NULL;
+static bool s_recording = false;     // both guarded by the LVGL lock
+static bool s_setup_text = false;    // s_net holds the setup information
 static lv_obj_t *s_mic_text = NULL;  // GOOD SOUND / WEAK SOUND / NO SOUND? / TOO LOUD
 
 // Svisle pozice (od horniho okraje) - viz design system, InkScriptio Go.
@@ -274,6 +276,19 @@ esp_err_t ui_init(bool left_handed)
     return ESP_OK;
 }
 
+// One line at the bottom: the address, or "..." without a connection. Call under the LVGL lock.
+static void show_net_line(const char *ip)
+{
+    char buf[48];
+    snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " %s", ip != NULL ? ip : "...");
+    lv_obj_set_width(s_net, GO_SCR_W - 2 * GO_INSET - QUEUE_W);
+    lv_obj_set_style_text_font(s_net, go_font_mono, 0);
+    lv_obj_set_style_text_line_space(s_net, 0, 0);
+    lv_label_set_text(s_net, buf);
+    lv_obj_set_style_text_color(s_net, lv_color_hex(GO_MUTED), 0);
+    s_setup_text = false;
+}
+
 void ui_set_status(bool connected, bool portal, const char *ip,
                    const char *ap_ssid, const char *ap_pass,
                    int battery_pct, bool charging)
@@ -285,7 +300,7 @@ void ui_set_status(bool connected, bool portal, const char *ip,
         return;
     }
     char buf[400];
-    if (portal) {
+    if (portal && !s_recording) {   // the microphone level needs the same place
         // Setup rezim: vse potrebne k pripojeni na portal
         snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " ");
         size_t n = strlen(buf);
@@ -301,17 +316,9 @@ void ui_set_status(bool connected, bool portal, const char *ip,
         lv_label_set_text(s_net, buf);
         lv_obj_set_style_text_color(s_net, lv_color_hex(GO_TEXT_2), 0);   // jediny obsah obrazovky
         lv_label_set_text(s_bat, "");
+        s_setup_text = true;
     } else {
-        if (connected && ip != NULL) {
-            snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " %s", ip);
-        } else {
-            snprintf(buf, sizeof(buf), LV_SYMBOL_WIFI " ...");
-        }
-        lv_obj_set_width(s_net, GO_SCR_W - 2 * GO_INSET - QUEUE_W);
-        lv_obj_set_style_text_font(s_net, go_font_mono, 0);
-        lv_obj_set_style_text_line_space(s_net, 0, 0);
-        lv_label_set_text(s_net, buf);
-        lv_obj_set_style_text_color(s_net, lv_color_hex(GO_MUTED), 0);
+        show_net_line(connected ? ip : NULL);
         snprintf(buf, sizeof(buf), "%s%d%% %s", charging ? LV_SYMBOL_CHARGE " " : "",
                  battery_pct, battery_symbol(battery_pct));
         lv_label_set_text(s_bat, buf);
@@ -388,7 +395,11 @@ void ui_show_recording(bool recording, uint32_t seconds)
     if (!lvgl_port_lock(50)) {   // timeout - radeji preskoc update nez zaseknout task
         return;
     }
+    s_recording = recording;
     if (recording) {
+        if (s_setup_text) {
+            show_net_line(NULL);    // the next ui_set_status after the recording brings it back
+        }
         char buf[16];
         unsigned mm = (unsigned)(seconds / 60) % 1000;   // strop pro predvidatelnou delku
         unsigned ss = (unsigned)(seconds % 60);
