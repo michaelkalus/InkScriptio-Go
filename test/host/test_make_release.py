@@ -36,9 +36,12 @@ def app_image(version="1.2.3", extra=b"", **kw):
     return seal(header(**kw) + app + desc + b"\xff" * 64 + extra)
 
 
-def table(nvs=0x9000, nvs_size=0x6000, factory=0x300000, size=0xC00, app_sub=0):
+def table(nvs=0x9000, nvs_size=0x6000, factory=0x300000, size=0xC00, app_sub=0,
+          lang=0x310000, lang_size=0x1000):
     rows = [(1, 2, nvs, nvs_size, b"nvs"), (1, 1, 0xF000, 0x1000, b"phy_init"),
             (0, app_sub, 0x10000, factory, b"factory")]
+    if lang is not None:
+        rows.append((1, 0x40, lang, lang_size, b"lang"))
     raw = b"".join(struct.pack("<HBBII16sI", 0x50AA, *row, 0) for row in rows)
     raw += b"\xeb\xeb" + b"\xff" * 14 + hashlib.md5(raw).digest()
     return raw.ljust(size, b"\xff")
@@ -138,6 +141,18 @@ class MakeRelease(unittest.TestCase):
 
     def test_resized_nvs(self):
         self.rejects(self.run_tool(parts=table(nvs_size=0x5000)), "NVS")
+
+    def test_language_partition(self):
+        for change in ({"lang": None}, {"lang": 0x320000}, {"lang_size": 0x2000}):
+            self.rejects(self.run_tool(parts=table(**change)), "LANG")
+
+    def test_catalog_languages(self):
+        self.assertEqual(self.run_tool().returncode, 0)
+        with open(os.path.join(self.out, "release.json"), encoding="utf-8") as f:
+            language = json.load(f)["boards"][0]["language"]
+        self.assertEqual((language["offset"], language["size"]), (0x310000, 0x1000))
+        self.assertEqual(language["languages"][0], {"code": "en", "name": "English"})
+        self.assertIn({"code": "cs", "name": "\u010ce\u0161tina"}, language["languages"])
 
     def test_table_without_partitions(self):
         self.rejects(self.run_tool(parts=b"\xff" * 0xC00), "tabulka oddilu")

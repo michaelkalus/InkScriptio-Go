@@ -413,7 +413,7 @@ esp_err_t svc_inkscriptio_ping(svc_err_class_t *err_class)
 
 esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
                                  const char *title,
-                                 const char *extra_tag,
+                                 const char *extra_tag, bool keep_audio,
                                  char *job_id, size_t job_id_len,
                                  svc_err_class_t *err_class)
 {
@@ -457,8 +457,10 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
         fclose(f);
         return ESP_ERR_NO_MEM;
     }
-    cJSON_AddStringToObject(mj, "device_id", s_cfg.device_id);
-    cJSON_AddStringToObject(mj, "recording_id", recording_id);
+    // Without these the server would use its own defaults (it could keep audio
+    // that must be deleted), so a field that does not fit in memory stops it all.
+    bool ok = cJSON_AddStringToObject(mj, "device_id", s_cfg.device_id) != NULL;
+    ok = ok && cJSON_AddStringToObject(mj, "recording_id", recording_id) != NULL;
     cJSON_AddNumberToObject(mj, "duration_s", (double)dur);
     cJSON_AddNumberToObject(mj, "sample_rate", 16000);
     cJSON_AddNumberToObject(mj, "channels", 1);
@@ -471,7 +473,7 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
         cJSON_AddStringToObject(mj, "started_at", started);
     }
     cJSON_AddBoolToObject(mj, "notify_on_completion", s_cfg.notify_on_completion);
-    cJSON_AddBoolToObject(mj, "delete_after_transcription", s_cfg.delete_after);
+    ok = ok && cJSON_AddBoolToObject(mj, "delete_after_transcription", !keep_audio) != NULL;
     // Bez vlastniho nazvu "<zarizeni> <nahravka>" (noter-01 rec_0074): stejne
     // oznaceni jako na displeji a je videt, kdo nahravku poslal. Jinak by si server
     // udelal nazev z casu prijeti. Typ (schuzka/ukol) nese tag.
@@ -484,7 +486,8 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
     cJSON_AddStringToObject(mj, "title", title);
     // tags: CSV "a,b" -> ["a","b"] (kazdy tag escapovan zvlast)
     cJSON *tags = cJSON_AddArrayToObject(mj, "tags");
-    if (tags != NULL) {
+    ok = ok && tags != NULL;
+    if (ok) {
         const char *p = s_cfg.tags;
         while (*p != '\0') {
             const char *start = p;
@@ -505,20 +508,20 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
                 p++;
             }
         }
-        // extra_tag: navic k globalnim tags (napr. "ukol" z Task 8). Volitelny.
+        // extra_tag: the type of the recording, added to the global tags.
         if (extra_tag != NULL && extra_tag[0] != '\0') {
-            cJSON_AddItemToArray(tags, cJSON_CreateString(extra_tag));
+            ok = cJSON_AddItemToArray(tags, cJSON_CreateString(extra_tag));
         }
     }
-    char *meta = cJSON_PrintUnformatted(mj);
+    char *meta = ok ? cJSON_PrintUnformatted(mj) : NULL;
     cJSON_Delete(mj);
     if (meta == NULL) {
         fclose(f);
         return ESP_ERR_NO_MEM;
     }
 
-    char pre[768];
-    int pre_len = snprintf(pre, sizeof(pre),
+    char *pre = NULL;
+    int pre_len = asprintf(&pre,
         "--" MULTIPART_BOUNDARY "\r\n"
         "Content-Disposition: form-data; name=\"meta\"\r\n"
         "Content-Type: application/json\r\n\r\n%s\r\n"
@@ -527,10 +530,9 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
         "Content-Type: audio/wav\r\n\r\n",
         meta, fname);
     cJSON_free(meta);   // meta uz je zkopirovan v pre
-    if (pre_len < 0 || pre_len >= (int)sizeof(pre)) {
-        ESP_LOGE(TAG, "meta/pre prilis velke (%d B), upload zrusen", pre_len);
+    if (pre_len < 0) {
         fclose(f);
-        return ESP_FAIL;
+        return ESP_ERR_NO_MEM;
     }
     char epi[64];
     int epi_len = snprintf(epi, sizeof(epi), "\r\n--" MULTIPART_BOUNDARY "--\r\n");
@@ -547,12 +549,14 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
     uint8_t *buf = heap_caps_malloc(UPLOAD_CHUNK, MALLOC_CAP_SPIRAM);
     if (buf == NULL) {
         fclose(f);
+        free(pre);
         return ESP_ERR_NO_MEM;
     }
     esp_http_client_handle_t c = esp_http_client_init(&hc);
     if (c == NULL) {
         fclose(f);
         free(buf);
+        free(pre);
         return ESP_ERR_NO_MEM;
     }
     set_auth_header(c);
@@ -573,11 +577,13 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
         set_transport_err_class(err_class, err);
         fclose(f);
         free(buf);
+        free(pre);
         esp_http_client_cleanup(c);
         return err;
     }
 
     bool write_failed = (esp_http_client_write(c, pre, pre_len) != pre_len);
+    free(pre);
     size_t n;
     while (!write_failed && (n = fread(buf, 1, UPLOAD_CHUNK, f)) > 0) {
         // != n (ne < 0): write vraci 0 pri timeoutu -> jinak by se tise

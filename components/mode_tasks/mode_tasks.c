@@ -20,9 +20,11 @@
 #include "svc_jobs.h"
 #include "svc_wifi.h"
 #include "ui.h"
+#include "i18n.h"
 #include "browse_util.h"
 #include "browse_nav.h"
 #include "browse_hold.h"
+#include "svc_types.h"
 
 static const char *TAG = "mode_tasks";
 
@@ -68,12 +70,11 @@ static QueueHandle_t       s_q;
 static SemaphoreHandle_t   s_browse_lock;   // chrani s_hold
 static SemaphoreHandle_t   s_ack_sem;       // binarni, browse -> sleep_task
 static browse_hold_t       s_hold;
-static volatile app_mode_t s_mode_req;      // posledni SET_MODE (32bit zapis)
 static volatile bool       s_browsing;
 static volatile bool       s_info;
 
 // Jen mode_tasks task
-static app_mode_t      s_mode;
+static rec_type_t      s_type;             // whose recordings the list shows
 static nav_state_t     s_nav;              // commitnuty = na displeji
 static struct {
     bool         valid;
@@ -85,9 +86,11 @@ static svc_jobs_item_t s_items[BROWSE_LIST_CAP];   // BSS, ne stack (kolo 3)
 static int             s_item_count;
 static ui_row_t        s_rows[UI_LIST_ROWS];
 static char            s_page[PAGE_BYTES];
-static const char *const MENU_ITEMS[NAV_MENU_ITEMS] = { "Nahravky", "Portal", "Info", "Zpet" };
+static const char *const MENU_ITEMS[NAV_MENU_ITEMS] = {
+    N_("Recordings"), N_("Portal"), N_("Info"), N_("Back"),   // i18n: max=20
+};
 #define INFO_REFRESH_MS 2000          // obrazovka Portal sleduje zmenu site
-static char s_info_shown[200];        // naposledy vykresleny text obrazovky Portal
+static char s_info_shown[400];        // naposledy vykresleny text obrazovky Portal
 
 // ---------------- lifecycle helpery ----------------
 
@@ -149,11 +152,6 @@ static bool park_if_held(uint32_t *carry)
 
 // ---------------- akce ----------------
 
-static const char *mode_prefix(void)
-{
-    return s_mode == APP_MODE_TASKS ? "task_" : "rec_";
-}
-
 static ui_item_state_t map_state(job_ui_state_t s)
 {
     switch (s) {
@@ -182,8 +180,12 @@ static ex_res_t act_list(nav_state_t *c, bool reload)
             return EX_STOP;
         }
         int64_t t0 = esp_timer_get_time();
-        s_item_count = svc_jobs_list(mode_prefix(), s_items, BROWSE_LIST_CAP);   // MIMO lock
-        ESP_LOGI(TAG, "list %s: %d polozek za %lld ms, stack hwm %u B", mode_prefix(),
+        int n = svc_jobs_list(s_type.id, s_items, BROWSE_LIST_CAP, should_stop);   // MIMO lock
+        s_item_count = (n > 0) ? n : 0;
+        if (n < 0) {
+            return EX_STOP;
+        }
+        ESP_LOGI(TAG, "list %s: %d polozek za %lld ms, stack hwm %u B", s_type.name,
                  s_item_count, (long long)((esp_timer_get_time() - t0) / 1000),
                  (unsigned)uxTaskGetStackHighWaterMark(NULL));
         if (should_stop()) {
@@ -209,7 +211,7 @@ static ex_res_t act_list(nav_state_t *c, bool reload)
         browse_fmt_date(it->date, s_rows[i].date, sizeof(s_rows[i].date));
     }
     RENDER_TRY(ui_show_browse_list(s_rows, cnt, c->list_sel - c->list_first, s_item_count,
-                                   c->list_first, s_mode == APP_MODE_MEETING));
+                                   c->list_first, s_type.name));
     return EX_OK;
 }
 
@@ -233,14 +235,14 @@ static ex_res_t load_page(detail_state_t *d, size_t from)
             return EX_STOP;
         }
         if (n < 0) {
-            RENDER_TRY(ui_browse_detail_show_msg(d->title, d->state, "[chyba cteni]"));
+            RENDER_TRY(ui_browse_detail_show_msg(d->title, d->state, _("[read error]")));
             d->at_end = true;
             return EX_OK;
         }
         if (n == 0 && from == 0 && fill == 0) {
             // 0 = chybejici i prazdny .txt; chvili pockej (publish okno unlink+rename)
             if (++retries > TXT_MISSING_RETRIES) {
-                RENDER_TRY(ui_browse_detail_show_msg(d->title, d->state, "[prazdny prepis]"));
+                RENDER_TRY(ui_browse_detail_show_msg(d->title, d->state, _("[empty transcript]")));
                 d->offset = 0;
                 d->page_len = 0;
                 d->at_end = true;
@@ -293,10 +295,10 @@ static ex_res_t act_open_detail(nav_state_t *c)
         r = load_page(&d, 0);
     } else {
         // .txt neni -> nestreamovat, jen stavova hlaska
-        const char *msg = (d.state == UI_ITEM_ERROR)  ? "Chyba prepisu"
-                        : (d.state == UI_ITEM_ON_WEB) ? "Prepis je na webu"
-                        : (d.state == UI_ITEM_NO_TXT) ? "Bez prepisu"
-                                                      : "Ceka na prepis";
+        const char *msg = (d.state == UI_ITEM_ERROR)  ? _("Transcription failed")
+                        : (d.state == UI_ITEM_ON_WEB) ? _("The transcript is on the web")
+                        : (d.state == UI_ITEM_NO_TXT) ? _("No transcript")
+                                                      : _("Waiting for transcription");
         d.at_end = true;
         r = EX_OK;
         RENDER_TRY(ui_browse_detail_show_msg(d.title, d.state, msg));
@@ -339,7 +341,7 @@ static ex_res_t act_detail_down(void)
 #define INFO_QR_MAX (NAV_INFO_PAGES - 1)
 typedef struct {
     const char *title;
-    char text[200];
+    char text[400];
     int  qr_n;
     char qr[INFO_QR_MAX][96];
     const char *qr_title[INFO_QR_MAX];
@@ -349,12 +351,12 @@ static void info_build_portal(info_view_t *v)
 {
     svc_wifi_portal_info_t pi;
     svc_wifi_portal_info(&pi);
-    v->title = "Portal";
+    v->title = _("Portal");
     v->qr_n = 0;
     switch (pi.mode) {
     case SVC_WIFI_PORTAL_SETUP:
         snprintf(v->text, sizeof(v->text),
-                 "Rezim nastaveni WiFi\n\nSit: %s\nHeslo: %s\n\nPak otevri\nhttp://%s\n\n+/KEY: QR kody",
+                 _("Wi-Fi setup mode\n\nNetwork: %s\nPassword: %s\n\nThen open\nhttp://%s\n\n+/KEY: QR codes"),
                  SVC_WIFI_AP_SSID, pi.pass, pi.ip);
         // 1) pripojeni k siti: standardni zapis pro fotoaparat telefonu. Nazev
         //    site ani heslo zarizeni neobsahuji znaky k escapovani ( \ ; , : " ).
@@ -362,36 +364,36 @@ static void info_build_portal(info_view_t *v)
         //    neotevre (captive portal se z fotoaparatu nespusti).
         if (pi.pass[0] != '\0') {
             snprintf(v->qr[0], sizeof(v->qr[0]), "WIFI:T:WPA;S:%s;P:%s;;", SVC_WIFI_AP_SSID, pi.pass);
-            v->qr_title[0] = "1. Pripojit k siti";
+            v->qr_title[0] = _("1. Join the network");   // i18n: max=22
             snprintf(v->qr[1], sizeof(v->qr[1]), "http://%s/", pi.ip);
-            v->qr_title[1] = "2. Otevrit nastaveni";
+            v->qr_title[1] = _("2. Open the settings");   // i18n: max=22
             v->qr_n = 2;
         }
         break;
     case SVC_WIFI_PORTAL_RUNNING:
         if (pi.custom) {
             snprintf(v->text, sizeof(v->text),
-                     "http://%s\n\nJmeno: admin\nHeslo: vlastni\n(nastavene v portalu\nnebo v device.txt)\n\n+/KEY: QR kod", pi.ip);
+                     _("http://%s\n\nName: admin\nPassword: your own\n(set in the portal\nor in device.txt)\n\n+/KEY: QR code"), pi.ip);
         } else {
             snprintf(v->text, sizeof(v->text),
-                     "http://%s\n\nJmeno: admin\nHeslo: %s\n\n+/KEY: QR kod", pi.ip, pi.pass);
+                     _("http://%s\n\nName: admin\nPassword: %s\n\n+/KEY: QR code"), pi.ip, pi.pass);
         }
         // Jen adresa: heslo v odkazu by zustalo v historii prohlizece.
         snprintf(v->qr[0], sizeof(v->qr[0]), "http://%s/", pi.ip);
-        v->qr_title[0] = "Otevrit portal";
+        v->qr_title[0] = _("Open the portal");   // i18n: max=22
         v->qr_n = 1;
         break;
     case SVC_WIFI_PORTAL_OFF:
-        snprintf(v->text, sizeof(v->text), "Portal je vypnuty\n(device.txt: web_portal=off)");
+        strlcpy(v->text, _("The portal is off\n(device.txt: web_portal=off)"), sizeof(v->text));
         break;
     case SVC_WIFI_PORTAL_ERROR:
-        snprintf(v->text, sizeof(v->text), "Portal se nepodarilo\nspustit. Zkuste zarizeni\nrestartovat.");
+        strlcpy(v->text, _("The portal did not\nstart. Try to restart\nthe device."), sizeof(v->text));
         break;
     case SVC_WIFI_PORTAL_LOCKED:
-        snprintf(v->text, sizeof(v->text), "Portal je zamceny:\nnastaveni na karte\nse nepodarilo nacist.");
+        strlcpy(v->text, _("The portal is locked:\nsettings on the card\ncould not be read."), sizeof(v->text));
         break;
     default:
-        snprintf(v->text, sizeof(v->text), "Bez site.\nPortal bude dostupny\npo pripojeni k WiFi.");
+        strlcpy(v->text, _("No network.\nThe portal starts\nafter Wi-Fi connects."), sizeof(v->text));
         break;
     }
 }
@@ -403,11 +405,11 @@ static void info_build(info_view_t *v, int menu_sel)
         info_build_portal(v);
         return;
     }
-    v->title = "Info";
+    v->title = _("Info");
     v->qr_n = 0;
     // Verejne repo InkScriptio - tam se hlasi i potize s timto zarizenim.
     snprintf(v->text, sizeof(v->text),
-             "InkScriptio Go\nVerze: %s\n\ngithub.com/\nmichaelkalus/InkScriptio",
+             _("InkScriptio Go\nVersion: %s\n\ngithub.com/\nmichaelkalus/InkScriptio"),
              esp_app_get_description()->version);
 }
 
@@ -417,13 +419,13 @@ static int info_page_fix(const info_view_t *v, int page)
     return (page >= 1 && page <= v->qr_n) ? page : 0;
 }
 
-// Co ma byt na displeji (pro zjisteni zmeny pri obnove): data QR nebo text.
+// What the display should show, to notice a change: title and data of the QR code, or the text.
 static void info_key(const info_view_t *v, int page, char *key, size_t cap)
 {
     if (page >= 1) {
-        snprintf(key, cap, "QR%d:%s", page, v->qr[page - 1]);
+        snprintf(key, cap, "QR%d:%s:%s", page, v->qr_title[page - 1], v->qr[page - 1]);
     } else {
-        strlcpy(key, v->text, cap);
+        snprintf(key, cap, "%s:%s", v->title, v->text);
     }
 }
 
@@ -454,6 +456,15 @@ static ex_res_t act_show_info(nav_state_t *c)
     return EX_OK;
 }
 
+static bool show_menu(int selected)
+{
+    const char *items[NAV_MENU_ITEMS];
+    for (int i = 0; i < NAV_MENU_ITEMS; i++) {
+        items[i] = i18n_tr(MENU_ITEMS[i]);
+    }
+    return ui_show_menu(items, NAV_MENU_ITEMS, selected);
+}
+
 static ex_res_t execute(nav_state_t *c, nav_action_t act)
 {
     switch (act) {
@@ -464,7 +475,7 @@ static ex_res_t execute(nav_state_t *c, nav_action_t act)
         RENDER_TRY(ui_home_show());
         return EX_OK;
     case NAV_ACT_SHOW_MENU:
-        RENDER_TRY(ui_show_menu(MENU_ITEMS, NAV_MENU_ITEMS, c->menu_sel));
+        RENDER_TRY(show_menu(c->menu_sel));
         return EX_OK;
     case NAV_ACT_LOAD_LIST:
         return act_list(c, true);
@@ -557,10 +568,10 @@ static void task_main(void *arg)
         }
         // 3) SET_MODE (titulek vzdy, seznam dle matice)
         if (bits & NB_SET_MODE) {
-            s_mode = s_mode_req;
+            s_type = svc_types_current();
             xQueueReset(s_q);   // kliky pred B-double jsou zastarale (stary rezim)
             for (int t = 0; t < RENDER_TRIES; t++) {
-                if (ui_set_mode_label(s_mode == APP_MODE_TASKS ? "UKOLY" : "MEETING")) {
+                if (ui_set_mode_label(s_type.name)) {
                     break;
                 }
                 vTaskDelay(pdMS_TO_TICKS(RENDER_RETRY_MS));
@@ -584,7 +595,7 @@ static void task_main(void *arg)
         //    (pripojeni, IP, rezim nastaveni). Neuspech = zkusi se pri dalsim tiku.
         if (s_nav.screen == NAV_INFO && !s_pending.valid && !should_stop()) {
             static info_view_t v;
-            char key[sizeof(s_info_shown)];
+            static char key[sizeof(s_info_shown)];
             info_build(&v, s_nav.menu_sel);
             // stav se mohl zmenit tak, ze zobrazena stranka s QR uz neexistuje
             int page = info_page_fix(&v, s_nav.info_page);
@@ -599,10 +610,9 @@ static void task_main(void *arg)
 
 // ---------------- verejne API ----------------
 
-esp_err_t mode_tasks_init(app_mode_t initial_mode)
+esp_err_t mode_tasks_init(void)
 {
-    s_mode = initial_mode;
-    s_mode_req = initial_mode;
+    s_type = svc_types_current();
     memset(&s_nav, 0, sizeof(s_nav));   // NAV_HOME
     s_q = xQueueCreate(QUEUE_DEPTH, sizeof(btn_msg_t));
     s_browse_lock = xSemaphoreCreateMutex();
@@ -633,12 +643,11 @@ bool mode_tasks_post(hal_btn_t btn, hal_btn_evt_t evt)
     return true;
 }
 
-bool mode_tasks_set_mode(app_mode_t mode)
+bool mode_tasks_type_changed(void)
 {
     if (s_task == NULL) {
         return false;
     }
-    s_mode_req = mode;
     xTaskNotify(s_task, NB_SET_MODE, eSetBits);
     return true;
 }

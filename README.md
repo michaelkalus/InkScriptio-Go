@@ -26,6 +26,7 @@ No mandatory cloud. No mandatory subscription. No vendor lock-in.
   <a href="#hardware">Hardware</a> ·
   <a href="#privacy-and-data-flow">Privacy</a> ·
   <a href="#build-from-source">Build</a> ·
+  <a href="#documentation">Documentation</a> ·
   <a href="https://github.com/michaelkalus/InkScriptio">InkScriptio server</a>
 </p>
 
@@ -51,8 +52,10 @@ transcription server.
 | Recording | 16 kHz mono WAV on the SD card, 2 hours per recording by default (10 minutes to 4 hours), live microphone level with a warning when the sound is missing or too quiet |
 | Protection against loss | Recording works without Wi-Fi and uploads wait in a queue; an interrupted recording is recovered after restart; a low battery ends the recording properly |
 | Transcription | InkScriptio, or your own server with an OpenAI-compatible API; the transcript is saved next to the recording |
-| On the device | List of recordings with their status, transcript reader, separate modes for meetings and spoken tasks |
-| Web portal | Recordings and transcripts to download, server, Wi-Fi and device settings, protected by a password unique to each device |
+| On the device | List of recordings with their status, transcript reader, a button to switch the recording type |
+| Recording types | Up to 8 of your own (Meeting and Todo to start with); each one is sent as a tag and decides whether the server keeps the audio after transcription. The copy on the SD card always stays |
+| Web portal | Recordings to play in the browser, recordings and transcripts to download, server, Wi-Fi and device settings, protected by a password unique to each device |
+| Languages | English and Czech on the display and in the portal; [another one](CONTRIBUTING.md#add-a-language) is a single translated file |
 | Battery | The display turns off while recording and when idle; the device goes to sleep by itself |
 
 Tasks are recorded and transcribed. Sending them to a task tracker is not
@@ -90,8 +93,10 @@ transcription server. No firmware has been released yet, so for now
 
 1. **Connect to Wi-Fi.** Without a saved network the device starts its own
    network, `InkScriptio-Go-Setup`, and shows the password and address on the
-   display. Join it, open the address and pick your Wi-Fi. Or put a `wifi.txt`
-   file on the SD card:
+   display. Join it, open the address and pick your Wi-Fi. A button at the top of
+   the page switches the language; later it is in the portal settings or in
+   `device.txt` (`ui_language=en`). A new device starts in English. Or put a
+   `wifi.txt` file on the SD card:
 
    ```ini
    ssid=YourNetwork
@@ -119,13 +124,12 @@ of audio. For longer recordings raise `API_MAX_UPLOAD_MB` on the server.
 | Open the menu, select, go back from detail | press **PWR** |
 | Home | double-press **PWR** |
 | Next item or page | press **+/KEY** |
-| Switch between meetings and tasks | double-press **+/KEY** |
+| Switch the recording type | double-press **+/KEY** |
 | Sleep | hold **+/KEY** |
 | Wake up | press **PWR** |
 
 When the display is off, the first short press only turns it on. Holding **PWR**
-starts or stops recording even in the dark. The device interface is currently in
-Czech.
+starts or stops recording even in the dark.
 
 ## Privacy and data flow
 
@@ -153,11 +157,22 @@ Requires [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/v5.5.5/esp32s3
 **v5.5.5**.
 
 ```sh
-. ~/esp/esp-idf/export.sh
+git clone https://github.com/michaelkalus/InkScriptio-Go.git
+cd InkScriptio-Go
+. ~/esp/esp-idf/export.sh       # path to your ESP-IDF
 idf.py set-target esp32s3       # once, creates sdkconfig from sdkconfig.defaults
 idf.py build
 idf.py -p /dev/cu.usbmodemXXXX flash monitor
 ```
+
+On Windows, run the commands in the ESP-IDF Command Prompt and use a port such as
+`COM3`. You can also use VS Code with the ESP-IDF extension. The project does not
+work in the Arduino IDE. If the board still has its factory firmware, run
+`idf.py -p PORT erase-flash` once before flashing; it erases the device's memory,
+not the SD card.
+
+Step-by-step instructions, including the ESP-IDF installation, VS Code and common
+problems: [Building from source](https://docs.inkscriptio.cz/en/go/build/).
 
 Libraries (LVGL, esp_lvgl_port, button, esp_codec_dev) are downloaded during the
 build. Tests of the hardware-independent logic run on your computer:
@@ -178,6 +193,18 @@ make -C test/host
 `main` and the modes never access the hardware directly, only through `hal_*`
 and `svc_*`. The look of the display and the portal follows the InkScriptio
 design system.
+
+## Documentation
+
+| Guide | Contents |
+|---|---|
+| [Getting started](https://docs.inkscriptio.cz/en/go/start/) | Installation, Wi-Fi, server and the first recording |
+| [Controls](https://docs.inkscriptio.cz/en/go/controls/) | Buttons, menu and what the display messages mean |
+| [Recordings and transcripts](https://docs.inkscriptio.cz/en/go/recordings/) | Limits, uploading, states and deleting |
+| [Web portal](https://docs.inkscriptio.cz/en/go/portal/) | Downloads, search and settings in a browser |
+| [Files on the SD card](https://docs.inkscriptio.cz/en/go/configuration/) | All settings, other transcription servers |
+| [Troubleshooting](https://docs.inkscriptio.cz/en/go/troubleshooting/) | The most common problems |
+| [Building from source](https://docs.inkscriptio.cz/en/go/build/) | ESP-IDF, VS Code, flashing your own build |
 
 ## Project status
 

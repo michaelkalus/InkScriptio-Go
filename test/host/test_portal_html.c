@@ -1,5 +1,6 @@
 // Host test ciste logiky web portalu (portal_html).
 #include <assert.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -41,6 +42,31 @@ static void test_escape_bounds(void)
     assert(g[0] == '\0' && g[4] == 'Z' && g[5] == 'Z');
     assert(portal_html_escape("abcdef", g, 4) == 3);
     assert(strcmp(g, "abc") == 0 && g[4] == 'Z');
+}
+
+static int fmt(char *out, size_t cap, const char *f, ...)
+{
+    va_list ap;
+    va_start(ap, f);
+    int n = portal_vformat(out, cap, f, ap);
+    va_end(ap);
+    return n;
+}
+
+// A translated text cut at the end of the buffer never ends with half a character.
+static void test_vformat(void)
+{
+    char b[8];
+    assert(fmt(b, sizeof(b), "%d-%s", 12, "ab") == 5 && strcmp(b, "12-ab") == 0);
+    assert(fmt(b, sizeof(b), "abcdef\xC5\x99") == 6 && strcmp(b, "abcdef") == 0);
+    assert(fmt(b, sizeof(b), "abcde\xC5\x99") == 7 && strcmp(b, "abcde\xC5\x99") == 0);
+    assert(fmt(b, sizeof(b), "abcde\xC5\x99x") == 7 && strcmp(b, "abcde\xC5\x99") == 0);
+    assert(fmt(b, sizeof(b), "abcde\xE2\x82\xAC") == 5 && strcmp(b, "abcde") == 0);
+    assert(fmt(b, sizeof(b), "abcd\xF0\x9F\x98\x80") == 4 && strcmp(b, "abcd") == 0);
+    assert(fmt(b, sizeof(b), "abcdefghij") == 7 && strcmp(b, "abcdefg") == 0);
+    assert(fmt(b, 1, "abc") == 0 && b[0] == '\0');
+    b[0] = 'X';
+    assert(fmt(b, 0, "abc") == 0 && b[0] == 'X');
 }
 
 // Delkou omezeny vstup po kusech: NUL a ridici znaky -> mezera, \n a \t zustanou.
@@ -197,12 +223,15 @@ static void test_dns(void)
 
 int main(void)
 {
+    // button and .btn set display, which would override the hidden attribute
+    assert(strstr(portal_html_css, "[hidden]{display:none!important}") != NULL);
     test_dns();
     test_escape();
     test_escape_bounds();
     test_size();
     test_allowed();
     test_escape_n();
+    test_vformat();
     test_url_encode();
     test_css();
     printf("test_portal_html OK (css %u B)\n", (unsigned)strlen(portal_html_css));

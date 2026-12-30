@@ -39,6 +39,16 @@ int main(void)
     CHECK(rec_lease_claim(&t, a) && rec_lease_claim_ready(&t, a));
     rec_lease_unclaim(&t, a);
 
+    // a reader learns that a delete waits for the same recording
+    CHECK(!rec_lease_wanted(&t, a));
+    CHECK(rec_lease_share(&t, a) && !rec_lease_wanted(&t, a));
+    CHECK(rec_lease_claim(&t, b) && !rec_lease_wanted(&t, a) && rec_lease_wanted(&t, b));
+    rec_lease_unclaim(&t, b);
+    CHECK(rec_lease_claim(&t, a) && rec_lease_wanted(&t, a));
+    rec_lease_unclaim(&t, a);
+    CHECK(!rec_lease_wanted(&t, a));
+    rec_lease_unshare(&t, a);
+
     // plna tabulka
     for (int i = 0; i < REC_LEASE_SLOTS; i++) {
         CHECK(rec_lease_share(&t, (store_id_t){ STORE_KIND_REC, 100 + i }));
