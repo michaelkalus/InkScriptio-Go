@@ -17,6 +17,7 @@
 #include "nvs.h"
 #include "svc_time.h"
 #include "fsutil.h"
+#include "esp_mac.h"
 #include "fnv1a.h"
 #include "http_err.h"
 #include "json_stream.h"
@@ -279,6 +280,13 @@ esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg)
              s_cfg.provider == SVC_PROVIDER_OPENAI ? "openai" : "inkscriptio",
              s_cfg.base_url, s_cfg.language, s_cfg.token[0] ? "<set>" : "<none>");
     server_fp_update(&s_cfg);
+    // Only after the fingerprint: it must keep describing server.txt, otherwise
+    // the firmware update alone would send unfinished recordings again.
+    uint8_t mac[6] = {0};
+    if (esp_efuse_mac_get_default(mac) != ESP_OK) {
+        ESP_LOGW(TAG, "MAC address not available for the default device name");
+    }
+    provider_device_name(s_cfg.device_id, sizeof(s_cfg.device_id), mac);
     return ESP_OK;
 }
 

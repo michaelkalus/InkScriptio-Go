@@ -29,7 +29,7 @@ typedef struct {
     svc_provider_t provider;
     char base_url[128];   // bez koncoveho lomitka, napr. "https://ink.example.cz"
     char token[96];       // Bearer token
-    char device_id[32];
+    char device_id[32];   // blank = init uses "go-" and the end of the MAC address
     char language[8];     // "cs" / "en" ... (vychozi "cs"); ISO 639-1 pro Whisper
     char tags[96];        // CSV tagy do meta (vychozi = device_id); filtrovani na serveru
     bool notify_on_completion;   // server posle email po dokonceni (vychozi true)

@@ -164,3 +164,10 @@ int provider_multipart_head(const char *boundary, const char *model, const char 
     }
     return n;
 }
+
+void provider_device_name(char *name, size_t cap, const uint8_t mac[6])
+{
+    if (name[strspn(name, " \t")] == '\0') {
+        snprintf(name, cap, "go-%02x%02x", mac[4], mac[5]);
+    }
+}
