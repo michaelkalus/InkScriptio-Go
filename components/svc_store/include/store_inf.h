@@ -33,6 +33,9 @@ store_inf_status_t store_inf_check(const char *buf, size_t len);
 // hodnota nevejde do cap (vcetne NUL).
 bool store_inf_get(const char *buf, size_t len, const char *key, char *out, size_t cap);
 
+// Is the key there at all? Tells a missing key from a value that does not fit.
+bool store_inf_has(const char *buf, size_t len, const char *key);
+
 // Nastavi klic na miste (value NULL = odebere), ostatni radky a poradi zachova.
 // Prazdny obsah (len 0) nejdriv dostane "v=1". Vraci novou delku a ukonci NUL;
 // -1 = neplatny klic/hodnota, klic "v", poskozeny obsah nebo se nevejde do

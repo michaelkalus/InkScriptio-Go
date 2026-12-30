@@ -28,8 +28,8 @@ esp_err_t svc_recorder_write(void);
 // Dopocita velikosti do hlavicky a zavre soubor.
 esp_err_t svc_recorder_stop(void);
 
-// Level of the last microphone block (before gain) in dBFS (viz mic_level.h). Volat ze stejneho
-// tasku jako svc_recorder_write.
+// Level of the last microphone block in dBFS, before the recording gain (see
+// mic_level.h). Call from the same task as svc_recorder_write.
 void svc_recorder_level(int *peak_db, int *rms_db);
 
 // Delka aktualni nahravky v sekundach.

@@ -72,6 +72,16 @@ void svc_store_note_index(store_kind_t kind, int index);
 store_inf_status_t svc_store_inf_get(const char *wav_name, const char *key,
                                      char *out, size_t cap);
 
+// Several keys from one read, so they always belong together. A value that does
+// not fit comes back as "?" (cap >= 2), a missing key as "".
+typedef struct {
+    const char *key;
+    char       *out;
+    size_t      cap;
+} store_inf_field_t;
+store_inf_status_t svc_store_inf_get_many(const char *wav_name,
+                                          const store_inf_field_t *f, size_t n);
+
 // Nastavi n klicu jednim zapisem ({klic, hodnota}; hodnota NULL = odebrat).
 // Chybejici .inf zalozi, poskozeny nikdy neprepise. false = nic se nezmenilo.
 // Zasobnik: ~1,5 kB + VFS.
@@ -106,6 +116,8 @@ bool svc_store_use_begin(const char *wav_name);
 void svc_store_use_end(const char *wav_name);
 bool svc_store_excl_begin(const char *wav_name, uint32_t timeout_ms);
 void svc_store_excl_end(const char *wav_name);
+// true = a delete waits for this recording, a long reader should finish now.
+bool svc_store_use_wanted(const char *wav_name);
 
 #ifdef __cplusplus
 }

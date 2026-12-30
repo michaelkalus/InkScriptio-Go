@@ -4,8 +4,25 @@
 #include <string.h>
 #include "provider_cfg.h"
 
+static void test_device_name(void)
+{
+    const uint8_t mac[6] = {0x10, 0x20, 0x30, 0x40, 0x0A, 0xF7};
+    char id[32];
+    strcpy(id, "noter-01");
+    provider_device_name(id, sizeof(id), mac);
+    assert(strcmp(id, "noter-01") == 0);
+    // Without a name the server cannot recognise a repeated upload.
+    const char *blank[] = {"", " ", " \t "};
+    for (size_t i = 0; i < sizeof(blank) / sizeof(blank[0]); i++) {
+        strcpy(id, blank[i]);
+        provider_device_name(id, sizeof(id), mac);
+        assert(strcmp(id, "go-0af7") == 0);
+    }
+}
+
 int main(void)
 {
+    test_device_name();
     provider_kind_t k = PROVIDER_KIND_OPENAI;
     assert(provider_kind_parse("", &k) && k == PROVIDER_KIND_INKSCRIPTIO);
     assert(provider_kind_parse("inkscriptio", &k) && k == PROVIDER_KIND_INKSCRIPTIO);

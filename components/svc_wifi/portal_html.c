@@ -89,6 +89,35 @@ size_t portal_url_encode(const char *src, char *dst, size_t cap)
     return o;
 }
 
+int portal_vformat(char *out, size_t cap, const char *fmt, va_list ap)
+{
+    if (cap == 0) {
+        return 0;
+    }
+    int n = vsnprintf(out, cap, fmt, ap);
+    if (n < 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    if ((size_t)n < cap) {
+        return n;
+    }
+    size_t len = cap - 1;
+    size_t start = len;         // first byte of the last character
+    while (start > 0 && len - start < 4 && ((unsigned char)out[start - 1] & 0xC0) == 0x80) {
+        start--;
+    }
+    if (start > 0) {
+        unsigned char lead = (unsigned char)out[start - 1];
+        size_t want = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
+        if (len - (start - 1) < want) {
+            len = start - 1;
+        }
+    }
+    out[len] = '\0';
+    return (int)len;
+}
+
 void portal_fmt_size(uint64_t bytes, char *dst, size_t cap)
 {
     if (dst == NULL || cap == 0) {
@@ -156,6 +185,7 @@ const char portal_html_css[] =
     "--on:#fff;--ok:#15803d;--okb:#f0fdf4;--bad:#b91c1c;--badb:#fef2f2;"
     "--wait:#92400e;--waitb:#fffbeb}"
     "*{box-sizing:border-box}"
+    "[hidden]{display:none!important}"
     "body{margin:0;background:var(--bg);color:var(--fg);"
     "font:15px/1.5 'IBM Plex Sans',system-ui,sans-serif}"
     "main{max-width:40rem;margin:0 auto;padding:1rem}"

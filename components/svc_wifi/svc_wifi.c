@@ -6,7 +6,12 @@
 #include "formenc.h"
 #include "devpass.h"
 #include "server_form.h"
+#include "types_form.h"
+#include "svc_types.h"
+#include "svc_inkscriptio.h"
 #include "fs_replace.h"
+#include "i18n.h"
+#include "svc_lang.h"
 
 #include <string.h>
 #include <errno.h>
@@ -21,6 +26,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/event_groups.h"
+#include "freertos/semphr.h"
 #include "esp_wifi.h"
 #include "esp_netif.h"
 #include "esp_event.h"
@@ -57,6 +63,7 @@ static volatile bool s_netif_ready;   // esp_netif + STA/AP rozhrani existuji (n
 static httpd_handle_t s_httpd = NULL;
 static int s_retry = 0;
 static bool s_started = false;   // esp_wifi_start() uz probehl
+static SemaphoreHandle_t s_ps_lock = NULL;   // power save, see power_save_need
 static bool s_reconnecting = false;  // true = retryujeme ztracene NAVAZANE spojeni
                                      // (jina cap + NEpadat do portalu, viz handler)
 
@@ -74,6 +81,7 @@ static char s_dev_pass[DEVPASS_LEN + 1];
 #define NVS_KEY_DEVPW  "portal_pw"
 static char s_expected_auth[96];   // "Basic <base64(admin:heslo)>"
 
+static bool host_is_other(httpd_req_t *req);
 static void start_httpd(void);   // forward decl (spousti se v STA i portal rezimu)
 static void web_load_cfg(void);  // nacte web_portal/web_pass z device.txt
 
@@ -214,7 +222,8 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
 esp_err_t svc_wifi_init(void)
 {
     s_events = xEventGroupCreate();
-    if (s_events == NULL) {
+    s_ps_lock = xSemaphoreCreateMutex();
+    if (s_events == NULL || s_ps_lock == NULL) {
         return ESP_ERR_NO_MEM;
     }
     ESP_ERROR_CHECK(esp_netif_init());
@@ -498,20 +507,50 @@ static esp_err_t send_401(httpd_req_t *req)
 {
     httpd_resp_set_status(req, "401 Unauthorized");
     httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"InkScriptio Go\"");
-    httpd_resp_sendstr(req, "Auth required");
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_sendstr(req, _("Sign in to continue."));
     return ESP_OK;
 }
 
 // ---------------- Web portal: sdilena sablona stranky ----------------
 
-// Jednoducha stranka s hlaskou (vysledek /save, /reconfig). text je konstanta.
-static esp_err_t send_message_page(httpd_req_t *req, const char *text)
+// Texts used in more places.
+static const char *msg_setup_mode(void)  { return _("Not available in Wi-Fi setup mode."); }
+static const char *msg_origin(void)      { return _("Request refused. Open the portal at the IP address of the device."); }
+static const char *msg_bad_form(void)    { return _("Invalid form."); }
+static const char *msg_long_form(void)   { return _("The form is too long."); }
+static const char *msg_no_memory(void)   { return _("Not enough memory, try again."); }
+static const char *msg_busy(void)        { return _("The device is recording or uploading. Try again in a moment."); }
+static const char *msg_card_write(void)  { return _("Writing to the SD card failed. The settings have not changed."); }
+static const char *msg_nvs_write(void)   { return _("Saving to the device memory failed. Try again."); }
+static const char *msg_saved(void)       { return _("Saved. The device is restarting..."); }
+
+static void send_back(page_t *p, const char *href)
+{
+    page_send(p, "<p><a href=");
+    page_send(p, href);
+    page_el(p, ">&larr; ", _("Back"), "</a></p>");
+}
+
+// A settings page that shows only an error.
+static esp_err_t send_error_page(httpd_req_t *req, const char *title, const char *text, const char *back)
+{
+    page_t p;
+    page_begin_nav(&p, req, title, PAGE_SETTINGS);
+    page_el(&p, "<div class=card>", text, "</div>");
+    send_back(&p, back);
+    return page_end(&p);
+}
+
+// A page with one message, back = address of the link under it or NULL.
+static esp_err_t send_message_page(httpd_req_t *req, const char *text, const char *back)
 {
     page_t p;
     page_begin(&p, req, "InkScriptio Go");
-    page_send(&p, "<div class=card>");
-    page_send(&p, text);
-    page_send(&p, "</div>");
+    page_el(&p, "<div class=card>", text, "</div>");
+    if (back != NULL) {
+        send_back(&p, back);
+    }
     return page_end(&p);
 }
 
@@ -519,10 +558,8 @@ static esp_err_t send_message_page(httpd_req_t *req, const char *text)
 // Pouziva ho rezim nastaveni (AP) i stranka /wifi v beznem rezimu.
 static void send_wifi_form(page_t *p)
 {
-    page_send(p,
-        "<form class=card method=POST action=/save>"
-        "<h2>1. Vyber sit</h2>"
-        "<p id=ld class=mut>Hledam okolni site, chvilku strpeni...</p>");
+    page_el(p, "<form class=card method=POST action=/save><h2>1. ", _("Choose a network"), "</h2>");
+    page_el(p, "<p id=ld class=mut>", _("Looking for networks nearby, one moment..."), "</p>");
     // Sit se vybira klepnutim na tlacitko (datalist iOS Safari nenabidl).
     // SSID je v data atributu (HTML-escapovane), do JS se nevklada.
     int shown = 0;
@@ -556,9 +593,9 @@ static void send_wifi_form(page_t *p)
                     continue;
                 }
                 page_send(p, "<button type=button class=net data-s=\"");
-                page_send_esc(p, ssid);
+                page_text(p, ssid);
                 page_send(p, "\" onclick=\"pk(this)\">");
-                page_send_esc(p, ssid);
+                page_text(p, ssid);
                 page_send(p, "</button>");
                 shown++;
             }
@@ -566,12 +603,9 @@ static void send_wifi_form(page_t *p)
     }
 
     page_send(p, "<style>#ld{display:none}</style>");   // hledani skoncilo
-    if (shown == 0) {
-        page_send(p, "<p class=mut>Zadna sit nenalezena - nacti stranku znovu nebo "
-                      "napis nazev site rucne nize.</p>");
-    } else {
-        page_send(p, "<p class=mut>Sit v seznamu neni? Napis jeji nazev rucne nize.</p>");
-    }
+    page_el(p, "<p class=mut>", shown == 0
+        ? _("No network found. Load the page again or type the name of the network below.")
+        : _("Is the network not in the list? Type its name below."), "</p>");
     page_send(p,
         // pk: oznaci vybranou sit, vyplni nazev a skoci na heslo. Rucni psani
         // nazvu oznaceni zrusi (un).
@@ -579,17 +613,30 @@ static void send_wifi_form(page_t *p)
         "function(b){b.classList.remove('on')})}"
         "function pk(b){un();b.classList.add('on');"
         "document.getElementById('ss').value=b.dataset.s;"
-        "document.getElementById('pw').focus()}</script>"
-        "<h2>2. Prihlaseni</h2>"
-        "<label for=ss>Nazev site</label>"
+        "document.getElementById('pw').focus()}</script>");
+    page_el(p, "<h2>2. ", _("Sign in to the network"), "</h2>");
+    page_el(p, "<label for=ss>", _("Network name"), "</label>"
         "<input id=ss name=ssid autocomplete=off autocapitalize=none "
-        "autocorrect=off spellcheck=false oninput=un()>"
-        "<label for=pw>Heslo</label>"
+        "autocorrect=off spellcheck=false oninput=un()>");
+    page_el(p, "<label for=pw>", _("Password"), "</label>"
         "<input id=pw name=pass type=password autocomplete=off autocapitalize=none>"
         "<label class=c><input type=checkbox "
-        "onclick=\"document.getElementById('pw').type=this.checked?'text':'password'\">"
-        " Zobrazit heslo</label>"
-        "<button>Ulozit a pripojit</button></form>");
+        "onclick=\"document.getElementById('pw').type=this.checked?'text':'password'\"> ");
+    page_el(p, "", _("Show password"), "</label>");
+    page_el(p, "<button>", _("Save and connect"), "</button></form>");
+}
+
+// The other languages, for the first page of setup mode.
+static void send_lang_buttons(page_t *p)
+{
+    page_send(p, "<form class=p method=POST action=/lang>");
+    for (int i = 0; i < i18n_count(); i++) {
+        if (i != i18n_current()) {
+            page_el(p, "<button class=q name=lang value=", i18n_code(i), ">");
+            page_el(p, "", i18n_name(i), "</button>");
+        }
+    }
+    page_send(p, "</form>");
 }
 
 // Root: naskenuje okolni WiFi a nabidne SSID jako seznam (datalist) - uzivatel
@@ -608,8 +655,18 @@ static esp_err_t root_get_handler(httpd_req_t *req)
         return httpd_resp_sendstr(req, "");
     }
 
+    // The DNS of setup mode answers every name. The page must be at the address of
+    // the device, otherwise its own forms would look like coming from elsewhere.
+    if (host_is_other(req)) {
+        httpd_resp_set_status(req, "302 Found");
+        httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
+        httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+        return httpd_resp_sendstr(req, "");
+    }
+
     // Provisioning (AP) -> scan okolnich siti + setup formular.
-    page_begin(&p, req, "InkScriptio Go - WiFi");
+    page_begin(&p, req, "InkScriptio Go - Wi-Fi");
+    send_lang_buttons(&p);
     send_wifi_form(&p);
     return page_end(&p);
 }
@@ -633,9 +690,12 @@ static void (*s_gate_release)(void) = NULL;
 static esp_err_t (*s_portal_ext)(httpd_handle_t) = NULL;
 static bool s_httpd_failed = false;   // web se nepodarilo spustit (displej to ukaze)
 
-void svc_wifi_set_portal_ext(esp_err_t (*reg)(httpd_handle_t))
+static void (*s_portal_started)(void) = NULL;
+
+void svc_wifi_set_portal_ext(esp_err_t (*reg)(httpd_handle_t), void (*started)(void))
 {
     s_portal_ext = reg;
+    s_portal_started = started;
 }
 
 void svc_wifi_portal_info(svc_wifi_portal_info_t *out)
@@ -725,6 +785,19 @@ static esp_err_t hdr_get(httpd_req_t *req, const char *name, char *buf, size_t c
     return httpd_req_get_hdr_value_str(req, name, buf, cap);
 }
 
+// The page was opened under another name than the address of the device.
+static bool host_is_other(httpd_req_t *req)
+{
+    char ip[16], host[32];
+    esp_err_t e = hdr_get(req, "Host", host, sizeof(host));
+    if (e == ESP_ERR_NOT_FOUND || svc_wifi_get_ip(ip, sizeof(ip)) != ESP_OK) {
+        return false;
+    }
+    size_t il = strlen(ip);
+    return e != ESP_OK || strncmp(host, ip, il) != 0 ||
+           (host[il] != '\0' && strcmp(host + il, ":80") != 0);
+}
+
 static bool same_origin(httpd_req_t *req)
 {
     char ip[16];
@@ -764,14 +837,13 @@ static bool same_origin(httpd_req_t *req)
 
 static esp_err_t send_403(httpd_req_t *req, const char *msg)
 {
-    httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, msg);
-    return ESP_FAIL;
+    return page_error(req, "403 Forbidden", msg);
 }
 
 bool svc_wifi_portal_guard(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {   // bez hesla -> jen nastaveni WiFi
-        send_403(req, "not available in setup mode");
+        send_403(req, msg_setup_mode());
         return false;
     }
     if (!auth_ok(req)) {
@@ -801,19 +873,20 @@ bool svc_wifi_portal_server_missing(void)
 static esp_err_t settings_get_handler(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        return send_403(req, "not available in setup mode");
+        return send_403(req, msg_setup_mode());
     }
     if (!auth_ok(req)) {
         return send_401(req);
     }
     page_t p;
-    page_begin_nav(&p, req, "Nastaveni", PAGE_SETTINGS);
+    page_begin_nav(&p, req, _("Settings"), PAGE_SETTINGS);
     char ip[16] = "?";
     svc_wifi_get_ip(ip, sizeof(ip));
-    page_send(&p, "<div class=card>Pripojeno k WiFi <span class=mut>IP: ");
+    page_el(&p, "<div class=card>", _("Connected to Wi-Fi"), " <span class=mut>IP: ");
     page_send(&p, ip);
-    page_send(&p, "</span><br><a class='btn q' href=/wifi>Zmenit WiFi</a> "
-                  "<a class='btn q' href=/server>Server</a></div>");
+    page_el(&p, "</span><br><a class='btn q' href=/wifi>", _("Change Wi-Fi"), "</a> ");
+    page_el(&p, "<a class='btn q' href=/server>", _("Server"), "</a> ");
+    page_el(&p, "<a class='btn q' href=/types>", _("Recording types"), "</a></div>");
 
     char *cfg = malloc(DEVICE_TXT_MAX + 1);
     int n = (cfg != NULL) ? fs_read_all(DEVICE_TXT, cfg, DEVICE_TXT_MAX + 1) : FS_READ_ERROR;
@@ -821,10 +894,9 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
         n = 0;
     }
     if (cfg == NULL || n < 0 || !devcfg_editable(cfg, (size_t)n)) {
-        page_send(&p, "<div class=card>Soubor device.txt nejde z webu upravit "
-                      "(chybi SD karta, soubor je vetsi nez 2 kB, ma radek delsi nez "
-                      "60 znaku nebo neni v cistem ASCII/UTF-8 bez BOM). "
-                      "Upravte ho primo na SD karte.</div>");
+        page_el(&p, "<div class=card>", _("The portal cannot change device.txt (no SD card, the file is "
+                "larger than 2 kB, has a line longer than 60 characters or is not plain ASCII/UTF-8 "
+                "without BOM). Edit it on the SD card."), "</div>");
         free(cfg);
         return page_end(&p);
     }
@@ -842,59 +914,65 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
     }
     free(cfg);
 
-    page_send(&p, "<form class=card method=POST action=/settings>"
-                  "<label for=o>Orientace displeje</label><select id=o name=orientation>"
-                  "<option value=left");
-    page_send(&p, left ? " selected" : "");
-    page_send(&p, ">Levak (vychozi)</option><option value=right");
-    page_send(&p, left ? "" : " selected");
-    page_send(&p, ">Pravak (otoceno o 180)</option></select>"
-                  "<label for=g>Zisk mikrofonu v dB (prazdne = beze zmeny)</label>"
-                  "<input id=g name=mic_gain inputmode=decimal maxlength=4 "
-                  "placeholder=34.5 value=\"");
+    page_el(&p, "<form class=card method=POST action=/settings><label for=l>", _("Language"),
+            i18n_current() != 0 ? " / Language" : "");
+    page_send(&p, "</label><select id=l name=lang>");
+    for (int i = 0; i < i18n_count(); i++) {
+        page_el(&p, "<option value=", i18n_code(i), i == i18n_current() ? " selected>" : ">");
+        page_el(&p, "", i18n_name(i), "</option>");
+    }
+    page_el(&p, "</select><label for=o>", _("Display orientation"), "</label><select id=o name=orientation><option value=left");
+    page_el(&p, left ? " selected>" : ">", _("Left-handed (default)"), "</option><option value=right");
+    page_el(&p, left ? ">" : " selected>", _("Right-handed (turned by 180 degrees)"), "</option></select>");
+    page_el(&p, "<label for=g>", _("Microphone gain in dB (empty = no change)"), "</label>"
+            "<input id=g name=mic_gain inputmode=decimal maxlength=4 placeholder=34.5 value=\"");
     page_send(&p, gain);
-    page_send(&p, "\"><p class=mut>0 az 42, nejvys jedno desetinne misto. Vyssi = "
-                  "hlasitejsi, ale vic sumu.</p>");
-    for (int i = 0; i < LIMIT_COUNT; i++) {   // texty jsou konstanty z kodu
+    page_el(&p, "\"><p class=mut>", _("0 to 42, at most one decimal place. Higher = louder, but more noise."),
+            "</p>");
+    for (int i = 0; i < LIMIT_COUNT; i++) {
         const limit_desc_t *d = &dev_limits[i];
         char num[96];
         page_send(&p, "<label for=");
         page_send(&p, d->key);
-        page_send(&p, ">");
-        page_send(&p, d->label);
-        snprintf(num, sizeof(num), "</label><input id=%s name=%s inputmode=numeric maxlength=4 value=%d>",
+        page_el(&p, ">", i18n_tr(d->label), "</label>");
+        snprintf(num, sizeof(num), "<input id=%s name=%s inputmode=numeric maxlength=4 value=%d>",
                  d->key, d->key, limits[i]);
         page_send(&p, num);
-        page_send(&p, "<p class=mut>");
-        page_send(&p, d->hint);
-        snprintf(num, sizeof(num), " Vychozi %d.</p>", d->def);
-        page_send(&p, num);
+        page_el(&p, "<p class=mut>", i18n_tr(d->hint), " ");
+        page_textf(&p, _("Default: %d."), d->def);
+        page_send(&p, "</p>");
     }
-    page_send(&p, "<label for=n1>Nove heslo portalu (prazdne = beze zmeny)</label>"
-                  "<input id=n1 name=pass1 type=password autocomplete=new-password "
-                  "maxlength=47>"
-                  "<label for=n2>Nove heslo znovu</label>"
-                  "<input id=n2 name=pass2 type=password autocomplete=new-password "
-                  "maxlength=47>"
-                  "<p class=mut>8 az 47 znaku, bez mezer a diakritiky. Jmeno zustava "
-                  "admin. Spojeni neni sifrovane.</p>"
-                  "<label for=w>Web portal</label><select id=w name=web_portal>"
-                  "<option value=on");
-    page_send(&p, web_on ? " selected" : "");
-    page_send(&p, ">Zapnuty</option><option value=off");
-    page_send(&p, web_on ? "" : " selected");
-    page_send(&p, ">Vypnuty</option></select>"
-                  "<label class=c><input type=checkbox name=confirm_off value=1> "
-                  "Rozumim: vypnuty portal pujde zapnout jen upravou device.txt na "
-                  "SD karte</label>"
-                  "<button>Ulozit a restartovat</button></form>");
+    page_el(&p, "<label for=n1>", _("New portal password (empty = no change)"), "</label>"
+            "<input id=n1 name=pass1 type=password autocomplete=new-password maxlength=47>");
+    page_el(&p, "<label for=n2>", _("New password again"), "</label>"
+            "<input id=n2 name=pass2 type=password autocomplete=new-password maxlength=47>");
+    page_el(&p, "<p class=mut>", _("8 to 47 characters, no spaces or accented letters. The user name stays "
+            "admin. The connection is not encrypted."), "</p>");
+    page_el(&p, "<label for=w>", _("Web portal"), "</label><select id=w name=web_portal><option value=on");
+    page_el(&p, web_on ? " selected>" : ">", _("On"), "</option><option value=off");
+    page_el(&p, web_on ? ">" : " selected>", _("Off"), "</option></select>");
+    page_el(&p, "<label class=c><input type=checkbox name=confirm_off value=1> ",
+            _("I understand: a portal that is off can be turned on only by editing device.txt on the SD card"),
+            "</label>");
+    page_el(&p, "<button>", _("Save and restart"), "</button></form>");
     return page_end(&p);
+}
+
+static bool lang_exists(const char *code)
+{
+    for (int i = 0; i < i18n_count(); i++) {
+        if (strcmp(code, i18n_code(i)) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Vysledek zpracovani formulare: NULL = ulozeno, jinak text chyby (nic se nezmenilo).
 static const char *settings_apply(const char *body, size_t len)
 {
-    char orient[8], web[8], conf[4], gain[8], p1[DEVCFG_PASS_MAX + 2], p2[DEVCFG_PASS_MAX + 2];
+    char lang[16], orient[8], web[8], conf[4], gain[8], p1[DEVCFG_PASS_MAX + 2], p2[DEVCFG_PASS_MAX + 2];
+    int r_l = form_field(body, len, "lang", lang, sizeof(lang));
     int r_o = form_field(body, len, "orientation", orient, sizeof(orient));
     int r_w = form_field(body, len, "web_portal", web, sizeof(web));
     int r_c = form_field(body, len, "confirm_off", conf, sizeof(conf));
@@ -904,7 +982,7 @@ static const char *settings_apply(const char *body, size_t len)
 
     // 1) Vse zvalidovat driv, nez se na cokoli sahne.
     if (!form_valid(body, len)) {
-        return "Neplatny formular.";
+        return msg_bad_form();
     }
     int limits[LIMIT_COUNT];
     char limit_txt[LIMIT_COUNT][12];
@@ -913,33 +991,33 @@ static const char *settings_apply(const char *body, size_t len)
         limits[i] = form_field(body, len, dev_limits[i].key, v, sizeof(v)) > 0
                         ? dev_limit_parse(i, v) : -1;
         if (limits[i] < 0) {
-            return dev_limits[i].error;
+            return i18n_tr(dev_limits[i].error);
         }
         snprintf(limit_txt[i], sizeof(limit_txt[i]), "%d", limits[i]);
     }
-    if (r_o < 0 || !devcfg_valid_orientation(orient) || r_w < 0 || !devcfg_valid_onoff(web) ||
+    if (r_l <= 0 || !lang_exists(lang) || r_o < 0 || !devcfg_valid_orientation(orient) || r_w < 0 || !devcfg_valid_onoff(web) ||
         r_c == FORM_BAD || r_g == FORM_BAD) {
-        return "Neplatny formular.";
+        return msg_bad_form();
     }
     if (r_g > 0 && !devcfg_valid_gain(gain)) {
-        return "Zisk mikrofonu musi byt cislo 0 az 42 (nejvys jedno desetinne misto).";
+        return _("The microphone gain must be a number from 0 to 42 (at most one decimal place).");
     }
     if (r_1 == FORM_BAD || r_2 == FORM_BAD) {
-        return "Heslo je prilis dlouhe nebo obsahuje neplatny znak.";
+        return _("The password is too long or contains an invalid character.");
     }
     bool new_pass = (r_1 > 0 || r_2 > 0);
     if (new_pass) {
         if (r_1 <= 0 || r_2 <= 0 || strcmp(p1, p2) != 0) {
-            return "Hesla se neshoduji.";
+            return _("The passwords do not match.");
         }
         if (!devcfg_valid_pass(p1)) {
-            return "Heslo musi mit 8 az 47 znaku, bez mezer a diakritiky.";
+            return _("The password must have 8 to 47 characters, no spaces or accented letters.");
         }
     }
 
     // 2) Rezervace restartu: od ted se nenahrava, neusina a worker stoji.
     if (!gate_acquire()) {
-        return "Zarizeni prave nahrava nebo odesila. Zkuste to za chvili.";
+        return msg_busy();
     }
 
     const char *err = NULL;
@@ -950,14 +1028,16 @@ static const char *settings_apply(const char *body, size_t len)
         n = 0;   // soubor neexistuje -> zalozi se
     }
     if (a == NULL) {
-        err = "Malo pameti, zkuste to znovu.";
+        err = msg_no_memory();
     } else if (n < 0 || !devcfg_editable(a, (size_t)n)) {
-        err = "Soubor device.txt nejde z webu upravit. Upravte ho na SD karte.";
+        err = _("The portal cannot change device.txt. Edit it on the SD card.");
     }
 
     // 3) Zmenit jen klice, jejichz ucinna hodnota se lisi (ostatni radky beze zmeny).
     int changes = 0;
     if (err == NULL) {
+        const bool new_lang = strcmp(lang, i18n_code(i18n_current())) != 0;
+        bool lang_on_card = false;
         char v[DEVCFG_LINE_MAX + 4];
         bool left = !devcfg_get(a, (size_t)n, "orientation", v, sizeof(v)) || strcmp(v, "left") == 0;
         bool web_on = !devcfg_get(a, (size_t)n, "web_portal", v, sizeof(v)) || strcmp(v, "off") != 0;
@@ -967,11 +1047,14 @@ static const char *settings_apply(const char *body, size_t len)
                          devcfg_gain_tenths(v) == devcfg_gain_tenths(gain);
 
         if (web_on && !want_web && !(r_c > 0 && strcmp(conf, "1") == 0)) {
-            err = "Vypnuti portalu je potreba potvrdit zaskrtnutim.";
+            err = _("Tick the box to confirm turning the portal off.");
         }
-        const char *keys[4 + LIMIT_COUNT];
-        const char *vals[4 + LIMIT_COUNT];
+        const char *keys[5 + LIMIT_COUNT];
+        const char *vals[5 + LIMIT_COUNT];
         if (err == NULL) {
+            // The card decides about the language when it is there, otherwise NVS.
+            lang_on_card = devcfg_get(a, (size_t)n, SVC_LANG_KEY, v, sizeof(v));
+            if (new_lang && lang_on_card) { keys[changes] = SVC_LANG_KEY; vals[changes++] = lang; }
             if (left != want_left) { keys[changes] = "orientation"; vals[changes++] = orient; }
             if (web_on != want_web) { keys[changes] = "web_portal"; vals[changes++] = web; }
             if (r_g > 0 && !gain_same) { keys[changes] = "mic_gain"; vals[changes++] = gain; }
@@ -982,8 +1065,8 @@ static const char *settings_apply(const char *body, size_t len)
                     vals[changes++] = limit_txt[i];
                 }
             }
-            if (changes == 0) {
-                err = "Zadna zmena.";
+            if (changes == 0 && !new_lang) {
+                err = _("Nothing has changed.");
             }
         }
         char *src = a;
@@ -991,20 +1074,30 @@ static const char *settings_apply(const char *body, size_t len)
         for (int i = 0; err == NULL && i < changes; i++) {
             n = devcfg_set(src, (size_t)n, keys[i], vals[i], dst, DEVICE_TXT_MAX + 1);
             if (n < 0) {
-                err = "Soubor device.txt by byl prilis velky. Upravte ho na SD karte.";
+                err = _("device.txt would be too large. Edit it on the SD card.");
                 break;
             }
             char *t = src; src = dst; dst = t;
         }
+        const bool lang_nvs_first = err == NULL && new_lang && !lang_on_card;
+        if (lang_nvs_first && !svc_lang_store(lang)) {
+            err = msg_nvs_write();
+        }
         // 4) Zapis s obnovou po vypadku (viz fs_replace.h).
-        if (err == NULL) {
+        if (err == NULL && changes > 0) {
             fs_replace_result_t r = fs_replace_commit(DEVICE_TXT, src, (size_t)n);
             if (r == FS_REPLACE_FAILED) {
-                err = "Zapis na SD kartu selhal. Nastaveni se nezmenilo.";
+                err = msg_card_write();
+                if (lang_nvs_first && !svc_lang_store(i18n_code(i18n_current()))) {
+                    ESP_LOGE(TAG, "settings: the new language stays stored");
+                }
             } else if (r == FS_REPLACE_PENDING) {
                 // Zmena je potvrzena v logu; dokonci ji obnova pri startu.
                 ESP_LOGW(TAG, "settings: prepis device.txt selhal, dokonci se po restartu");
             }
+        }
+        if (err == NULL && new_lang && lang_on_card) {
+            svc_lang_store(lang);   // for the day the card is not there; it logs a failure
         }
     }
     free(a);
@@ -1022,7 +1115,7 @@ static const char *settings_apply(const char *body, size_t len)
 static bool form_post_allowed(httpd_req_t *req, esp_err_t *ret)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        *ret = send_403(req, "not available in setup mode");
+        *ret = send_403(req, msg_setup_mode());
         return false;
     }
     if (!auth_ok(req)) {
@@ -1033,17 +1126,87 @@ static bool form_post_allowed(httpd_req_t *req, esp_err_t *ret)
         return false;
     }
     if (!same_origin(req)) {
-        *ret = send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
+        *ret = send_403(req, msg_origin());
         return false;
     }
     char ctype[48];
     if (hdr_get(req, "Content-Type", ctype, sizeof(ctype)) != ESP_OK ||
         strncasecmp(ctype, "application/x-www-form-urlencoded", 33) != 0) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "form expected");
-        *ret = ESP_FAIL;
+        *ret = page_error(req, "400 Bad Request", msg_bad_form());
         return false;
     }
     return true;
+}
+
+// Stores the language chosen in setup mode, NULL = stored. Same order as in
+// settings_apply: a key on the card decides, otherwise NVS.
+static const char *lang_save(const char *code)
+{
+    char v[DEVCFG_LINE_MAX + 4];
+    char *a = malloc(2 * (DEVICE_TXT_MAX + 1));
+    if (a == NULL) {
+        return msg_no_memory();
+    }
+    char *b = a + DEVICE_TXT_MAX + 1;
+    const char *err = NULL;
+    bool on_card = false;
+    int n = fs_replace_recover(DEVICE_TXT) ? fs_read_all(DEVICE_TXT, a, DEVICE_TXT_MAX + 1) : FS_READ_ERROR;
+    if (n == FS_READ_ERROR) {
+        err = _("The portal cannot change device.txt. Edit it on the SD card.");
+    } else if (n > 0 && devcfg_get(a, (size_t)n, SVC_LANG_KEY, v, sizeof(v))) {
+        on_card = true;
+        int m = devcfg_editable(a, (size_t)n)
+                    ? devcfg_set(a, (size_t)n, SVC_LANG_KEY, code, b, DEVICE_TXT_MAX + 1) : -1;
+        if (m < 0) {
+            err = _("The portal cannot change device.txt. Edit it on the SD card.");
+        } else if (fs_replace_commit(DEVICE_TXT, b, (size_t)m) == FS_REPLACE_FAILED) {
+            err = msg_card_write();
+        }
+    }
+    free(a);
+    if (err == NULL && !svc_lang_store(code) && !on_card) {
+        err = msg_nvs_write();
+    }
+    return err;
+}
+
+// Setup mode has no password: only from its own page, and only for a known language.
+static esp_err_t lang_post_handler(httpd_req_t *req)
+{
+    if (s_state != SVC_WIFI_PROVISIONING) {
+        return page_error(req, "404 Not Found", _("The page does not exist."));
+    }
+    if (!same_origin(req)) {
+        return send_403(req, msg_origin());
+    }
+    char body[64], ctype[48], code[16];
+    size_t total = req->content_len, got = 0;
+    if (total >= sizeof(body) ||
+        hdr_get(req, "Content-Type", ctype, sizeof(ctype)) != ESP_OK ||
+        strncasecmp(ctype, "application/x-www-form-urlencoded", 33) != 0) {
+        return page_error(req, "400 Bad Request", msg_bad_form());
+    }
+    while (got < total) {
+        int r = httpd_req_recv(req, body + got, total - got);
+        if (r <= 0) {
+            return ESP_FAIL;
+        }
+        got += (size_t)r;
+    }
+    if (!form_valid(body, got) || form_field(body, got, "lang", code, sizeof(code)) <= 0 ||
+        !lang_exists(code)) {
+        return page_error(req, "400 Bad Request", msg_bad_form());
+    }
+    svc_wifi_portal_used();
+    const char *err = lang_save(code);
+    if (err != NULL) {
+        return send_message_page(req, err, "/");
+    }
+    i18n_select(code);      // the display follows within seconds, an open menu when opened again
+    ESP_LOGI(TAG, "language %s", code);
+    httpd_resp_set_status(req, "303 See Other");
+    httpd_resp_set_hdr(req, "Location", "/");
+    return httpd_resp_sendstr(req, "");
 }
 
 static esp_err_t settings_post_handler(httpd_req_t *req)
@@ -1055,8 +1218,7 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
     int total = req->content_len;
     if (total > SETTINGS_BODY_MAX) {
         // Neprecitane telo -> ESP_FAIL zavre spojeni (zadne dopijeni).
-        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "body too long");
-        return ESP_FAIL;
+        return page_error(req, "413 Content Too Large", msg_long_form());
     }
     char body[SETTINGS_BODY_MAX + 1];
     int received = 0;
@@ -1071,14 +1233,9 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
 
     const char *err = settings_apply(body, (size_t)received);
     if (err != NULL) {
-        page_t p;
-        page_begin_nav(&p, req, "Nastaveni", PAGE_SETTINGS);
-        page_send(&p, "<div class=card>");
-        page_send(&p, err);   // konstanta z kodu
-        page_send(&p, "</div><p><a href=/settings>&larr; Zpet</a></p>");
-        return page_end(&p);
+        return send_error_page(req, _("Settings"), err, "/settings");
     }
-    esp_err_t sent = send_message_page(req, "Ulozeno. Zarizeni se restartuje...");
+    esp_err_t sent = send_message_page(req, msg_saved(), NULL);
     schedule_restart();
     return sent;
 }
@@ -1087,8 +1244,12 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
 
 #define SERVER_TXT        "/sdcard/server.txt"
 #define SERVER_BODY_MAX   1024   // adresa a token po %-kodovani
-#define SERVER_PENDING_MSG "Predchozi zmenu serveru nejde dokoncit (chyba SD karty). " \
-                           "Zkontrolujte SD kartu a zarizeni restartujte."
+
+static const char *server_pending_msg(void)
+{
+    return _("The previous change of the server could not be finished (SD card error). "
+             "Check the SD card and restart the device.");
+}
 
 // Uvolni buffer, ve kterem mohl byt token (prepis, ktery prekladac nevynecha).
 static void secret_free(char *buf, size_t size)
@@ -1104,36 +1265,37 @@ static const char *server_form_msg(server_form_res_t r)
 {
     switch (r) {
     case SERVER_FORM_OK:           return NULL;
-    case SERVER_FORM_NO_CHANGE:    return "Nic se nezmenilo, ulozene nastaveni plati dal. "
-                                          "Zarizeni se nerestartuje.";
-    case SERVER_FORM_BAD_URL:      return "Neplatna adresa. Musi zacinat https:// a mit nejvys 127 znaku. "
-                                          "Nesifrovane http:// jde povolit jen pro jiny prepisovac.";
-    case SERVER_FORM_BAD_TOKEN:    return "Token obsahuje mezeru nebo nepovoleny znak.";
-    case SERVER_FORM_NEED_TOKEN:   return "Zadejte token. Pri zmene adresy nebo sluzby je potreba znovu, "
-                                          "aby se puvodni token neposlal na jiny server.";
-    case SERVER_FORM_NOT_EDITABLE: return "Soubor server.txt nejde z webu upravit. Upravte ho na SD karte.";
-    case SERVER_FORM_TOO_LONG:     return "Soubor server.txt by byl prilis velky. Upravte ho na SD karte.";
-    case SERVER_FORM_NO_MEM:       return "Malo pameti, zkuste to znovu.";
+    case SERVER_FORM_NO_CHANGE:    return _("Nothing has changed, the saved settings still apply. "
+                                            "The device will not restart.");
+    case SERVER_FORM_BAD_URL:      return _("Invalid address. It must start with https:// and have at most "
+                                            "127 characters. Unencrypted http:// can be allowed only for "
+                                            "another transcription service.");
+    case SERVER_FORM_BAD_TOKEN:    return _("The token contains a space or an invalid character.");
+    case SERVER_FORM_NEED_TOKEN:   return _("Enter the token. It is needed again after a change of the address "
+                                            "or service, so that the old token is not sent to another server.");
+    case SERVER_FORM_NOT_EDITABLE: return _("The portal cannot change server.txt. Edit it on the SD card.");
+    case SERVER_FORM_TOO_LONG:     return _("server.txt would be too large. Edit it on the SD card.");
+    case SERVER_FORM_NO_MEM:       return msg_no_memory();
     }
-    return "Neznama chyba.";
+    return _("Unknown error.");
 }
 
 static esp_err_t server_get_handler(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        return send_403(req, "not available in setup mode");
+        return send_403(req, msg_setup_mode());
     }
     if (!auth_ok(req)) {
         return send_401(req);
     }
     page_t p;
-    page_begin_nav(&p, req, "Server", PAGE_SETTINGS);
-    page_send(&p, "<p><a href=/settings>&larr; Zpet</a></p>");
+    page_begin_nav(&p, req, _("Server"), PAGE_SETTINGS);
+    send_back(&p, "/settings");
 
     const size_t cap = SERVER_TXT_MAX + 1;
     char *cfg = malloc(cap);
     if (cfg != NULL && !fs_replace_recover(SERVER_TXT)) {
-        page_send(&p, "<div class=card>" SERVER_PENDING_MSG "</div>");
+        page_el(&p, "<div class=card>", server_pending_msg(), "</div>");
         free(cfg);
         return page_end(&p);
     }
@@ -1142,9 +1304,8 @@ static esp_err_t server_get_handler(httpd_req_t *req)
         n = 0;
     }
     if (cfg == NULL || n < 0 || !server_form_editable(cfg, (size_t)n)) {
-        page_send(&p, "<div class=card>Soubor server.txt nejde z webu upravit "
-                      "(chybi SD karta, soubor je vetsi nez 2 kB nebo neni v cistem "
-                      "textu bez BOM). Upravte ho primo na SD karte.</div>");
+        page_el(&p, "<div class=card>", _("The portal cannot change server.txt (no SD card, the file is "
+                "larger than 2 kB or is not plain text without BOM). Edit it on the SD card."), "</div>");
         secret_free(cfg, cap);
         return page_end(&p);
     }
@@ -1170,44 +1331,38 @@ static esp_err_t server_get_handler(httpd_req_t *req)
     // (prazdne pole vypadalo jako nenastavene).
     const bool ready = url[0] != '\0' && (has_token || openai);
     page_send(&p, "<form class=card method=POST action=/server>");
-    page_send(&p, ready ? "<span class=\"b ok\">Nastaveno</span>"
-                        : "<span class=\"b wait\">Neni nastaveno</span>");
-    page_send(&p, "<label for=k>Sluzba</label><select id=k name=provider>"
-                  "<option value=inkscriptio");
+    page_el(&p, ready ? "<span class=\"b ok\">" : "<span class=\"b wait\">",
+            ready ? _("Configured") : _("Not configured"), "</span>");
+    page_el(&p, "<label for=k>", _("Service"), "</label><select id=k name=provider><option value=inkscriptio");
     page_send(&p, openai ? "" : " selected");
     page_send(&p, ">InkScriptio</option><option value=openai");
-    page_send(&p, openai ? " selected" : "");
-    page_send(&p, ">Jiny prepisovac (OpenAI API)</option></select>"
-                  "<label for=u>Adresa</label>"
-                  "<input id=u name=url inputmode=url autocapitalize=off maxlength=127 "
-                  "placeholder=\"https://prepis.example.cz\" value=\"");
-    // Po kouscich: page_send_esc pojme jen kratky text (escape az 6x delsi).
-    for (size_t off = 0, len = strlen(url); off < len; off += 24) {
-        char part[25];
-        strlcpy(part, url + off, sizeof(part));
-        page_send_esc(&p, part);
-    }
-    page_send(&p, "\"><label for=t>Token ");
-    page_send(&p, has_token ? "<span class=\"b ok\">Ulozen</span>"
-                  : openai  ? "<span class=\"b mut\">Neni zadan</span>"
-                            : "<span class=\"b wait\">Chybi</span>");
-    page_send(&p, "</label><input id=t name=token type=password "
-                  "autocomplete=new-password maxlength=95");
+    page_el(&p, openai ? " selected>" : ">", _("Another transcription service (OpenAI API)"),
+            "</option></select>");
+    page_el(&p, "<label for=u>", _("Address"), "</label>"
+            "<input id=u name=url inputmode=url autocapitalize=off maxlength=127 "
+            "placeholder=\"https://inkscriptio.example.com\" value=\"");
+    page_text(&p, url);
+    page_el(&p, "\"><label for=t>", _("Token"), has_token ? " <span class=\"b ok\">"
+                                               : openai  ? " <span class=\"b mut\">"
+                                                         : " <span class=\"b wait\">");
+    page_el(&p, "", has_token ? _("Saved") : openai ? _("Not entered") : _("Missing"),
+            "</span></label><input id=t name=token type=password autocomplete=new-password maxlength=95");
     page_send(&p, has_token ? " placeholder=\"&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;"
                               "&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;\"" : "");
-    page_send(&p, "><p class=mut>");
-    page_send(&p, has_token ? "Ulozeny token se z bezpecnostnich duvodu nezobrazuje. "
-                              "Vyplnte jen pri zmene tokenu, adresy nebo sluzby."
-                  : openai  ? "Jiny prepisovac token nemusi vyzadovat."
-                            : "Zadejte token z InkScriptio.");
-    page_send(&p, "</p><label class=c><input type=checkbox name=allow_http value=1");
-    page_send(&p, http ? " checked" : "");
-    page_send(&p, "> Povolit nesifrovane http (jen jiny prepisovac v domaci siti nebo VPN; "
-                  "nahravky a token pak jdou siti citelne)</label>"
-                  "<button>Ulozit a restartovat</button></form>"
-                  "<p class=mut>Token zustava jen v zarizeni na SD karte (server.txt) a posila "
-                  "se jen na server zadany vyse. Spojeni s timto portalem neni sifrovane. "
-                  "Misto formulare muzete server.txt upravit primo na SD karte v pocitaci.</p>");
+    page_el(&p, "><p class=mut>",
+            has_token ? _("The saved token is not shown for security reasons. Fill this in only to change the "
+                          "token, address or service.")
+            : openai  ? _("Another transcription service may not need a token.")
+                      : _("Enter the token from InkScriptio."), "</p>");
+    page_send(&p, "<label class=c><input type=checkbox name=allow_http value=1");
+    page_el(&p, http ? " checked> " : "> ",
+            _("Allow unencrypted http (only for another transcription service in the home network or VPN; "
+              "recordings and the token then travel readable)"), "</label>");
+    page_el(&p, "<button>", _("Save and restart"), "</button></form>");
+    page_el(&p, "<p class=mut>",
+            _("The token stays only in the device on the SD card (server.txt) and is sent only to the server "
+              "entered above. The connection to this portal is not encrypted. Instead of using the form you "
+              "can edit server.txt on the SD card in a computer."), "</p>");
     return page_end(&p);
 }
 
@@ -1219,22 +1374,22 @@ static const char *server_apply(const char *body, size_t len)
     if (!form_valid(body, len) ||
         form_field(body, len, "provider", prov, sizeof(prov)) <= 0 ||
         !provider_kind_parse(prov, &f.kind)) {
-        return "Neplatny formular.";
+        return msg_bad_form();
     }
     int r_h = form_field(body, len, "allow_http", http, sizeof(http));
     if (r_h == FORM_BAD) {
-        return "Neplatny formular.";
+        return msg_bad_form();
     }
     f.allow_http = (r_h > 0 && strcmp(http, "1") == 0);
     if (form_field(body, len, "url", f.url, sizeof(f.url)) < 0) {
         return server_form_msg(SERVER_FORM_BAD_URL);
     }
     if (form_field(body, len, "token", f.token, sizeof(f.token)) < 0) {
-        return "Token je prilis dlouhy (nejvys 95 znaku) nebo obsahuje neplatny znak.";
+        return _("The token is too long (at most 95 characters) or contains an invalid character.");
     }
     if (!gate_acquire()) {
         mbedtls_platform_zeroize(&f, sizeof(f));
-        return "Zarizeni prave nahrava nebo odesila. Zkuste to za chvili.";
+        return msg_busy();
     }
 
     const size_t cap = SERVER_TXT_MAX + 1;
@@ -1246,7 +1401,7 @@ static const char *server_apply(const char *body, size_t len)
     } else if (!fs_replace_recover(SERVER_TXT)) {
         // Musi byt PRED ctenim: jinak by se zmena odvodila ze stareho obsahu a
         // obnova uvnitr fs_replace_commit by se hned prepsala.
-        err = SERVER_PENDING_MSG;
+        err = server_pending_msg();
     } else {
         int n = fs_read_all(SERVER_TXT, old, cap);
         if (n == FS_READ_MISSING) {
@@ -1259,7 +1414,7 @@ static const char *server_apply(const char *body, size_t len)
         if (err == NULL) {
             fs_replace_result_t w = fs_replace_commit(SERVER_TXT, out, out_len);
             if (w == FS_REPLACE_FAILED) {
-                err = "Zapis na SD kartu selhal. Nastaveni se nezmenilo.";
+                err = msg_card_write();
             } else if (w == FS_REPLACE_PENDING) {
                 ESP_LOGW(TAG, "server: prepis server.txt selhal, dokonci se po restartu");
             }
@@ -1284,13 +1439,11 @@ static esp_err_t server_post_handler(httpd_req_t *req)
     }
     size_t total = req->content_len;
     if (total > SERVER_BODY_MAX) {
-        httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "body too long");
-        return ESP_FAIL;
+        return page_error(req, "413 Content Too Large", msg_long_form());
     }
     char *body = malloc(SERVER_BODY_MAX + 1);
     if (body == NULL) {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "out of memory");
-        return ESP_FAIL;
+        return page_error(req, "500 Internal Server Error", msg_no_memory());
     }
     size_t received = 0;
     while (received < total) {
@@ -1305,14 +1458,149 @@ static esp_err_t server_post_handler(httpd_req_t *req)
     const char *err = server_apply(body, received);
     secret_free(body, SERVER_BODY_MAX + 1);
     if (err != NULL) {
-        page_t p;
-        page_begin_nav(&p, req, "Server", PAGE_SETTINGS);
-        page_send(&p, "<div class=card>");
-        page_send(&p, err);   // konstanta z kodu
-        page_send(&p, "</div><p><a href=/server>&larr; Zpet</a></p>");
-        return page_end(&p);
+        return send_error_page(req, _("Server"), err, "/server");
     }
-    esp_err_t sent = send_message_page(req, "Ulozeno. Zarizeni se restartuje...");
+    esp_err_t sent = send_message_page(req, msg_saved(), NULL);
+    schedule_restart();
+    return sent;
+}
+
+// ---------------- Recording types (types.txt) ----------------
+
+static const char *types_form_msg(types_form_res_t r)
+{
+    switch (r) {
+    case TYPES_FORM_OK:        return NULL;
+    case TYPES_FORM_NO_CHANGE: return _("Nothing has changed, the saved types still apply. "
+                                        "The device will not restart.");
+    case TYPES_FORM_BAD:       return msg_bad_form();
+    case TYPES_FORM_BAD_NAME:  return _("The name must have 1 to 16 characters: letters without accents, "
+                                        "digits, space, - and _.");
+    case TYPES_FORM_DUP_NAME:  return _("Two types have the same name.");
+    case TYPES_FORM_EMPTY:     return _("At least one type must remain.");
+    case TYPES_FORM_STALE:     return _("The list of types has changed in the meantime. Load the page again.");
+    }
+    return _("Unknown error.");
+}
+
+static esp_err_t types_get_handler(httpd_req_t *req)
+{
+    if (s_state == SVC_WIFI_PROVISIONING) {
+        return send_403(req, msg_setup_mode());
+    }
+    if (!auth_ok(req)) {
+        return send_401(req);
+    }
+    const types_cfg_t *c = svc_types_cfg();
+    page_t p;
+    page_begin_nav(&p, req, _("Recording types"), PAGE_SETTINGS);
+    send_back(&p, "/settings");
+    if (svc_types_damaged()) {
+        page_el(&p, "<div class=card>", _("The list of types on the SD card is damaged. The default types "
+                "apply, saving replaces it."), "</div>");
+    }
+    char line[256];
+    snprintf(line, sizeof(line), "<form method=POST action=/types><input type=hidden name=rev "
+             "value=%08lx>", (unsigned long)types_rev(c));
+    page_send(&p, line);
+    for (int i = 0; i < TYPES_MAX; i++) {
+        const rec_type_t *t = (i < c->n) ? &c->t[i] : NULL;
+        snprintf(line, sizeof(line), "<div class='card row'><input type=hidden name=id%d value=%u>"
+                 "<div><label for=n%d>", i, t != NULL ? t->id : 0u, i);
+        page_el(&p, line, t != NULL ? _("Name") : _("New type"), "</label>");
+        snprintf(line, sizeof(line), "<input id=n%d name=name%d maxlength=16 value=\"", i, i);
+        page_el(&p, line, t != NULL ? t->name : "", "\">");
+        snprintf(line, sizeof(line), "<label class=c><input type=checkbox name=keep%d value=1%s> ", i,
+                 t != NULL && t->keep ? " checked" : "");
+        page_el(&p, line, _("Keep the audio on the server"), "</label></div>");
+        if (t != NULL) {
+            // The script replaces the checkbox with a button, the form stays the same.
+            snprintf(line, sizeof(line), "<label class=c><input type=checkbox name=del%d value=1> ", i);
+            page_el(&p, line, _("Delete the type"), "</label>");
+            page_el(&p, "<p hidden><b></b><br>", _("Will be deleted when you save."), "</p>");
+            page_el(&p, "<button type=button class='q del' hidden data-u=\"", _("Undo"), "\">");
+            page_el(&p, "", _("Delete the type"), "</button>");
+        }
+        page_send(&p, "</div>");
+    }
+    // Without JavaScript all rows stay visible and the button hidden.
+    page_el(&p, "<button type=button class=q id=add hidden>+ ", _("Add a type"), "</button>");
+    snprintf(line, sizeof(line), "<script>(function(){var r=document.querySelectorAll('.row'),n=%d,"
+             "b=document.getElementById('add');", c->n);
+    page_send(&p, line);
+    page_send(&p, "function s(){r.forEach(function(e,i){e.hidden=i>=n});b.hidden=n>=r.length}"
+                  "b.onclick=function(){n++;s();r[n-1].querySelector('[maxlength]').focus()};s();");
+    page_send(&p, "document.querySelectorAll('.del').forEach(function(d){var e=d.parentNode,t=d.textContent,"
+                  "c=e.querySelector('[name^=del]'),m=e.querySelector('p');"
+                  "function u(){var x=c.checked;e.querySelector('div').hidden=x;m.hidden=!x;"
+                  "m.firstChild.textContent=e.querySelector('[maxlength]').value;"
+                  "d.textContent=x?d.dataset.u:t}"
+                  "c.parentNode.hidden=true;d.hidden=false;d.onclick=function(){c.checked=!c.checked;u()};u()})"
+                  "})()</script>");
+    page_el(&p, "<p class=mut>", svc_inkscriptio_provider() == SVC_PROVIDER_OPENAI
+        ? _("Another transcription service does not use tags or deletion.")
+        : _("The name of the type is sent to the server as a tag. If the audio is not kept, the server "
+            "deletes it after a successful transcription."), "</p>");
+    page_el(&p, "<p class=mut>",
+            _("The audio on the SD card always stays. The change applies to new recordings. Deleting a type "
+              "deletes no recording, the type only disappears from the list on the display. In the portal "
+              "such recordings are under Other."), "</p>");
+    page_el(&p, "<button>", _("Save and restart"), "</button></form>");
+    return page_end(&p);
+}
+
+// NULL = saved, else the text of the error (nothing has changed).
+static const char *types_apply(const char *body, size_t len)
+{
+    types_cfg_t c;
+    types_form_res_t r = types_form_apply(svc_types_cfg(), body, len, &c);
+    if (r == TYPES_FORM_NO_CHANGE && svc_types_damaged()) {
+        r = TYPES_FORM_OK;      // replaces the damaged file
+    }
+    if (r != TYPES_FORM_OK) {
+        return types_form_msg(r);
+    }
+    if (!gate_acquire()) {
+        return msg_busy();
+    }
+    if (!svc_types_save(&c)) {
+        gate_release();
+        return msg_card_write();
+    }
+    ESP_LOGI(TAG, "types: saved, restart");
+    return NULL;
+}
+
+static esp_err_t types_post_handler(httpd_req_t *req)
+{
+    esp_err_t ret;
+    if (!form_post_allowed(req, &ret)) {
+        return ret;
+    }
+    size_t total = req->content_len;
+    if (total > TYPES_BODY_MAX) {
+        return page_error(req, "413 Content Too Large", msg_long_form());
+    }
+    char *body = malloc(TYPES_BODY_MAX + 1);
+    if (body == NULL) {
+        return page_error(req, "500 Internal Server Error", msg_no_memory());
+    }
+    size_t received = 0;
+    while (received < total) {
+        int r = httpd_req_recv(req, body + received, total - received);
+        if (r <= 0) {
+            free(body);
+            return ESP_FAIL;
+        }
+        received += (size_t)r;
+    }
+    body[received] = '\0';
+    const char *err = types_apply(body, received);
+    free(body);
+    if (err != NULL) {
+        return send_error_page(req, _("Recording types"), err, "/types");
+    }
+    esp_err_t sent = send_message_page(req, msg_saved(), NULL);
     schedule_restart();
     return sent;
 }
@@ -1330,7 +1618,7 @@ static esp_err_t save_post_handler(httpd_req_t *req)
             return ESP_FAIL;
         }
         if (!same_origin(req)) {
-            return send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
+            return send_403(req, msg_origin());
         }
     }
     // 640 B: SSID(32) + heslo(64) po URL-encode (%xx = 3 B/znak) se do 255 nevejde.
@@ -1339,8 +1627,7 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     if (total >= (int)sizeof(buf)) {
         // Delsi telo by se parsovalo jen zcasti (pole za hranici by vypadalo jako
         // chybejici). Platny formular se sem vejde vzdy.
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "body too long");
-        return ESP_FAIL;
+        return page_error(req, "400 Bad Request", msg_long_form());
     }
     int cap = (total < (int)sizeof(buf) - 1) ? total : (int)sizeof(buf) - 1;
     int received = 0;
@@ -1355,7 +1642,7 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     // Cely formular musi byt platny (zadny NUL uvnitr tela, platne %xx) - jinak
     // by se napr. heslo za vlozenym NUL tise ulozilo jako prazdne.
     if (strlen(buf) != (size_t)received || !form_valid(buf, (size_t)received)) {
-        return send_message_page(req, "Neplatny formular. <a href=/>Zpet</a>");
+        return send_message_page(req, msg_bad_form(), "/");
     }
 
     // Dopij zbytek tela (kdyby bylo delsi nez buffer), at nezustane v socketu
@@ -1381,35 +1668,34 @@ static esp_err_t save_post_handler(httpd_req_t *req)
     dec_ok = urldecode(pass) && dec_ok;
 
     if (!dec_ok) {
-        return send_message_page(req, "Neplatny znak v SSID nebo hesle. <a href=/>Zpet</a>");
+        return send_message_page(req, _("Invalid character in the network name or password."), "/");
     }
     if (e_ssid != ESP_OK || strlen(ssid) == 0) {
-        return send_message_page(req, "SSID chybi nebo je prilis dlouhe. <a href=/>Zpet</a>");
+        return send_message_page(req, _("The network name is missing or too long."), "/");
     }
     if ((e_pass != ESP_OK && e_pass != ESP_ERR_NOT_FOUND) ||
         strlen(ssid) > 32 || strlen(pass) > 64) {
-        return send_message_page(req, "SSID nebo heslo je prilis dlouhe. <a href=/>Zpet</a>");
+        return send_message_page(req, _("The network name or password is too long."), "/");
     }
     // 64 znaku = WPA klic zapsany hexadecimalne (driver jinou 64znakovou hodnotu neprijme).
     if (strlen(pass) == 64 && strspn(pass, "0123456789abcdefABCDEF") != 64) {
-        return send_message_page(req, "Heslo muze mit nejvys 63 znaku "
-                                      "(64 jen jako hexadecimalni klic). <a href=/>Zpet</a>");
+        return send_message_page(req, _("The password can have at most 63 characters "
+                                        "(64 only as a hexadecimal key)."), "/");
     }
 
     if (!gate_acquire()) {
-        return send_message_page(req, "Zarizeni prave nahrava nebo odesila. "
-                                      "<a href=/>Zkuste to za chvili</a>.");
+        return send_message_page(req, msg_busy(), "/");
     }
     esp_err_t err = creds_save(ssid, pass);
     if (err != ESP_OK) {
         gate_release();
         // Neresetuj - jinak by uzivatel skoncil v nekonecne provisioning smycce.
         ESP_LOGE(TAG, "creds_save failed: %s", esp_err_to_name(err));
-        return send_message_page(req, "Chyba ulozeni (NVS). <a href=/>Zkuste znovu</a>.");
+        return send_message_page(req, msg_nvs_write(), "/");
     }
     ESP_LOGI(TAG, "credentials saved for '%s', restarting", ssid);
     // Restart se planuje i kdyz odeslani stranky selze (credentials uz jsou ulozene).
-    esp_err_t sent = send_message_page(req, "Ulozeno. Zarizeni se restartuje...");
+    esp_err_t sent = send_message_page(req, msg_saved(), NULL);
     schedule_restart();
     return sent;
 }
@@ -1418,26 +1704,25 @@ static esp_err_t save_post_handler(httpd_req_t *req)
 static esp_err_t reconfig_post_handler(httpd_req_t *req)
 {
     if (s_state == SVC_WIFI_PROVISIONING) {
-        return send_403(req, "not available in setup mode");
+        return send_403(req, msg_setup_mode());
     }
     if (!auth_ok(req)) {
         return send_401(req);
     }
     if (!same_origin(req)) {
-        return send_403(req, "request refused: open the portal by its IP address (http://<ip>/)");
+        return send_403(req, msg_origin());
     }
     if (!gate_acquire()) {
-        return send_message_page(req, "Zarizeni prave nahrava nebo odesila. "
-                                      "<a href=/>Zkuste to za chvili</a>.");
+        return send_message_page(req, msg_busy(), "/");
     }
     if (svc_wifi_clear_credentials() != ESP_OK) {
         gate_release();
-        return send_message_page(req, "Smazani WiFi selhalo (NVS). <a href=/>Zpet</a>");
+        return send_message_page(req, _("Deleting the network from the device memory failed."), "/");
     }
     ESP_LOGI(TAG, "reconfig requested, clearing WiFi + restart");
     esp_err_t sent = send_message_page(req,
-        "Ulozena WiFi smazana, zarizeni se restartuje do rezimu nastaveni. "
-        "Pokud je na SD karte wifi.txt, pouzije se pri startu znovu.");
+        _("The saved network is deleted, the device restarts into setup mode. "
+          "If there is a wifi.txt on the SD card, it is used again at start."), NULL);
     schedule_restart();
     return sent;
 }
@@ -1452,40 +1737,44 @@ static esp_err_t wifi_get_handler(httpd_req_t *req)
     if (!auth_ok(req)) {
         return send_401(req);
     }
-    page_begin_nav(&p, req, "Zmena WiFi", PAGE_SETTINGS);
-    page_send(&p, "<p><a href=/settings>&larr; Zpet</a></p>"
-                  "<p class=mut>Po ulozeni se zarizeni restartuje a pripoji k vybrane "
-                  "siti. Kdyz se pripojeni nepovede (spatne heslo, sit mimo dosah), "
-                  "spusti rezim nastaveni - sit " SVC_WIFI_AP_SSID ".</p>");
+    page_begin_nav(&p, req, _("Change Wi-Fi"), PAGE_SETTINGS);
+    send_back(&p, "/settings");
+    page_send(&p, "<p class=mut>");
+    page_textf(&p, _("After saving, the device restarts and connects to the chosen network. If that fails "
+                     "(wrong password, network out of range), it starts setup mode - the network %s."),
+               SVC_WIFI_AP_SSID);
+    page_send(&p, "</p>");
     if (access(SVC_WIFI_CONFIG_FILE, F_OK) == 0) {
-        page_send(&p, "<p class=mut><b>Pozor:</b> na SD karte je wifi.txt - sit z nej ma "
-                      "pri startu prednost pred siti ulozenou zde.</p>");
+        page_el(&p, "<p class=mut><b>", _("Note:"), "</b> ");
+        page_el(&p, "", _("there is a wifi.txt on the SD card - at start its network goes before the one "
+                          "saved here."), "</p>");
     }
     send_wifi_form(&p);
     // Potvrzeni bez JS: tlacitko je az v rozbalenem <details>.
-    page_send(&p,
-        "<details class=card><summary>Jen smazat ulozenou sit</summary>"
-        "<p class=mut>Smaze ulozenou sit a restartuje zarizeni do rezimu "
-        "nastaveni.</p><form method=POST action=/reconfig>"
-        "<button class=sec>Smazat WiFi a restartovat</button></form></details>");
+    page_el(&p, "<details class=card><summary>", _("Only delete the saved network"), "</summary>");
+    page_el(&p, "<p class=mut>", _("Deletes the saved network and restarts the device into setup mode."),
+            "</p><form method=POST action=/reconfig>");
+    page_el(&p, "<button class=sec>", _("Delete the network and restart"), "</button></form></details>");
     return page_end(&p);
 }
 
-// ---------------- Captive portal (jen rezim nastaveni) ----------------
+// ---------------- Unknown addresses and captive portal ----------------
 
-// Neznama adresa v rezimu nastaveni = test pripojeni telefonu/pocitace
-// (captive.apple.com/hotspot-detect.html, /generate_204...). Presmerovani na
-// portal jim rekne "tady je prihlasovaci stranka" a system ji sam otevre.
-static esp_err_t captive_404_handler(httpd_req_t *req, httpd_err_code_t err)
+// An unknown address, or the address of a form opened as a page. In setup mode
+// it is the connection test of a phone or computer
+// (captive.apple.com/hotspot-detect.html, /generate_204...): the redirect tells
+// it that there is a sign-in page and the system opens the portal by itself.
+static esp_err_t unknown_page_handler(httpd_req_t *req, httpd_err_code_t err)
 {
-    (void)err;
     if (s_state != SVC_WIFI_PROVISIONING) {
-        return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "not found");
+        page_error(req, err == HTTPD_405_METHOD_NOT_ALLOWED ? "405 Method Not Allowed" : "404 Not Found",
+                   _("The page does not exist."));
+        return req->content_len == 0 ? ESP_OK : ESP_FAIL;       // a body stays unread
     }
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", "http://192.168.4.1/");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    esp_err_t r = httpd_resp_send(req, "Otevri http://192.168.4.1/", HTTPD_RESP_USE_STRLEN);
+    esp_err_t r = httpd_resp_send(req, "http://192.168.4.1/", HTTPD_RESP_USE_STRLEN);
     // Pozadavek s telem (neni to sonda pripojeni): spojeni zavrit, telo necist.
     return (r == ESP_OK && req->content_len == 0) ? ESP_OK : ESP_FAIL;
 }
@@ -1542,7 +1831,11 @@ static void start_httpd(void)
         return;
     }
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
-    cfg.max_uri_handlers = 16;
+    cfg.max_uri_handlers = 24;
+    // Sockets are shared with uploads, DNS, time and the audio server (see
+    // CONFIG_LWIP_MAX_SOCKETS); an idle browser connection gives way to a new one.
+    cfg.max_open_sockets = 4;
+    cfg.lru_purge_enable = true;
     cfg.stack_size = 8192;   // root handler ma na stacku ~1,6 kB scan bufferu
     if (httpd_start(&s_httpd, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "httpd_start failed");
@@ -1552,12 +1845,15 @@ static void start_httpd(void)
     static const httpd_uri_t all[] = {
         { .uri = "/",         .method = HTTP_GET,  .handler = root_get_handler },
         { .uri = "/save",     .method = HTTP_POST, .handler = save_post_handler },
+        { .uri = "/lang",     .method = HTTP_POST, .handler = lang_post_handler },
         { .uri = "/reconfig", .method = HTTP_POST, .handler = reconfig_post_handler },
         { .uri = "/settings", .method = HTTP_GET,  .handler = settings_get_handler },
         { .uri = "/settings", .method = HTTP_POST, .handler = settings_post_handler },
         { .uri = "/wifi",     .method = HTTP_GET,  .handler = wifi_get_handler },
         { .uri = "/server",   .method = HTTP_GET,  .handler = server_get_handler },
         { .uri = "/server",   .method = HTTP_POST, .handler = server_post_handler },
+        { .uri = "/types",    .method = HTTP_GET,  .handler = types_get_handler },
+        { .uri = "/types",    .method = HTTP_POST, .handler = types_post_handler },
     };
     esp_err_t err = ESP_OK;
     for (size_t i = 0; err == ESP_OK && i < sizeof(all) / sizeof(all[0]); i++) {
@@ -1578,6 +1874,9 @@ static void start_httpd(void)
         }
         return;
     }
+    // Without these the server answers in its own English words.
+    httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, unknown_page_handler);
+    httpd_register_err_handler(s_httpd, HTTPD_405_METHOD_NOT_ALLOWED, unknown_page_handler);
     s_httpd_failed = false;
 }
 
@@ -1592,6 +1891,9 @@ static void start_web_if_enabled(void)
     }
     if (s_web_enabled) {
         start_httpd();
+        if (s_httpd != NULL && !s_httpd_failed && s_portal_started != NULL) {
+            s_portal_started();
+        }
     } else {
         ESP_LOGI(TAG, "web portal disabled (device.txt web_portal=off)");
     }
@@ -1654,7 +1956,6 @@ esp_err_t svc_wifi_start_portal(void)
         ESP_LOGE(TAG, "sit nastaveni bezi bez stranky nastaveni (httpd se nespustil)");
         return ESP_FAIL;
     }
-    httpd_register_err_handler(s_httpd, HTTPD_404_NOT_FOUND, captive_404_handler);
     static bool s_dns_started = false;
     if (!s_dns_started) {
         s_dns_started = xTaskCreate(captive_dns_task, "captive_dns", 3072, NULL, 4, NULL) == pdPASS;
@@ -1721,16 +2022,32 @@ esp_err_t svc_wifi_reconnect(void)
     return esp_wifi_connect();
 }
 
-esp_err_t svc_wifi_set_high_throughput(bool on)
+// Upload and playback overlap, so power save returns only when neither needs the
+// radio. The lock keeps the last driver call in step with the last change.
+static esp_err_t power_save_need(unsigned who, bool on)
 {
+    static unsigned needs = 0;
     if (!s_started) {
-        return ESP_ERR_INVALID_STATE;   // driver jeste nebezi
+        return ESP_ERR_INVALID_STATE;   // driver not running yet
     }
-    esp_err_t r = esp_wifi_set_ps(on ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM);
+    xSemaphoreTake(s_ps_lock, portMAX_DELAY);
+    needs = on ? (needs | who) : (needs & ~who);
+    esp_err_t r = esp_wifi_set_ps(needs != 0 ? WIFI_PS_NONE : WIFI_PS_MIN_MODEM);
+    xSemaphoreGive(s_ps_lock);
     if (r != ESP_OK) {
         ESP_LOGW(TAG, "esp_wifi_set_ps(%d) failed: %s", on, esp_err_to_name(r));
     }
     return r;
+}
+
+esp_err_t svc_wifi_set_high_throughput(bool on)
+{
+    return power_save_need(1, on);
+}
+
+esp_err_t svc_wifi_set_audio_throughput(bool on)
+{
+    return power_save_need(2, on);
 }
 
 svc_wifi_state_t svc_wifi_state(void)

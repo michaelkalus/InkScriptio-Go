@@ -5,6 +5,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 typedef enum {
     PROVIDER_KIND_INKSCRIPTIO = 0,   // async job API (upload -> job_id -> poll)
@@ -39,6 +40,10 @@ bool provider_url_valid(const char *url, bool allow_http);
 // url bere jako uplny endpoint (koncove '/' se odstrani). Vraci delku, -1
 // kdyz se nevejde nebo url neni platne (kontroluje se s allow_http = true).
 int provider_endpoint(const char *url, char *out, size_t cap);
+
+// Replaces a blank device name with "go-" and the last two bytes of the chip's
+// MAC address. The server recognises a repeated upload only when the name is set.
+void provider_device_name(char *name, size_t cap, const uint8_t mac[6]);
 
 // Hlavicka multipart tela pred daty WAV: pole model, language (vynecha se
 // kdyz je prazdny), response_format=json a zahlavi casti "file". Vraci delku,

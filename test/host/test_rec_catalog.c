@@ -41,15 +41,26 @@ static void test_merge(void)
     CHECK(c.n == 1 && c.it[0].time == 160 && c.it[0].size == 9000);
 }
 
+static bool match_kind(const rec_item_t *it, void *ctx)
+{
+    return it->kind == *(const int *)ctx;
+}
+
+static bool match_third(const rec_item_t *it, void *ctx)
+{
+    (void)ctx;
+    return it->index % 3 == 0;
+}
+
 // Projde seznam od zacatku starsimi strankami a zpet; kazda polozka prave jednou.
-static void walk(int kind, int total)
+static void walk(rec_match_t match, void *ctx, int total)
 {
     static unsigned char seen[REC_CAT_TABLE];
     memset(seen, 0, sizeof(seen));
     rec_page_t p;
     rec_item_t key, first[200];
     int pages = 0, sum = 0;
-    rec_cat_page(&c, kind, REC_FROM_START, NULL, &p);
+    rec_cat_page(&c, match, ctx, REC_FROM_START, NULL, &p);
     CHECK(!p.newer);
     for (;;) {
         CHECK(p.total == total && p.first == (total ? sum + 1 : 0));
@@ -57,7 +68,7 @@ static void walk(int kind, int total)
         for (int i = 0; i < p.n; i++) {
             CHECK(!seen[p.idx[i]]);
             seen[p.idx[i]] = 1;
-            CHECK(kind < 0 || c.it[p.idx[i]].kind == kind);
+            CHECK(match == NULL || match(&c.it[p.idx[i]], ctx));
         }
         sum += p.n;
         CHECK(p.older == (sum < total));
@@ -68,12 +79,12 @@ static void walk(int kind, int total)
             break;
         }
         key = c.it[p.idx[p.n - 1]];
-        rec_cat_page(&c, kind, REC_OLDER, &key, &p);
+        rec_cat_page(&c, match, ctx, REC_OLDER, &key, &p);
         CHECK(p.newer);
     }
     CHECK(sum == total);
     for (int i = pages - 1; i > 0; i--) {
-        rec_cat_page(&c, kind, REC_NEWER, &first[i], &p);
+        rec_cat_page(&c, match, ctx, REC_NEWER, &first[i], &p);
         CHECK(p.n == REC_CAT_PAGE && p.first == (i - 1) * REC_CAT_PAGE + 1 && p.older);
         CHECK(rec_cmp(&c.it[p.idx[0]], &first[i - 1]) == 0 && p.newer == (i > 1));
     }
@@ -88,7 +99,7 @@ static void test_paging(void)
             rec_cat_add(&c, REC(i), 1000u + (unsigned)i, 1, REC_F_WAV);
         }
         rec_cat_finish(&c);
-        walk(-1, sizes[s]);
+        walk(NULL, NULL, sizes[s]);
     }
     // stejny cas a bez casu
     rec_cat_begin(&c);
@@ -99,12 +110,23 @@ static void test_paging(void)
         rec_cat_add(&c, REC(i), 0, 1, REC_F_WAV);
     }
     rec_cat_finish(&c);
-    walk(-1, 35);
-    walk(STORE_KIND_REC, 20);
-    walk(STORE_KIND_TASK, 15);
+    walk(NULL, NULL, 35);
+    int rec = STORE_KIND_REC, task = STORE_KIND_TASK;
+    walk(match_kind, &rec, 20);
+    walk(match_kind, &task, 15);
     for (int i = 30; i < 35; i++) {
         CHECK(c.it[i].time == 0 && c.it[i].index == 134 - i);   // bez casu nakonec
     }
+}
+
+static void test_match(void)
+{
+    rec_cat_begin(&c);
+    for (int i = 0; i < 100; i++) {
+        rec_cat_add(&c, REC(i), 1000u + (unsigned)i, 1, REC_F_WAV);
+    }
+    rec_cat_finish(&c);
+    walk(match_third, NULL, 34);
 }
 
 static void test_deleted_key(void)
@@ -118,12 +140,12 @@ static void test_deleted_key(void)
     rec_cat_finish(&c);
     rec_item_t key = { .time = 1025, .index = 25, .kind = STORE_KIND_REC };
     rec_page_t p;
-    rec_cat_page(&c, -1, REC_OLDER, &key, &p);
+    rec_cat_page(&c, NULL, NULL, REC_OLDER, &key, &p);
     CHECK(p.n == 20 && c.it[p.idx[0]].index == 24 && p.first == 20);
-    rec_cat_page(&c, -1, REC_NEWER, &key, &p);          // novejsich je jen 19 -> prvni stranka cela
+    rec_cat_page(&c, NULL, NULL, REC_NEWER, &key, &p);          // novejsich je jen 19 -> prvni stranka cela
     CHECK(p.n == 20 && p.first == 1 && c.it[p.idx[0]].index == 44 && !p.newer);
     key = (rec_item_t){ .time = 1, .index = 0, .kind = STORE_KIND_REC };
-    rec_cat_page(&c, -1, REC_OLDER, &key, &p);          // za koncem -> posledni stranka
+    rec_cat_page(&c, NULL, NULL, REC_OLDER, &key, &p);          // za koncem -> posledni stranka
     CHECK(p.n == 20 && p.first == 25 && !p.older && p.newer);
 }
 
@@ -154,7 +176,7 @@ static void test_cap(void)
             break;
         }
     }
-    walk(-1, REC_CAT_MAX);
+    walk(NULL, NULL, REC_CAT_MAX);
 }
 
 static void test_key(void)
@@ -181,6 +203,7 @@ int main(void)
 {
     test_merge();
     test_paging();
+    test_match();
     test_deleted_key();
     test_cap();
     test_key();

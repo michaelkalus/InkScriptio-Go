@@ -17,7 +17,7 @@ typedef enum {
 
 typedef struct {
     const char *key;      // klic v device.txt i jmeno pole formulare
-    const char *label;    // popisek ve formulari
+    const char *label;    // label in the form; the texts go through i18n_tr()
     const char *hint;
     const char *error;    // hlaska pri neplatne hodnote
     int def, min, max;

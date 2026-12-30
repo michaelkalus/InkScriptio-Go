@@ -71,3 +71,9 @@ void rec_lease_unclaim(rec_lease_t *t, store_id_t id)
         s->excl = false;
     }
 }
+
+bool rec_lease_wanted(const rec_lease_t *t, store_id_t id)
+{
+    const rec_lease_slot_t *s = find(t, id);
+    return s != NULL && s->excl;
+}

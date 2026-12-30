@@ -51,6 +51,9 @@ typedef struct {
     bool newer, older;          // je kam listovat
 } rec_page_t;
 
-// kind = store_kind_t, -1 = vse. key se cte jen pro OLDER/NEWER.
-void rec_cat_page(const rec_cat_t *c, int kind, rec_dir_t dir, const rec_item_t *key,
-                  rec_page_t *out);
+// Does the item belong to the list? NULL instead of a function = all items.
+typedef bool (*rec_match_t)(const rec_item_t *it, void *ctx);
+
+// key is read only for OLDER/NEWER.
+void rec_cat_page(const rec_cat_t *c, rec_match_t match, void *ctx, rec_dir_t dir,
+                  const rec_item_t *key, rec_page_t *out);
