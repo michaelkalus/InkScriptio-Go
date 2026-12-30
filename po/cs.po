@@ -23,6 +23,10 @@ msgid "0 to 42, at most one decimal place. Higher = louder, but more noise."
 msgstr "0 až 42, nejvýš jedno desetinné místo. Vyšší = hlasitější, ale víc šumu."
 
 #: components/svc_wifi/dev_limits.c
+msgid "1 to 24, 0 = off. Helps with quiet speech. A higher value makes both speech and background noise louder. Applies to new recordings."
+msgstr "1 až 24, 0 = vypnuto. Pomáhá u tiché řeči. Vyšší hodnota zesílí řeč i šum v pozadí. Platí pro nové nahrávky."
+
+#: components/svc_wifi/dev_limits.c
 msgid "1 to 240, 0 = never. It does not sleep while recording, uploading or charging. The PWR button wakes it."
 msgstr "1 až 240, 0 = vypnuto. Neuspí se při nahrávání, odesílání ani nabíjení. Probudí ho tlačítko PWR."
 
@@ -553,6 +557,10 @@ msgstr "NAČÍTÁM KARTU"
 msgid "Recording"
 msgstr "Nahrávka"
 
+#: components/svc_wifi/dev_limits.c
+msgid "Recording boost (dB)"
+msgstr "Zesílení nahrávky (dB)"
+
 #: components/svc_wifi/svc_wifi.c
 msgid "Recording types"
 msgstr "Typy nahrávek"
@@ -860,6 +868,10 @@ msgstr ""
 #: components/svc_wifi/svc_wifi.c
 msgid "The previous change of the server could not be finished (SD card error). Check the SD card and restart the device."
 msgstr "Předchozí změnu serveru nejde dokončit (chyba SD karty). Zkontrolujte SD kartu a zařízení restartujte."
+
+#: components/svc_wifi/dev_limits.c
+msgid "The recording boost must be 1 to 24 dB, or 0."
+msgstr "Zesílení nahrávky musí být 1 až 24 dB, nebo 0."
 
 #: components/svc_portal/svc_portal.c
 msgid "The recording has changed in the meantime, nothing was deleted."

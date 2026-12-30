@@ -25,6 +25,10 @@ msgid "0 to 42, at most one decimal place. Higher = louder, but more noise."
 msgstr ""
 
 #: components/svc_wifi/dev_limits.c
+msgid "1 to 24, 0 = off. Helps with quiet speech. A higher value makes both speech and background noise louder. Applies to new recordings."
+msgstr ""
+
+#: components/svc_wifi/dev_limits.c
 msgid "1 to 240, 0 = never. It does not sleep while recording, uploading or charging. The PWR button wakes it."
 msgstr ""
 
@@ -547,6 +551,10 @@ msgstr ""
 msgid "Recording"
 msgstr ""
 
+#: components/svc_wifi/dev_limits.c
+msgid "Recording boost (dB)"
+msgstr ""
+
 #: components/svc_wifi/svc_wifi.c
 msgid "Recording types"
 msgstr ""
@@ -838,6 +846,10 @@ msgstr ""
 
 #: components/svc_wifi/svc_wifi.c
 msgid "The previous change of the server could not be finished (SD card error). Check the SD card and restart the device."
+msgstr ""
+
+#: components/svc_wifi/dev_limits.c
+msgid "The recording boost must be 1 to 24 dB, or 0."
 msgstr ""
 
 #: components/svc_portal/svc_portal.c

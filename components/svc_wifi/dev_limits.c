@@ -3,6 +3,12 @@
 #include "i18n.h"
 
 const limit_desc_t dev_limits[LIMIT_COUNT] = {
+    [LIMIT_REC_GAIN] = {
+        .key = "rec_gain_db", .label = N_("Recording boost (dB)"),
+        .hint = N_("1 to 24, 0 = off. Helps with quiet speech. A higher value makes both speech and "
+                   "background noise louder. Applies to new recordings."),
+        .error = N_("The recording boost must be 1 to 24 dB, or 0."),
+        .def = 15, .min = 1, .max = 24, .zero_off = true },
     [LIMIT_REC_MAX] = {
         .key = "rec_max_min", .label = N_("Longest recording (min)"),
         .hint = N_("10 to 240. Then the recording is saved and ends. An hour of audio takes about 110 MB, "

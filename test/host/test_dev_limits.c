@@ -15,6 +15,8 @@ int main(void)
     CHECK(get(LIMIT_REC_SCREEN, "") == 15);
     CHECK(get(LIMIT_IDLE_SCREEN, "orientation=left\n") == 60);
     CHECK(get(LIMIT_SLEEP, "") == 10);
+    CHECK(get(LIMIT_REC_GAIN, "") == 15);
+    CHECK(get(LIMIT_REC_GAIN, "rec_gain_db=0\n") == 0 && get(LIMIT_REC_GAIN, "rec_gain_db=25\n") == 15);
 
     // hodnoty ze souboru, CRLF, komentar, posledni vyskyt
     const char *cfg = "rec_max_min=240\r\nrec_screen_s=0\r\nidle_screen_s=30   # pozn\r\nsleep_min=5\r\nsleep_min=7";

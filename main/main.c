@@ -295,7 +295,9 @@ static void read_limits(void)
         s_limits[i] = dev_limit_get(i, cfg, n > 0 ? (size_t)n : 0);
     }
     free(cfg);
-    ESP_LOGI(TAG, "limity: nahravka %d min, displej %d s / %d s, uspani %d min",
+    svc_recorder_set_gain(s_limits[LIMIT_REC_GAIN]);
+    ESP_LOGI(TAG, "nastaveni: zesileni %d dB, nahravka %d min, displej %d s / %d s, uspani %d min",
+             s_limits[LIMIT_REC_GAIN],
              s_limits[LIMIT_REC_MAX], s_limits[LIMIT_REC_SCREEN],
              s_limits[LIMIT_IDLE_SCREEN], s_limits[LIMIT_SLEEP]);
 }

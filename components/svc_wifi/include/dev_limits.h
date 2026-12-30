@@ -1,4 +1,4 @@
-// dev_limits - nastavitelne casove limity zarizeni z /sdcard/device.txt (cista
+// dev_limits - ciselna nastaveni zarizeni z /sdcard/device.txt (cista
 // logika). Jedno misto pro klice, vychozi hodnoty a rozsahy: cte ho main pri
 // bootu i formular web portalu.
 #pragma once
@@ -7,7 +7,8 @@
 #include <stddef.h>
 
 typedef enum {
-    LIMIT_REC_MAX = 0,    // nejdelsi nahravka (min)
+    LIMIT_REC_GAIN = 0,   // recording gain (dB)
+    LIMIT_REC_MAX,        // nejdelsi nahravka (min)
     LIMIT_REC_SCREEN,     // zhasnuti displeje pri nahravani (s)
     LIMIT_IDLE_SCREEN,    // zhasnuti displeje pri necinnosti (s)
     LIMIT_SLEEP,          // automaticke uspani (min)
