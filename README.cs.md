@@ -75,9 +75,15 @@ zatím podporovaná není.
 | Připojení | WiFi 2,4 GHz |
 
 **Kolik to stojí:** [deska s baterií 1000 mAh a bez dotyku](https://www.waveshare.com/esp32-s3-lcd-1.54.htm?sku=33867)
-stojí 15,99 USD a karta microSD 32 GB zhruba 10 USD. Na kartu se vejde přes
-250 hodin záznamu. Orientační ceny z prosince 2026 bez dopravy. Deska
-s `-EN` na konci názvu je bez baterie.
+stojí u výrobce 15,99 USD. V Česku ji prodává
+[RPishop](https://rpishop.cz/681670/waveshare-vyvojova-deska-esp32-s3-lcd-1-54-bez-dotyku)
+za 415 Kč, obvykle na objednávku do 25 dnů. Karta microSD 32 GB stojí zhruba
+10 USD a vejde se na ni přes 250 hodin záznamu. Orientační ceny z prosince 2026
+bez dopravy. Deska s `-EN` na konci názvu je bez baterie.
+
+RPishop má i [dotykovou variantu](https://rpishop.cz/681667/waveshare-vyvojova-deska-esp32-s3-kapacitni-lcd-1-54-displej/)
+za 489 Kč, také s baterií. Její podporu teprve připravujeme, firmware pro ni
+zatím není.
 
 **Výdrž baterie:** při našem testu zařízení na jedno nabití nepřetržitě
 nahrávalo 8 h 15 min se zhasnutým displejem. Jde o jedno měření na jednom kusu,
