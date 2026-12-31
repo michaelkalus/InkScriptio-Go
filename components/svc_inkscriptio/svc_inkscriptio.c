@@ -1011,7 +1011,7 @@ esp_err_t svc_inkscriptio_transcribe_sync(const char *wav_path,
         goto out;
     }
     code = esp_http_client_get_status_code(c);
-    ec = http_err_class(code);
+    ec = http_err_class_ex(code, NULL);   // 429 = wait, not a refusal
     if (code < 200 || code >= 300) {
         // Telo chyby se neloguje (muze nest tajemstvi nebo text nahravky).
         ESP_LOGE(TAG, "sync: http %d", code);

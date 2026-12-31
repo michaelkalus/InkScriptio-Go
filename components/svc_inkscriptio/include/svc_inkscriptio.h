@@ -107,7 +107,8 @@ svc_provider_t svc_inkscriptio_provider(void);
 // pri chybe pred nim - volajici v nem vraci WiFi do usporneho rezimu.
 // Blokuje az transcribe_timeout_s. err_class: 4XX = trvale odmitnuti (vc.
 // souboru nad max_upload_mb), 5XX = chyba serveru / odpoved bez "text",
-// TRANSPORT/TLS = sit nebo neuplna odpoved, WRITE = lokalni zapis.
+// TRANSPORT/TLS = sit nebo neuplna odpoved, WRITE = lokalni zapis,
+// RATE_LIMITED = 429 (too many requests or no credit left): wait and try again.
 esp_err_t svc_inkscriptio_transcribe_sync(const char *wav_path,
                                           const char *transcript_out_path,
                                           void (*body_sent_cb)(void),
