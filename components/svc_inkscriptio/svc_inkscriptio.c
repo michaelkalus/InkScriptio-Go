@@ -59,7 +59,7 @@ static void server_fp_update(const svc_inkscriptio_cfg_t *cfg)
     // mel otisk bez ni, takze po upgradu plati .job/.err za zastarale: job_id
     // z te doby API v1 nevyda a .err 4xx mohl vzniknout jen proto, ze stare
     // cesty uz vracely 404.
-    char kanon[448];
+    char kanon[sizeof(cfg->base_url) + sizeof(cfg->token) + sizeof(cfg->model) + 64];
     if (cfg->provider == SVC_PROVIDER_OPENAI) {
         // vc. limitu velikosti: jeho zmena musi znovu otevrit polozky zaparkovane
         // jako "prilis velky soubor"
@@ -116,7 +116,6 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
     memset(cfg, 0, sizeof(*cfg));
     cfg->notify_on_completion = true;   // vychozi ANO (server posle email)
     cfg->transcribe_timeout_s = PROVIDER_TIMEOUT_DEFAULT;
-    strlcpy(cfg->model, "whisper-1", sizeof(cfg->model));
     bool bad = false;   // neplatna hodnota noveho klice -> cely config odmitnut
     char line[256];
     char model_raw[80] = "";
@@ -218,6 +217,7 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
     if (cfg->language[0] == '\0') {
         strlcpy(cfg->language, "cs", sizeof(cfg->language));   // vychozi jazyk
     }
+    strlcpy(cfg->model, provider_default_model(cfg->base_url), sizeof(cfg->model));
     if (cfg->provider == SVC_PROVIDER_OPENAI && model_set) {
         if (provider_model_valid(model_raw)) {
             strlcpy(cfg->model, model_raw, sizeof(cfg->model));
@@ -268,7 +268,7 @@ esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg)
     s_cfg_set = true;
     if (s_cfg.provider == SVC_PROVIDER_OPENAI) {
         if (!provider_model_valid(s_cfg.model)) {
-            strlcpy(s_cfg.model, "whisper-1", sizeof(s_cfg.model));
+            strlcpy(s_cfg.model, provider_default_model(s_cfg.base_url), sizeof(s_cfg.model));
         }
         if (s_cfg.transcribe_timeout_s < PROVIDER_TIMEOUT_MIN ||
             s_cfg.transcribe_timeout_s > PROVIDER_TIMEOUT_MAX) {
@@ -312,7 +312,7 @@ bool svc_inkscriptio_keeps_audio(void)
 static void set_auth_header(esp_http_client_handle_t c)
 {
     // KONVENCE: token je tajemstvi -> NIKDY nelogovat jeho hodnotu (jen <set>/<none>).
-    char auth[128];
+    char auth[sizeof("Bearer ") + PROVIDER_TOKEN_MAX];
     snprintf(auth, sizeof(auth), "Bearer %s", s_cfg.token);
     esp_http_client_set_header(c, "Authorization", auth);
 }
@@ -1011,7 +1011,7 @@ esp_err_t svc_inkscriptio_transcribe_sync(const char *wav_path,
         goto out;
     }
     code = esp_http_client_get_status_code(c);
-    ec = http_err_class(code);
+    ec = http_err_class_ex(code, NULL);   // 429 = wait, not a refusal
     if (code < 200 || code >= 300) {
         // Telo chyby se neloguje (muze nest tajemstvi nebo text nahravky).
         ESP_LOGE(TAG, "sync: http %d", code);

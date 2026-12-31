@@ -143,6 +143,17 @@ static void nejdelsi_url_a_token(void)
     assert_key("token", f.token);
 }
 
+// OpenAI project keys are about 160 characters long.
+static void long_openai_key(void)
+{
+    char key[165];
+    memset(key, 'k', sizeof(key) - 1);
+    key[sizeof(key) - 1] = '\0';
+    server_form_t f = form(OAI, "https://api.openai.com", key, false);
+    assert(apply("", &f) == SERVER_FORM_OK);
+    assert_key("token", key);
+}
+
 static void neplatny_token(void)
 {
     const char *bad[] = { "a b", "a\nurl=https://zly.example", "a\r", "\x7f", "\xc3\xa1" };
@@ -213,6 +224,7 @@ int main(void)
     navrat_k_inkscriptio_zakaze_http();
     neplatna_url();
     nejdelsi_url_a_token();
+    long_openai_key();
     neplatny_token();
     neupravitelny_soubor();
     delka_radku_s_crlf();

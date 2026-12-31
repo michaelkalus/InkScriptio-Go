@@ -1243,7 +1243,7 @@ static esp_err_t settings_post_handler(httpd_req_t *req)
 // ---------------- Prepisovaci server (server.txt) ----------------
 
 #define SERVER_TXT        "/sdcard/server.txt"
-#define SERVER_BODY_MAX   1024   // adresa a token po %-kodovani
+#define SERVER_BODY_MAX   1536   // address and token after percent-encoding
 
 static const char *server_pending_msg(void)
 {
@@ -1345,8 +1345,9 @@ static esp_err_t server_get_handler(httpd_req_t *req)
     page_el(&p, "\"><label for=t>", _("Token"), has_token ? " <span class=\"b ok\">"
                                                : openai  ? " <span class=\"b mut\">"
                                                          : " <span class=\"b wait\">");
+    // No maxlength: the browser would silently cut a longer token.
     page_el(&p, "", has_token ? _("Saved") : openai ? _("Not entered") : _("Missing"),
-            "</span></label><input id=t name=token type=password autocomplete=new-password maxlength=95");
+            "</span></label><input id=t name=token type=password autocomplete=new-password");
     page_send(&p, has_token ? " placeholder=\"&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;"
                               "&#8226;&#8226;&#8226;&#8226;&#8226;&#8226;\"" : "");
     page_el(&p, "><p class=mut>",
@@ -1385,7 +1386,7 @@ static const char *server_apply(const char *body, size_t len)
         return server_form_msg(SERVER_FORM_BAD_URL);
     }
     if (form_field(body, len, "token", f.token, sizeof(f.token)) < 0) {
-        return _("The token is too long (at most 95 characters) or contains an invalid character.");
+        return _("The token is too long (at most 239 characters) or contains an invalid character.");
     }
     if (!gate_acquire()) {
         mbedtls_platform_zeroize(&f, sizeof(f));

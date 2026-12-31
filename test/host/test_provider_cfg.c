@@ -20,9 +20,46 @@ static void test_device_name(void)
     }
 }
 
+static void test_default_model(void)
+{
+    const char *openai[] = {"https://api.openai.com", "https://API.OpenAI.com/",
+                            "https://api.openai.com:443",
+                            "https://api.openai.com/v1/audio/transcriptions"};
+    for (size_t i = 0; i < sizeof(openai) / sizeof(openai[0]); i++) {
+        assert(strcmp(provider_default_model(openai[i]), "gpt-transcribe") == 0);
+    }
+    // Own servers keep the name they have always been sent.
+    const char *other[] = {"http://192.168.1.20:8000", "https://api.openai.com.example.org",
+                           "https://proxy.example.org/api.openai.com", "", NULL};
+    for (size_t i = 0; i < sizeof(other) / sizeof(other[0]); i++) {
+        assert(strcmp(provider_default_model(other[i]), "whisper-1") == 0);
+    }
+}
+
+static void test_language_field(void)
+{
+    char h[512];
+    const char *list[] = {"gpt-transcribe", "gpt-transcribe-2026-08-26"};
+    for (size_t i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
+        assert(provider_multipart_head("BOUND", list[i], "cs", h, sizeof(h)) > 0);
+        assert(strstr(h, "name=\"languages[]\"\r\n\r\ncs\r\n") != NULL);
+        assert(strstr(h, "name=\"language\"") == NULL);   // never both
+    }
+    const char *single[] = {"whisper-1", "gpt-4o-transcribe", "gpt-transcribed", "my/gpt-transcribe"};
+    for (size_t i = 0; i < sizeof(single) / sizeof(single[0]); i++) {
+        assert(provider_multipart_head("BOUND", single[i], "cs", h, sizeof(h)) > 0);
+        assert(strstr(h, "name=\"language\"\r\n\r\ncs\r\n") != NULL);
+        assert(strstr(h, "languages") == NULL);
+    }
+    assert(provider_multipart_head("BOUND", "gpt-transcribe", "", h, sizeof(h)) > 0);
+    assert(strstr(h, "language") == NULL);
+}
+
 int main(void)
 {
     test_device_name();
+    test_default_model();
+    test_language_field();
     provider_kind_t k = PROVIDER_KIND_OPENAI;
     assert(provider_kind_parse("", &k) && k == PROVIDER_KIND_INKSCRIPTIO);
     assert(provider_kind_parse("inkscriptio", &k) && k == PROVIDER_KIND_INKSCRIPTIO);
