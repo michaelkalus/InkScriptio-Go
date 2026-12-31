@@ -136,7 +136,7 @@ jobs:
           found=$(gh api --paginate "repos/$GH_REPO/releases" --jq '.[] | select(.tag_name == env.TAG) | .id')
           [ -z "$found" ] || { echo "::error::Vydani $TAG uz existuje, neprepisuje se"; exit 1; }
           # Znacka se mohla behem sestaveni posunout na jiny commit.
-          now=$(gh api "repos/$GH_REPO/commits/tags/$TAG" --jq .sha)
+          now=$(gh api "repos/$GH_REPO/commits/refs/tags/$TAG" --jq .sha)
           [ "$now" = "$SHA" ] || { echo "::error::Znacka uz ukazuje na jiny commit"; exit 1; }
           gh release create "$TAG" --draft --verify-tag --title "InkScriptio Go $VERSION" \
             --notes "Firmware pro Waveshare ESP32-S3-LCD-1.54 (bez dotyku)." release/*
