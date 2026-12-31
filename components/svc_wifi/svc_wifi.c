@@ -904,6 +904,7 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
     char v[DEVCFG_LINE_MAX + 4];   // hodnota se vzdy vejde (radek <= DEVCFG_LINE_MAX)
     bool left = !devcfg_get(cfg, (size_t)n, "orientation", v, sizeof(v)) || strcmp(v, "left") == 0;
     bool web_on = !devcfg_get(cfg, (size_t)n, "web_portal", v, sizeof(v)) || strcmp(v, "off") != 0;
+    bool clicks_on = !devcfg_get(cfg, (size_t)n, "click_filter", v, sizeof(v)) || strcmp(v, "off") != 0;
     char gain[8] = "";
     if (devcfg_get(cfg, (size_t)n, "mic_gain", v, sizeof(v)) && devcfg_valid_gain(v)) {
         strlcpy(gain, v, sizeof(gain));   // jen cislice a tecka -> bezpecne do HTML
@@ -942,6 +943,11 @@ static esp_err_t settings_get_handler(httpd_req_t *req)
         page_textf(&p, _("Default: %d."), d->def);
         page_send(&p, "</p>");
     }
+    page_el(&p, "<label for=k>", _("Lower button clicks"), "</label><select id=k name=click_filter><option value=on");
+    page_el(&p, clicks_on ? " selected>" : ">", _("On"), "</option><option value=off");
+    page_el(&p, clicks_on ? ">" : " selected>", _("Off"), "</option></select>");
+    page_el(&p, "<p class=mut>", _("Lowers the click of a button in the recording. A bit of a word spoken "
+            "exactly at that moment can be lost. Applies to new recordings."), "</p>");
     page_el(&p, "<label for=n1>", _("New portal password (empty = no change)"), "</label>"
             "<input id=n1 name=pass1 type=password autocomplete=new-password maxlength=47>");
     page_el(&p, "<label for=n2>", _("New password again"), "</label>"
@@ -971,10 +977,11 @@ static bool lang_exists(const char *code)
 // Vysledek zpracovani formulare: NULL = ulozeno, jinak text chyby (nic se nezmenilo).
 static const char *settings_apply(const char *body, size_t len)
 {
-    char lang[16], orient[8], web[8], conf[4], gain[8], p1[DEVCFG_PASS_MAX + 2], p2[DEVCFG_PASS_MAX + 2];
+    char lang[16], orient[8], web[8], clicks[8], conf[4], gain[8], p1[DEVCFG_PASS_MAX + 2], p2[DEVCFG_PASS_MAX + 2];
     int r_l = form_field(body, len, "lang", lang, sizeof(lang));
     int r_o = form_field(body, len, "orientation", orient, sizeof(orient));
     int r_w = form_field(body, len, "web_portal", web, sizeof(web));
+    int r_k = form_field(body, len, "click_filter", clicks, sizeof(clicks));
     int r_c = form_field(body, len, "confirm_off", conf, sizeof(conf));
     int r_g = form_field(body, len, "mic_gain", gain, sizeof(gain));
     int r_1 = form_field(body, len, "pass1", p1, sizeof(p1));
@@ -996,7 +1003,7 @@ static const char *settings_apply(const char *body, size_t len)
         snprintf(limit_txt[i], sizeof(limit_txt[i]), "%d", limits[i]);
     }
     if (r_l <= 0 || !lang_exists(lang) || r_o < 0 || !devcfg_valid_orientation(orient) || r_w < 0 || !devcfg_valid_onoff(web) ||
-        r_c == FORM_BAD || r_g == FORM_BAD) {
+        r_k < 0 || !devcfg_valid_onoff(clicks) || r_c == FORM_BAD || r_g == FORM_BAD) {
         return msg_bad_form();
     }
     if (r_g > 0 && !devcfg_valid_gain(gain)) {
@@ -1042,6 +1049,8 @@ static const char *settings_apply(const char *body, size_t len)
         bool left = !devcfg_get(a, (size_t)n, "orientation", v, sizeof(v)) || strcmp(v, "left") == 0;
         bool web_on = !devcfg_get(a, (size_t)n, "web_portal", v, sizeof(v)) || strcmp(v, "off") != 0;
         bool want_left = (strcmp(orient, "left") == 0);
+        bool clicks_on = !devcfg_get(a, (size_t)n, "click_filter", v, sizeof(v)) || strcmp(v, "off") != 0;
+        bool want_clicks = (strcmp(clicks, "on") == 0);
         bool want_web = (strcmp(web, "on") == 0);
         bool gain_same = r_g > 0 && devcfg_get(a, (size_t)n, "mic_gain", v, sizeof(v)) &&
                          devcfg_gain_tenths(v) == devcfg_gain_tenths(gain);
@@ -1049,14 +1058,15 @@ static const char *settings_apply(const char *body, size_t len)
         if (web_on && !want_web && !(r_c > 0 && strcmp(conf, "1") == 0)) {
             err = _("Tick the box to confirm turning the portal off.");
         }
-        const char *keys[5 + LIMIT_COUNT];
-        const char *vals[5 + LIMIT_COUNT];
+        const char *keys[6 + LIMIT_COUNT];
+        const char *vals[6 + LIMIT_COUNT];
         if (err == NULL) {
             // The card decides about the language when it is there, otherwise NVS.
             lang_on_card = devcfg_get(a, (size_t)n, SVC_LANG_KEY, v, sizeof(v));
             if (new_lang && lang_on_card) { keys[changes] = SVC_LANG_KEY; vals[changes++] = lang; }
             if (left != want_left) { keys[changes] = "orientation"; vals[changes++] = orient; }
             if (web_on != want_web) { keys[changes] = "web_portal"; vals[changes++] = web; }
+            if (clicks_on != want_clicks) { keys[changes] = "click_filter"; vals[changes++] = clicks; }
             if (r_g > 0 && !gain_same) { keys[changes] = "mic_gain"; vals[changes++] = gain; }
             if (new_pass) { keys[changes] = "web_pass"; vals[changes++] = p1; }
             for (int i = 0; i < LIMIT_COUNT; i++) {

@@ -342,6 +342,14 @@ msgstr ""
 msgid "Looking for networks nearby, one moment..."
 msgstr ""
 
+#: components/svc_wifi/svc_wifi.c
+msgid "Lower button clicks"
+msgstr ""
+
+#: components/svc_wifi/svc_wifi.c
+msgid "Lowers the click of a button in the recording. A bit of a word spoken exactly at that moment can be lost. Applies to new recordings."
+msgstr ""
+
 #: components/ui/ui_browse.c
 msgid "MENU"
 msgstr ""

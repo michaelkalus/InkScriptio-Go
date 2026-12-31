@@ -32,6 +32,10 @@ typedef void (*hal_input_btn_cb_t)(hal_btn_t btn, hal_btn_evt_t evt, void *ctx);
 // Inicializace tlacitek. cb se vola z button task kontextu.
 esp_err_t hal_input_buttons_init(hal_input_btn_cb_t cb, void *ctx);
 
+// Called at every press and release of any button, about 10-15 ms after the contact.
+// Runs in the button task: must be short. Set before hal_input_buttons_init.
+void hal_input_set_edge_cb(void (*cb)(void));
+
 // Data z IMU (surova + vypoctene naklony ve stupnich).
 typedef struct {
     int16_t ax, ay, az;
