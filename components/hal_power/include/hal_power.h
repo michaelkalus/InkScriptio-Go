@@ -23,9 +23,6 @@ esp_err_t hal_power_init(void);
 // Napeti baterie ve voltech (0 pri chybe/neinicializovano).
 float hal_power_battery_voltage(void);
 
-// Odhad stavu nabiti 0-100 % (schodovite prahy).
-int hal_power_battery_percent(void);
-
 // True pokud probiha nabijeni.
 bool hal_power_is_charging(void);
 

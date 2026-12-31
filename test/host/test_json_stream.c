@@ -385,6 +385,60 @@ static void test_large(void)
     free(in);
 }
 
+// Rezim s klicem "text" (OpenAI-kompatibilni odpoved).
+static void text_case(const char *json, size_t chunk, int exp_rc_ok, int exp_has,
+                      int exp_str, const char *exp_text)
+{
+    sink_t sk;
+    sink_init(&sk);
+    json_stream_t js;
+    json_stream_init_text(&js, sink_cb, &sk, "text");
+    json_stream_rc_t rc = JSON_STREAM_OK;
+    size_t len = strlen(json);
+    for (size_t o = 0; o < len && rc == JSON_STREAM_OK; o += chunk) {
+        size_t n = (len - o < chunk) ? len - o : chunk;
+        rc = json_stream_feed(&js, json + o, n);
+    }
+    if (rc == JSON_STREAM_OK) {
+        rc = json_stream_finish(&js);
+    }
+    CHECK((rc == JSON_STREAM_OK) == (exp_rc_ok != 0));
+    if (rc == JSON_STREAM_OK) {
+        CHECK((int)json_stream_has_transcript(&js) == exp_has);
+        CHECK((int)json_stream_transcript_is_string(&js) == exp_str);
+        if (exp_text != NULL) {
+            CHECK(sk.len == strlen(exp_text) && memcmp(sk.buf, exp_text, sk.len) == 0);
+        }
+    }
+    free(sk.buf);
+}
+
+static void test_text_mode(void)
+{
+    for (size_t chunk = 1; chunk <= 64; chunk += 7) {
+        text_case("{\"text\":\"Ahoj sv\\u011bte\"}", chunk, 1, 1, 1, "Ahoj sv\xC4\x9Bte");
+        // prazdny prepis je platny
+        text_case("{\"text\":\"\"}", chunk, 1, 1, 1, "");
+        // dalsi klice okolo, status je obycejny klic (i duplicitni nevadi)
+        text_case("{\"status\":1,\"task\":\"transcribe\",\"text\":\"a\",\"status\":2,\"x\":[1,{\"text\":\"NE\"}]}",
+                  chunk, 1, 1, 1, "a");
+        // vnoreny text (verbose_json segments) se nebere jako prepis
+        text_case("{\"segments\":[{\"text\":\"cast\"}]}", chunk, 1, 0, 0, "");
+        // klic transcript v tomto rezimu nic neznamena
+        text_case("{\"transcript\":\"x\"}", chunk, 1, 0, 0, "");
+        // null / cislo / chybova obalka
+        text_case("{\"text\":null}", chunk, 1, 1, 0, "");
+        text_case("{\"text\":5}", chunk, 1, 1, 0, "");
+        text_case("{\"error\":{\"message\":\"bad\",\"text\":\"NE\"}}", chunk, 1, 0, 0, "");
+        // duplicitni text, useknuti, neobjekt
+        text_case("{\"text\":\"a\",\"text\":\"b\"}", chunk, 0, 0, 0, NULL);
+        text_case("{\"text\":\"useknu", chunk, 0, 0, 0, NULL);
+        text_case("{\"text\":\"a\"", chunk, 0, 0, 0, NULL);
+        text_case("\"jen text\"", chunk, 0, 0, 0, NULL);
+        text_case("data: {\"text\":\"sse\"}", chunk, 0, 0, 0, NULL);
+    }
+}
+
 int main(void)
 {
     test_real_splits();
@@ -395,6 +449,7 @@ int main(void)
     test_status_overlong();
     test_cb_error();
     test_large();
+    test_text_mode();
     if (fails == 0) {
         printf("test_json_stream: OK\n");
         return 0;

@@ -13,6 +13,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "provider_cfg.h"
 #include "http_err.h"
 
 #ifdef __cplusplus
@@ -21,18 +22,24 @@ extern "C" {
 
 typedef enum {
     SVC_PROVIDER_INKSCRIPTIO = 0,
-    // Roadmap: SVC_PROVIDER_OPENAI (sync response), SVC_PROVIDER_CUSTOM
+    SVC_PROVIDER_OPENAI,   // OpenAI-kompatibilni POST /v1/audio/transcriptions (sync)
+    // Roadmap: SVC_PROVIDER_CUSTOM
 } svc_provider_t;
 
 typedef struct {
     svc_provider_t provider;
     char base_url[128];   // bez koncoveho lomitka, napr. "https://ink.example.cz"
-    char token[96];       // Bearer token
-    char device_id[32];
+    char token[PROVIDER_TOKEN_MAX + 1];   // Bearer token
+    char device_id[32];   // blank = init uses "go-" and the end of the MAC address
     char language[8];     // "cs" / "en" ... (vychozi "cs"); ISO 639-1 pro Whisper
     char tags[96];        // CSV tagy do meta (vychozi = device_id); filtrovani na serveru
     bool notify_on_completion;   // server posle email po dokonceni (vychozi true)
     bool delete_after;           // server smaze audio po prepisu (vychozi false)
+    // --- jen provider openai ---
+    char model[64];              // default: provider_default_model()
+    int  transcribe_timeout_s;   // cekani na odpoved po odeslani tela (30-3600, vychozi 600)
+    bool allow_http;             // allow_insecure_http=yes: povoli http:// (LAN/VPN)
+    int  max_upload_mb;          // 0 = bez limitu; vetsi soubor se neposle (trvala chyba)
 } svc_inkscriptio_cfg_t;
 
 typedef enum {
@@ -53,15 +60,31 @@ esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg);
 // uspesneho init) - pro Plan 2/T3 invalidaci .job/.err pri zmene serveru.
 uint32_t svc_inkscriptio_server_fp(void);
 
-// Overeni konektivity + validity tokenu (GET /api/device/ping).
-esp_err_t svc_inkscriptio_ping(void);
+// Otisk jen serveru a klice (base_url|token): "je to porad tentyz ucet?".
+// Na rozdil od server_fp ho nezmeni jazyk ani device_id.
+uint32_t svc_inkscriptio_srv_fp(void);
+
+// Global setting from server.txt (opposite of delete_after). Applies only to
+// recordings made before types existed, see svc_types.
+bool svc_inkscriptio_keeps_audio(void);
+
+// Overeni konektivity + validity tokenu (GET /api/v1/me). ESP_OK jen pri 200.
+// err_class: kdyz != NULL, ulozi error-class volani; smi byt NULL.
+esp_err_t svc_inkscriptio_ping(svc_err_class_t *err_class);
 
 // Nahrani WAV z SD (multipart POST). Do job_id ulozi vraceny job_id.
-// extra_tag: kdyz != NULL a neprazdny, prida se navic do tags (napr. "ukol",
-// Task 8); smi byt NULL. err_class: kdyz != NULL, ulozi error-class posledniho
+// title: NULL/"" = "<device_id> <nahravka>", napr. "noter-01 rec_0074".
+// extra_tag: type of the recording, added to the global tags; may be NULL or "".
+// keep_audio: false = the server deletes the audio once the transcript is done
+// (a failed transcription leaves it there). The global setting is not used here.
+// err_class: kdyz != NULL, ulozi error-class posledniho
 // HTTP volani (sec 5.1); smi byt NULL kdyz volajici error-class nepotrebuje.
-esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
-                                 const char *extra_tag,
+// SVC_ERRC_DUPLICATE = server nahravku uz ma pod jinym klicem (nebo z doby pred
+// API v1) a jeji stav tomuto klici nevyda -> neopakovat, prepis je na webu.
+// recording_id: NULL/"" = nazev souboru bez pripony.
+esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *recording_id,
+                                 const char *title,
+                                 const char *extra_tag, bool keep_audio,
                                  char *job_id, size_t job_id_len,
                                  svc_err_class_t *err_class);
 
@@ -72,6 +95,24 @@ esp_err_t svc_inkscriptio_upload(const char *wav_path, const char *title,
 esp_err_t svc_inkscriptio_poll(const char *job_id, svc_transcribe_status_t *status,
                                const char *transcript_out_path,
                                svc_err_class_t *err_class);
+
+// Aktivni provider (INKSCRIPTIO, dokud neni init).
+svc_provider_t svc_inkscriptio_provider(void);
+
+// Synchronni prepis pres OpenAI-kompatibilni endpoint (jen provider OPENAI):
+// posle WAV jako multipart (model, language, response_format=json, file) a
+// odpoved {"text": "..."} ulozi atomicky do transcript_out_path. .txt vznikne
+// jen z uplne, platne 2xx odpovedi s retezcem "text" (i prazdnym).
+// body_sent_cb (smi byt NULL) se zavola prave jednou: po odeslani tela, nebo
+// pri chybe pred nim - volajici v nem vraci WiFi do usporneho rezimu.
+// Blokuje az transcribe_timeout_s. err_class: 4XX = trvale odmitnuti (vc.
+// souboru nad max_upload_mb), 5XX = chyba serveru / odpoved bez "text",
+// TRANSPORT/TLS = sit nebo neuplna odpoved, WRITE = lokalni zapis,
+// RATE_LIMITED = 429 (too many requests or no credit left): wait and try again.
+esp_err_t svc_inkscriptio_transcribe_sync(const char *wav_path,
+                                          const char *transcript_out_path,
+                                          void (*body_sent_cb)(void),
+                                          svc_err_class_t *err_class);
 
 #ifdef __cplusplus
 }

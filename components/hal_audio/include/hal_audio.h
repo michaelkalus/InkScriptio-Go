@@ -8,6 +8,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 #include "esp_err.h"
 
 #define HAL_AUDIO_SAMPLE_RATE  16000
@@ -29,6 +30,10 @@ esp_err_t hal_audio_init(void);
 // Precteni PCM z mikrofonu. Blokujici - naplni cely buffer.
 // out_read (volitelne) = pocet skutecne prectenych bajtu.
 esp_err_t hal_audio_read(void *buf, size_t bytes, size_t *out_read);
+
+// Kolikrat od startu prisel zvuk driv, nez ho nekdo precetl (blok 15 ms se ztratil).
+// Roste i mimo nahravani, vyznam ma jen rozdil behem cteni.
+uint32_t hal_audio_overflows(void);
 
 // Prehrani PCM na reproduktor.
 esp_err_t hal_audio_write(const void *buf, size_t bytes);

@@ -42,6 +42,22 @@ static void btn_trampoline(void *arg, void *usr)
     s_btn_cb(*(const hal_btn_t *)usr, ev, s_btn_ctx);
 }
 
+static void (*s_edge_cb)(void) = NULL;
+
+void hal_input_set_edge_cb(void (*cb)(void))
+{
+    s_edge_cb = cb;
+}
+
+static void edge_trampoline(void *arg, void *usr)
+{
+    (void)arg;
+    (void)usr;
+    if (s_edge_cb != NULL) {
+        s_edge_cb();
+    }
+}
+
 static esp_err_t make_button(int gpio, const hal_btn_t *id)
 {
     button_config_t btn_cfg = {0};
@@ -58,6 +74,8 @@ static esp_err_t make_button(int gpio, const hal_btn_t *id)
     iot_button_register_cb(h, BUTTON_SINGLE_CLICK,     NULL, btn_trampoline, (void *)id);
     iot_button_register_cb(h, BUTTON_DOUBLE_CLICK,     NULL, btn_trampoline, (void *)id);
     iot_button_register_cb(h, BUTTON_LONG_PRESS_START, NULL, btn_trampoline, (void *)id);
+    iot_button_register_cb(h, BUTTON_PRESS_DOWN,       NULL, edge_trampoline, NULL);
+    iot_button_register_cb(h, BUTTON_PRESS_UP,         NULL, edge_trampoline, NULL);
     return ESP_OK;
 }
 

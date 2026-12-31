@@ -101,18 +101,6 @@ float hal_power_battery_voltage(void)
     return (mv_est / 1000.0f) * BAT_DIVIDER_RATIO;
 }
 
-int hal_power_battery_percent(void)
-{
-    float v = hal_power_battery_voltage();
-    if (v <= 0.0f)   { return 0; }
-    if (v < 3.52f)   { return 1; }
-    if (v < 3.64f)   { return 20; }
-    if (v < 3.76f)   { return 40; }
-    if (v < 3.88f)   { return 60; }
-    if (v < 4.0f)    { return 80; }
-    return 100;
-}
-
 bool hal_power_is_charging(void)
 {
     return gpio_get_level(HAL_POWER_PIN_CHARGING) == 0;

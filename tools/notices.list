@@ -1,0 +1,28 @@
+# nazev|cesta[#od,do] - idf: = $IDF_PATH, repo: = koren repa,
+# gcc: = adresar prekladace.
+# Podle knihoven skutecne prilinkovanych v build/ai-noter-device.map; pri zmene
+# zavislosti nebo verze ESP-IDF projit znovu (hlavne rozsahy radku).
+ESP-IDF (Apache License 2.0)|idf:LICENSE
+Espressif Wi-Fi libraries|idf:components/esp_wifi/lib/LICENSE
+Espressif PHY libraries|idf:components/esp_phy/lib/LICENSE
+Espressif coexistence library|idf:components/esp_coex/lib/LICENSE
+FreeRTOS kernel|idf:components/freertos/FreeRTOS-Kernel/LICENSE.md
+lwIP|idf:components/lwip/lwip/COPYING
+Mbed TLS|idf:components/mbedtls/mbedtls/LICENSE
+wpa_supplicant|idf:components/wpa_supplicant/COPYING
+http_parser|idf:components/http_parser/LICENSE.txt
+cJSON|idf:components/json/cJSON/LICENSE
+newlib|idf:components/newlib/COPYING.NEWLIB
+FatFs|idf:components/fatfs/src/ff.c#1,20
+TLSF allocator|repo:tools/licenses/tlsf.txt
+Xtensa HAL and startup code (Cadence)|idf:components/xtensa/xtensa_context.S#1,29
+GCC runtime libraries|repo:tools/licenses/gcc-runtime.txt
+GCC Runtime Library Exception|gcc:share/licenses/gcc/COPYING.RUNTIME
+GNU General Public License version 3 (GCC runtime libraries)|gcc:share/licenses/gcc/COPYING3
+LVGL|repo:managed_components/lvgl__lvgl/LICENCE.txt
+Montserrat and Font Awesome fonts (LVGL built-in font)|repo:tools/licenses/lvgl-fonts.txt
+QR Code generator library (Project Nayuki)|repo:managed_components/lvgl__lvgl/src/extra/libs/qrcode/qrcodegen.c#1,24
+esp_lvgl_port|repo:managed_components/espressif__esp_lvgl_port/license.txt
+button|repo:managed_components/espressif__button/license.txt
+esp_codec_dev|repo:managed_components/espressif__esp_codec_dev/LICENSE
+IBM Plex fonts|repo:components/ui/fonts/LICENSE-IBM-Plex.txt
