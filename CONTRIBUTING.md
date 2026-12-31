@@ -6,8 +6,7 @@ code are all welcome.
 ## Before you start
 
 - **Security issues:** do not open a public issue. Follow the
-  [InkScriptio security policy](https://github.com/michaelkalus/InkScriptio/blob/main/SECURITY.md)
-  and mention InkScriptio Go.
+  [security policy](SECURITY.md).
 - **Bugs and ideas:** use the
   [InkScriptio issues](https://github.com/michaelkalus/InkScriptio/issues) and
   put "InkScriptio Go" in the title. Include the board model and the firmware
