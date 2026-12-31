@@ -294,7 +294,10 @@ static void read_limits(void)
     for (int i = 0; i < LIMIT_COUNT; i++) {
         s_limits[i] = dev_limit_get(i, cfg, n > 0 ? (size_t)n : 0);
     }
+    char v[DEVCFG_LINE_MAX + 4];
+    bool keep_clicks = n > 0 && devcfg_get(cfg, (size_t)n, "click_filter", v, sizeof(v)) && strcmp(v, "off") == 0;
     free(cfg);
+    svc_recorder_set_click_filter(!keep_clicks);
     svc_recorder_set_gain(s_limits[LIMIT_REC_GAIN]);
     ESP_LOGI(TAG, "nastaveni: zesileni %d dB, nahravka %d min, displej %d s / %d s, uspani %d min",
              s_limits[LIMIT_REC_GAIN],
@@ -889,6 +892,7 @@ void app_main(void)
         ESP_LOGE(TAG, "s_rec_lock alloc selhal");   // fail-safe: A-long/sleep gate nize NULL-testuje
     }
     xTaskCreate(sleep_task, "sleep", 4096, NULL, 4, &s_sleep_task);
+    hal_input_set_edge_cb(svc_recorder_button_edge);
     hal_input_buttons_init(on_button, NULL);
 
     // Napajeni / baterie

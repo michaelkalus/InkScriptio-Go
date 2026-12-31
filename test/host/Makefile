@@ -43,6 +43,7 @@ PCT_SRC = ../../components/svc_batlog/batt_pct.c test_batt_pct.c
 CARD_SRC = ../../components/hal_storage/card_watch.c test_card_watch.c
 MIC_SRC = ../../components/svc_recorder/mic_level.c test_mic_level.c
 RGAIN_SRC = ../../components/svc_recorder/rec_gain.c test_rec_gain.c
+CLICK_SRC = ../../components/svc_recorder/click_filter.c test_click_filter.c
 STORE_INC = -I../../components/svc_store/include
 STNAME_SRC = ../../components/svc_store/store_name.c test_store_name.c
 STINF_SRC = ../../components/svc_store/store_inf.c test_store_inf.c
@@ -60,7 +61,7 @@ I18N_INC = -I../../components/i18n -I../../components/i18n/include
 I18N_SRC = ../../components/i18n/i18n.c test_i18n.c
 LANG_SRC = ../../components/svc_lang/lang_policy.c ../../components/i18n/i18n.c test_lang_policy.c
 
-run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_auto_sleep test_dev_limits test_batlog_core test_wav_rescue test_batt_guard test_batt_pct test_card_watch test_store_name test_store_inf test_mic_level test_rec_gain test_devpass test_rec_lease test_del_policy test_rec_text test_rec_catalog test_http_range test_rec_ticket test_server_form test_types_cfg test_types_policy test_types_form test_i18n test_lang_policy
+run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_auto_sleep test_dev_limits test_batlog_core test_wav_rescue test_batt_guard test_batt_pct test_card_watch test_store_name test_store_inf test_mic_level test_rec_gain test_click_filter test_devpass test_rec_lease test_del_policy test_rec_text test_rec_catalog test_http_range test_rec_ticket test_server_form test_types_cfg test_types_policy test_types_form test_i18n test_lang_policy
 	./test_job_index
 	./test_job_sched
 	./test_job_seq
@@ -94,6 +95,7 @@ run: test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg 
 	./test_card_watch
 	./test_mic_level
 	./test_rec_gain
+	./test_click_filter
 	./test_store_name
 	./test_store_inf
 	./test_rec_lease
@@ -192,6 +194,9 @@ test_batt_pct: $(PCT_SRC)
 test_card_watch: $(CARD_SRC)
 	$(CC) $(CFLAGS) -I../../components/hal_storage/include -o $@ $(CARD_SRC)
 
+test_click_filter: $(CLICK_SRC)
+	$(CC) $(CFLAGS) -I../../components/svc_recorder/include -o $@ $(CLICK_SRC) -lm
+
 test_rec_gain: $(RGAIN_SRC)
 	$(CC) $(CFLAGS) -I../../components/svc_recorder/include -o $@ $(RGAIN_SRC) -lm
 
@@ -241,4 +246,4 @@ test_lang_policy: $(LANG_SRC)
 	$(CC) $(CFLAGS) $(I18N_INC) -I../../components/svc_lang/include -o $@ $(LANG_SRC)
 
 clean:
-	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_auto_sleep test_dev_limits test_batlog_core test_wav_rescue test_batt_guard test_batt_pct test_card_watch test_store_name test_store_inf test_mic_level test_rec_gain test_devpass test_rec_lease test_del_policy test_rec_text test_rec_catalog test_http_range test_rec_ticket test_server_form test_types_cfg test_types_policy test_types_form test_i18n test_lang_policy
+	rm -f test_job_index test_job_sched test_job_seq test_http_err test_tasksync_cfg test_err_state test_job_view test_json_stream test_browse_util test_browse_nav test_browse_hold test_portal_html test_devcfg test_formenc test_fs_replace test_provider_cfg test_resp_field test_job_policy test_rec_screen test_auto_sleep test_dev_limits test_batlog_core test_wav_rescue test_batt_guard test_batt_pct test_card_watch test_store_name test_store_inf test_mic_level test_rec_gain test_click_filter test_devpass test_rec_lease test_del_policy test_rec_text test_rec_catalog test_http_range test_rec_ticket test_server_form test_types_cfg test_types_policy test_types_form test_i18n test_lang_policy
