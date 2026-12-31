@@ -15,6 +15,10 @@ extern "C" {
 // Zaruka: fill-3 <= vysledek <= fill; pro fill >= 4 je vysledek > 0.
 int browse_utf8_trim(const char *buf, int fill);
 
+// How many bytes at the start of buf belong to a character that began before it
+// (0-3 continuation bytes). For a page that starts at an arbitrary offset.
+int browse_utf8_skip(const char *buf, int len);
+
 // Datum polozky seznamu "MM-DD" (UTC - zarizeni nema TZ). t pred 2020-01-01
 // (nesynchronizovane hodiny, FATFS default 1980, stat fail = 0) -> "--".
 void browse_fmt_date(time_t t, char *out, size_t cap);

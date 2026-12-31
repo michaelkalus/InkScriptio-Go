@@ -72,6 +72,7 @@ static SemaphoreHandle_t   s_ack_sem;       // binarni, browse -> sleep_task
 static browse_hold_t       s_hold;
 static volatile bool       s_browsing;
 static volatile bool       s_info;
+static bool                s_left_handed = true;   // set before the task starts
 
 // Jen mode_tasks task
 static rec_type_t      s_type;             // whose recordings the list shows
@@ -216,17 +217,20 @@ static ex_res_t act_list(nav_state_t *c, bool reload)
 }
 
 // Sestav+zobraz stranku od `from` do kandidata d (commit do s_det dela volajici).
-static ex_res_t load_page(detail_state_t *d, size_t from)
+// until > 0: going back - the page ends exactly at `until` and is shown from its bottom.
+static ex_res_t load_page(detail_state_t *d, size_t from, size_t until)
 {
+    int  want = (until > from) ? (int)(until - from) : (int)sizeof(s_page) - 1;
+    int  skip = 0;
     int  fill = 0;
     int  retries = 0;
     bool eof = false;
-    while (fill < (int)sizeof(s_page) - 1) {
+    while (fill < want) {
         if (should_stop()) {
             return EX_STOP;
         }
         // read_txt_chunk cte max cap-1 B (cap vcetne NUL); cap >= 2 vzdy
-        size_t cap = sizeof(s_page) - (size_t)fill;
+        size_t cap = (size_t)(want - fill) + 1;
         if (cap > CHUNK + 1) {
             cap = CHUNK + 1;
         }
@@ -236,6 +240,8 @@ static ex_res_t load_page(detail_state_t *d, size_t from)
         }
         if (n < 0) {
             RENDER_TRY(ui_browse_detail_show_msg(d->title, d->state, _("[read error]")));
+            d->offset = from;   // up then goes back to the page before
+            d->page_len = 0;
             d->at_end = true;
             return EX_OK;
         }
@@ -270,10 +276,13 @@ static ex_res_t load_page(detail_state_t *d, size_t from)
         }
     }
     s_page[fill] = '\0';
+    if (until > 0 && from > 0) {
+        skip = browse_utf8_skip(s_page, fill);   // starts at an arbitrary byte
+    }
     bool busy = !svc_jobs_is_idle();
-    RENDER_TRY(ui_browse_detail_show_page(d->title, d->state, busy, s_page));
-    d->offset = from;
-    d->page_len = fill;
+    RENDER_TRY(ui_browse_detail_show_page(d->title, d->state, busy, s_page + skip, until > 0));
+    d->offset = from + (size_t)skip;
+    d->page_len = fill - skip;
     d->at_end = eof;
     return EX_OK;
 }
@@ -292,7 +301,7 @@ static ex_res_t act_open_detail(nav_state_t *c)
     d.state = map_state(it->state);
     ex_res_t r;
     if (d.state == UI_ITEM_DONE) {
-        r = load_page(&d, 0);
+        r = load_page(&d, 0, 0);
     } else {
         // .txt neni -> nestreamovat, jen stavova hlaska
         const char *msg = (d.state == UI_ITEM_ERROR)  ? _("Transcription failed")
@@ -328,7 +337,31 @@ static ex_res_t act_detail_down(void)
         return EX_OK;
     }
     detail_state_t d = s_det;
-    ex_res_t r = load_page(&d, s_det.offset + (size_t)s_det.page_len);
+    ex_res_t r = load_page(&d, s_det.offset + (size_t)s_det.page_len, 0);
+    if (r == EX_OK) {
+        s_det = d;
+    }
+    return r;
+}
+
+static ex_res_t act_detail_up(void)
+{
+    if (should_stop()) {
+        return EX_STOP;
+    }
+    ui_scroll_res_t sr = ui_browse_detail_scroll_up();
+    if (sr == UI_SCROLL_MOVED) {
+        return EX_OK;
+    }
+    if (sr == UI_SCROLL_LOCK_FAIL) {
+        return EX_FAIL;
+    }
+    if (s_det.offset == 0) {
+        return EX_OK;   // start of the transcript
+    }
+    const size_t max = sizeof(s_page) - 1;
+    detail_state_t d = s_det;
+    ex_res_t r = load_page(&d, s_det.offset > max ? s_det.offset - max : 0, s_det.offset);
     if (r == EX_OK) {
         s_det = d;
     }
@@ -356,7 +389,7 @@ static void info_build_portal(info_view_t *v)
     switch (pi.mode) {
     case SVC_WIFI_PORTAL_SETUP:
         snprintf(v->text, sizeof(v->text),
-                 _("Wi-Fi setup mode\n\nNetwork: %s\nPassword: %s\n\nThen open\nhttp://%s\n\n+/KEY: QR codes"),
+                 _("Wi-Fi setup mode\n\nNetwork: %s\nPassword: %s\n\nThen open\nhttp://%s\n\nBottom button: QR codes"),
                  SVC_WIFI_AP_SSID, pi.pass, pi.ip);
         // 1) pripojeni k siti: standardni zapis pro fotoaparat telefonu. Nazev
         //    site ani heslo zarizeni neobsahuji znaky k escapovani ( \ ; , : " ).
@@ -373,10 +406,10 @@ static void info_build_portal(info_view_t *v)
     case SVC_WIFI_PORTAL_RUNNING:
         if (pi.custom) {
             snprintf(v->text, sizeof(v->text),
-                     _("http://%s\n\nName: admin\nPassword: your own\n(set in the portal\nor in device.txt)\n\n+/KEY: QR code"), pi.ip);
+                     _("http://%s\n\nName: admin\nPassword: your own\n(set in the portal\nor in device.txt)\n\nBottom button: QR code"), pi.ip);
         } else {
             snprintf(v->text, sizeof(v->text),
-                     _("http://%s\n\nName: admin\nPassword: %s\n\n+/KEY: QR code"), pi.ip, pi.pass);
+                     _("http://%s\n\nName: admin\nPassword: %s\n\nBottom button: QR code"), pi.ip, pi.pass);
         }
         // Jen adresa: heslo v odkazu by zustalo v historii prohlizece.
         snprintf(v->qr[0], sizeof(v->qr[0]), "http://%s/", pi.ip);
@@ -413,12 +446,6 @@ static void info_build(info_view_t *v, int menu_sel)
              esp_app_get_description()->version);
 }
 
-// Stranka, ktera se opravdu ukaze: za poslednim QR kodem je zase text (0).
-static int info_page_fix(const info_view_t *v, int page)
-{
-    return (page >= 1 && page <= v->qr_n) ? page : 0;
-}
-
 // What the display should show, to notice a change: title and data of the QR code, or the text.
 static void info_key(const info_view_t *v, int page, char *key, size_t cap)
 {
@@ -429,7 +456,7 @@ static void info_key(const info_view_t *v, int page, char *key, size_t cap)
     }
 }
 
-// Jeden pokus o vykresleni stranky (page uz po info_page_fix). Kdyz kod nejde
+// Jeden pokus o vykresleni stranky (page uz po browse_info_page). Kdyz kod nejde
 // zobrazit (pamet LVGL), ukaze text. false = jen timeout zamku.
 static bool info_render(const info_view_t *v, int page)
 {
@@ -449,7 +476,7 @@ static ex_res_t act_show_info(nav_state_t *c)
 {
     static info_view_t v;   // jen browse task; mimo stack
     info_build(&v, c->menu_sel);
-    int page = info_page_fix(&v, c->info_page);
+    int page = browse_info_page(c->info_page, v.qr_n);
     RENDER_TRY(info_render(&v, page));
     c->info_page = page;    // kandidat se commitne s opravdu zobrazenou strankou
     info_key(&v, page, s_info_shown, sizeof(s_info_shown));
@@ -485,6 +512,8 @@ static ex_res_t execute(nav_state_t *c, nav_action_t act)
         return act_open_detail(c);
     case NAV_ACT_DETAIL_DOWN:
         return act_detail_down();
+    case NAV_ACT_DETAIL_UP:
+        return act_detail_up();
     case NAV_ACT_SHOW_INFO:
         return act_show_info(c);
     }
@@ -525,8 +554,8 @@ static bool map_btn(const btn_msg_t *m, nav_input_t *in)
         *in = NAV_IN_A_CLICK;
         return true;
     }
-    if (m->evt == HAL_BTN_EVT_CLICK && m->btn == HAL_BTN_B) {
-        *in = NAV_IN_B_CLICK;
+    if (m->evt == HAL_BTN_EVT_CLICK && (m->btn == HAL_BTN_B || m->btn == HAL_BTN_BOOT)) {
+        *in = browse_side_input(m->btn == HAL_BTN_B, s_left_handed);
         return true;
     }
     if (m->evt == HAL_BTN_EVT_DOUBLE && m->btn == HAL_BTN_A) {
@@ -598,7 +627,7 @@ static void task_main(void *arg)
             static char key[sizeof(s_info_shown)];
             info_build(&v, s_nav.menu_sel);
             // stav se mohl zmenit tak, ze zobrazena stranka s QR uz neexistuje
-            int page = info_page_fix(&v, s_nav.info_page);
+            int page = browse_info_page(s_nav.info_page, v.qr_n);
             info_key(&v, page, key, sizeof(key));
             if (strcmp(key, s_info_shown) != 0 && info_render(&v, page)) {
                 s_nav.info_page = page;
@@ -610,8 +639,9 @@ static void task_main(void *arg)
 
 // ---------------- verejne API ----------------
 
-esp_err_t mode_tasks_init(void)
+esp_err_t mode_tasks_init(bool left_handed)
 {
+    s_left_handed = left_handed;
     s_type = svc_types_current();
     memset(&s_nav, 0, sizeof(s_nav));   // NAV_HOME
     s_q = xQueueCreate(QUEUE_DEPTH, sizeof(btn_msg_t));

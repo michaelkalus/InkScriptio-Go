@@ -200,23 +200,24 @@ static void on_button(hal_btn_t btn, hal_btn_evt_t evt, void *ctx)
         }
         return;
     }
-    // Dlouhy stisk B = deep sleep. Callback se hned vraci (spec v3 sec.11).
+    // Both side buttons (+/KEY and BOOT) do the same, only the direction differs.
+    const bool side = (btn == HAL_BTN_B || btn == HAL_BTN_BOOT);
+    // Dlouhy stisk krajniho tlacitka = deep sleep. Callback se hned vraci (spec v3 sec.11).
     // ROZHODNUTI (vcetne "nahrava se?") dela sleep_task pod s_rec_lock - tady
     // ZADNE cteni s_recording (bylo by nezamcene), jen notifikace.
-    if (btn == HAL_BTN_B && evt == HAL_BTN_EVT_LONG) {
+    if (side && evt == HAL_BTN_EVT_LONG) {
         if (s_sleep_task != NULL) {
             xTaskNotifyGive(s_sleep_task);
         }
         return;
     }
-    // Double click B = next recording type.
-    if (btn == HAL_BTN_B && evt == HAL_BTN_EVT_DOUBLE) {
+    // Double click on a side button = next recording type.
+    if (side && evt == HAL_BTN_EVT_DOUBLE) {
         next_type();
         return;
     }
-    // A-click, B-click, A-double -> browse navigace (jen zaradi do fronty, T5b).
-    if ((evt == HAL_BTN_EVT_CLICK && (btn == HAL_BTN_A || btn == HAL_BTN_B)) ||
-        (evt == HAL_BTN_EVT_DOUBLE && btn == HAL_BTN_A)) {
+    // The remaining clicks and A-double -> browse navigace (jen zaradi do fronty, T5b).
+    if (evt == HAL_BTN_EVT_CLICK || (evt == HAL_BTN_EVT_DOUBLE && btn == HAL_BTN_A)) {
         if (!mode_tasks_post(btn, evt)) {
             ESP_LOGW(TAG, "browse: event zahozen (fronta plna / task nebezi)");
         }
@@ -855,7 +856,8 @@ void app_main(void)
     }
 
     // LVGL UI s orientaci dle /sdcard/device.txt (vychozi levak)
-    bool ui_ok = (ui_init(read_orientation_left()) == ESP_OK);
+    const bool left_handed = read_orientation_left();
+    bool ui_ok = (ui_init(left_handed) == ESP_OK);
     if (!ui_ok) {
         ESP_LOGE(TAG, "ui_init failed");
     }
@@ -866,7 +868,7 @@ void app_main(void)
     }
     svc_batlog_init();
     // Browse UI (T5b) - po ui_init, pred tlacitky. Selhani = jen bez browse.
-    if (ui_ok && mode_tasks_init() != ESP_OK) {
+    if (ui_ok && mode_tasks_init(left_handed) != ESP_OK) {
         ESP_LOGE(TAG, "mode_tasks_init failed - browse vypnuto");
     }
 

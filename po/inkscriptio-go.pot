@@ -1034,7 +1034,7 @@ msgid ""
 "Then open\n"
 "http://%s\n"
 "\n"
-"+/KEY: QR codes"
+"Bottom button: QR codes"
 msgstr ""
 
 #: components/svc_wifi/svc_wifi.c
@@ -1075,7 +1075,7 @@ msgid ""
 "Name: admin\n"
 "Password: %s\n"
 "\n"
-"+/KEY: QR code"
+"Bottom button: QR code"
 msgstr ""
 
 #: components/mode_tasks/mode_tasks.c
@@ -1088,7 +1088,7 @@ msgid ""
 "(set in the portal\n"
 "or in device.txt)\n"
 "\n"
-"+/KEY: QR code"
+"Bottom button: QR code"
 msgstr ""
 
 #: components/svc_portal/svc_portal.c

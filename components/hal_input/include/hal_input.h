@@ -2,8 +2,10 @@
 //
 // Tlacitka (overeno z Waveshare BSP):
 //   PWR  = GPIO5  -> HAL_BTN_A (hlavni akce / stop)
-//   PLUS = GPIO4  -> HAL_BTN_B (navigace / prepnuti rezimu)
-//   BOOT = GPIO0  -> HAL_BTN_BOOT (jen pro flash, v UI nepouzivat)
+//   PLUS = GPIO4  -> HAL_BTN_B (side button: up/down, type, sleep)
+//   BOOT = GPIO0  -> HAL_BTN_BOOT (the other side button, same functions as PLUS)
+//   PWR is in the middle. Holding BOOT during power-on or reset starts the ROM
+//   download mode, at run time it is an ordinary button.
 // IMU: QMI8658 na sdilene I2C (0x6B) - vyzaduje inicializovanou hal_i2c.
 #pragma once
 

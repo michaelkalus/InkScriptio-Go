@@ -130,18 +130,27 @@ zvuku. Pro delší nahrávky zvyšte na serveru `API_MAX_UPLOAD_MB`.
 
 ## Ovládání
 
-| Akce | Tlačítko |
+**PWR** je vždy uprostřed. Krajní tlačítka fungují podle polohy: horní posouvá
+nahoru, dolní dolů. Když displej otočíte (portál → nastavení → orientace
+displeje), směry se otočí s ním.
+
+| Tlačítka vlevo (výchozí) | Tlačítka vpravo |
 |---|---|
-| Spustit / ukončit nahrávání | podržet **PWR** |
-| Otevřít menu, vybrat, zpět z detailu | stisknout **PWR** |
-| Domů | dvakrát stisknout **PWR** |
-| Další položka nebo stránka | stisknout **+/KEY** |
-| Přepnout typ nahrávky | dvakrát stisknout **+/KEY** |
-| Uspat | podržet **+/KEY** |
-| Probudit | stisknout **PWR** |
+| <img src=".github/assets/buttons-left.webp" alt="Tlačítka vlevo, shora: +/KEY nahoru, PWR, BOOT dolů" width="400"> | <img src=".github/assets/buttons-right.webp" alt="Tlačítka vpravo, shora: BOOT nahoru, PWR, +/KEY dolů" width="400"> |
+
+| Tlačítko | Krátký stisk | Dvojklik | Podržení |
+|---|---|---|---|
+| **Horní** | Nahoru: předchozí položka nebo stránka | Další typ nahrávky | Uspání |
+| **PWR** (prostřední) | Domovská obrazovka: otevře menu. Menu a seznam: vybere. Přepis, Portál a Info: zpět | Odkudkoli na domovskou obrazovku | Spustí nebo ukončí nahrávání |
+| **Dolní** | Dolů: další položka nebo stránka | Další typ nahrávky | Uspání |
+
+Dvojklik přepíná typ i v menu a v seznamu; seznam pak ukáže nahrávky nového typu
+od začátku. Když se chcete posunout o víc položek, dělejte mezi stisky krátkou
+pauzu. **PWR** také probouzí zařízení z uspání.
 
 Když je displej zhasnutý, první krátký stisk ho jen rozsvítí. Podržení **PWR**
-spustí nebo ukončí nahrávání i potmě.
+spustí nebo ukončí nahrávání i potmě. **BOOT** nedržte při připojování kabelu ani
+při restartu, zařízení by čekalo na nahrání firmwaru.
 
 ## Soukromí a tok dat
 

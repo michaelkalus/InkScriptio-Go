@@ -13,9 +13,10 @@ extern "C" {
 #endif
 
 // Po svc_types_boot a ui_init, pred hal_input_buttons_init.
-esp_err_t mode_tasks_init(void);
+// left_handed = display orientation, it decides which side button is up and which down.
+esp_err_t mode_tasks_init(bool left_handed);
 
-// Z on_button (button task kontext): jen zaradi A/B-click, A-double do fronty
+// Z on_button (button task kontext): jen zaradi kliky a A-double do fronty
 // a notifikuje task. false = fronta plna / task nebezi (event zahozen).
 bool mode_tasks_post(hal_btn_t btn, hal_btn_evt_t evt);
 

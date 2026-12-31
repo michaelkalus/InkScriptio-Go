@@ -125,18 +125,27 @@ of audio. For longer recordings raise `API_MAX_UPLOAD_MB` on the server.
 
 ## Controls
 
-| Action | Button |
+**PWR** is always in the middle. The two side buttons go up and down by their
+position: the top one up, the bottom one down. When you turn the display over
+(portal → settings → display orientation), the directions turn with it.
+
+| Buttons on the left (default) | Buttons on the right |
 |---|---|
-| Start / stop recording | hold **PWR** |
-| Open the menu, select, go back from detail | press **PWR** |
-| Home | double-press **PWR** |
-| Next item or page | press **+/KEY** |
-| Switch the recording type | double-press **+/KEY** |
-| Sleep | hold **+/KEY** |
-| Wake up | press **PWR** |
+| <img src=".github/assets/buttons-left.webp" alt="Buttons on the left, from the top: +/KEY up, PWR, BOOT down" width="400"> | <img src=".github/assets/buttons-right.webp" alt="Buttons on the right, from the top: BOOT up, PWR, +/KEY down" width="400"> |
+
+| Button | Press | Double-press | Hold |
+|---|---|---|---|
+| **Top** | Up: previous item or page | Next recording type | Sleep |
+| **PWR** (middle) | Home screen: open the menu. Menu and list: select. Transcript, Portal and Info: go back | Home screen from anywhere | Start or stop recording |
+| **Bottom** | Down: next item or page | Next recording type | Sleep |
+
+A double-press switches the type in the menu and in the list too; the list then
+shows the recordings of the new type from the start. To move by several items,
+leave a short pause between the presses. **PWR** also wakes the device from sleep.
 
 When the display is off, the first short press only turns it on. Holding **PWR**
-starts or stops recording even in the dark.
+starts or stops recording even in the dark. Do not hold **BOOT** while plugging
+in the cable or restarting: the device would wait for firmware to be loaded.
 
 ## Privacy and data flow
 
