@@ -133,16 +133,15 @@ position: the top one up, the bottom one down. When you turn the display over
 |---|---|
 | <img src=".github/assets/buttons-left.webp" alt="Buttons on the left, from the top: +/KEY up, PWR, BOOT down" width="400"> | <img src=".github/assets/buttons-right.webp" alt="Buttons on the right, from the top: BOOT up, PWR, +/KEY down" width="400"> |
 
-| Action | Button |
-|---|---|
-| Start / stop recording | hold **PWR** |
-| Open the menu, select, go back from detail | press **PWR** |
-| Home | double-press **PWR** |
-| Previous item or page | press the **top** button |
-| Next item or page | press the **bottom** button |
-| Switch the recording type | double-press the **top** or **bottom** button |
-| Sleep | hold the **top** or **bottom** button |
-| Wake up | press **PWR** |
+| Button | Press | Double-press | Hold |
+|---|---|---|---|
+| **Top** | Up: previous item or page | Next recording type | Sleep |
+| **PWR** (middle) | Home screen: open the menu. Menu and list: select. Transcript, Portal and Info: go back | Home screen from anywhere | Start or stop recording |
+| **Bottom** | Down: next item or page | Next recording type | Sleep |
+
+A double-press switches the type in the menu and in the list too; the list then
+shows the recordings of the new type from the start. To move by several items,
+leave a short pause between the presses. **PWR** also wakes the device from sleep.
 
 When the display is off, the first short press only turns it on. Holding **PWR**
 starts or stops recording even in the dark. Do not hold **BOOT** while plugging

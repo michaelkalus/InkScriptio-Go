@@ -138,16 +138,15 @@ displeje), směry se otočí s ním.
 |---|---|
 | <img src=".github/assets/buttons-left.webp" alt="Tlačítka vlevo, shora: +/KEY nahoru, PWR, BOOT dolů" width="400"> | <img src=".github/assets/buttons-right.webp" alt="Tlačítka vpravo, shora: BOOT nahoru, PWR, +/KEY dolů" width="400"> |
 
-| Akce | Tlačítko |
-|---|---|
-| Spustit / ukončit nahrávání | podržet **PWR** |
-| Otevřít menu, vybrat, zpět z detailu | stisknout **PWR** |
-| Domů | dvakrát stisknout **PWR** |
-| Předchozí položka nebo stránka | stisknout **horní** tlačítko |
-| Další položka nebo stránka | stisknout **dolní** tlačítko |
-| Přepnout typ nahrávky | dvakrát stisknout **horní** nebo **dolní** tlačítko |
-| Uspat | podržet **horní** nebo **dolní** tlačítko |
-| Probudit | stisknout **PWR** |
+| Tlačítko | Krátký stisk | Dvojklik | Podržení |
+|---|---|---|---|
+| **Horní** | Nahoru: předchozí položka nebo stránka | Další typ nahrávky | Uspání |
+| **PWR** (prostřední) | Domovská obrazovka: otevře menu. Menu a seznam: vybere. Přepis, Portál a Info: zpět | Odkudkoli na domovskou obrazovku | Spustí nebo ukončí nahrávání |
+| **Dolní** | Dolů: další položka nebo stránka | Další typ nahrávky | Uspání |
+
+Dvojklik přepíná typ i v menu a v seznamu; seznam pak ukáže nahrávky nového typu
+od začátku. Když se chcete posunout o víc položek, dělejte mezi stisky krátkou
+pauzu. **PWR** také probouzí zařízení z uspání.
 
 Když je displej zhasnutý, první krátký stisk ho jen rozsvítí. Podržení **PWR**
 spustí nebo ukončí nahrávání i potmě. **BOOT** nedržte při připojování kabelu ani
