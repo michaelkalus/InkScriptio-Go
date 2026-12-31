@@ -49,6 +49,7 @@ CLAUDE.md
 /test/host/test_card_watch
 /test/host/test_mic_level
 /test/host/test_rec_gain
+/test/host/test_click_filter
 /test/host/test_store_name
 /test/host/test_store_inf
 /test/host/test_devpass

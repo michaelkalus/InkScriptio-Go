@@ -3,6 +3,7 @@
 #include "wav_format.h"
 #include "mic_level.h"
 #include "rec_gain.h"
+#include "click_filter.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -14,6 +15,7 @@
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 static const char *TAG = "svc_recorder";
 
@@ -36,6 +38,17 @@ static volatile uint32_t s_dropped = 0;         // B, ktere se nevesly do buffer
 static int s_gain_db = 0;
 static rec_gain_t s_gain;
 static volatile uint32_t s_overflow = 0;        // kolikrat se cteni zvuku opozdilo
+
+// Button clicks: the edges wait here for the task that writes the file.
+static bool s_click_on = true;                  // setting
+static bool s_click_run = false;                // the current recording uses the filter
+static int16_t *s_click_mem = NULL;             // PSRAM
+static click_filter_t s_click;
+static portMUX_TYPE s_edge_mux = portMUX_INITIALIZER_UNLOCKED;
+static uint32_t s_edge[CLICK_EVENTS];           // positions in samples
+static int s_edge_n = 0;
+static uint32_t s_cap_pos = 0;                  // samples put into the ring
+static int64_t s_cap_us = 0;                    // when the last of them arrived
 
 static FILE *s_f = NULL;
 // Pevny buffer: nahravka nesmi zaviset na tom, kolik je zrovna volne pameti
@@ -68,6 +81,10 @@ static void capture_task(void *arg)
                 s_dropped += sizeof(buf);
             } else {
                 xStreamBufferSend(s_ring, buf, sizeof(buf), 0);
+                portENTER_CRITICAL(&s_edge_mux);
+                s_cap_pos += sizeof(buf) / sizeof(int16_t);
+                s_cap_us = esp_timer_get_time();
+                portEXIT_CRITICAL(&s_edge_mux);
             }
         }
         s_overflow = hal_audio_overflows() - ovf;
@@ -83,6 +100,9 @@ static esp_err_t capture_init(void)
             return ESP_ERR_NO_MEM;
         }
         s_ring = xStreamBufferCreateStatic(RING_BYTES + 1, REC_CHUNK, mem, &s_ring_ctl);
+    }
+    if (s_click_mem == NULL) {          // without it clicks just stay in the recording
+        s_click_mem = heap_caps_malloc(CLICK_MEM * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     }
     if (s_cap_idle == NULL) {
         s_cap_idle = xSemaphoreCreateBinary();
@@ -159,6 +179,15 @@ esp_err_t svc_recorder_start(const char *path)
         return ESP_ERR_INVALID_STATE;
     }
     xStreamBufferReset(s_ring);
+    s_click_run = s_click_on && s_click_mem != NULL;
+    if (s_click_run) {
+        click_filter_init(&s_click, s_click_mem);
+    }
+    portENTER_CRITICAL(&s_edge_mux);
+    s_edge_n = 0;
+    s_cap_pos = 0;
+    s_cap_us = esp_timer_get_time();
+    portEXIT_CRITICAL(&s_edge_mux);
     s_cap_err = false;
     s_dropped = 0;
     s_cap_run = true;
@@ -173,7 +202,24 @@ void svc_recorder_set_gain(int db)
     s_gain_db = db;
 }
 
-static esp_err_t write_pcm(size_t got)
+void svc_recorder_set_click_filter(bool on)
+{
+    s_click_on = on;
+}
+
+void svc_recorder_button_edge(void)
+{
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_edge_mux);
+    if (s_cap_run && s_edge_n < CLICK_EVENTS) {
+        int64_t ms = (now - s_cap_us) / 1000;
+        ms = ms > 100 ? 100 : ms;       // capture is stuck, do not guess further
+        s_edge[s_edge_n++] = s_cap_pos + (uint32_t)ms * CLICK_RATE;
+    }
+    portEXIT_CRITICAL(&s_edge_mux);
+}
+
+static esp_err_t write_block(size_t got)
 {
     rec_gain_apply(&s_gain, (int16_t *)s_buf, got / sizeof(int16_t));
     if (fwrite(s_buf, 1, got, s_f) != got) {
@@ -182,6 +228,38 @@ static esp_err_t write_pcm(size_t got)
     }
     s_written += got;
     return ESP_OK;
+}
+
+// Writes the finished samples of the click filter. s_buf is the only buffer the
+// card driver may get, so the samples go back through it.
+static esp_err_t write_finished(bool flush)
+{
+    size_t n;
+    while ((n = click_filter_pop(&s_click, (int16_t *)s_buf, REC_CHUNK / sizeof(int16_t), flush)) > 0) {
+        if (write_block(n * sizeof(int16_t)) != ESP_OK) {
+            return ESP_FAIL;
+        }
+    }
+    return ESP_OK;
+}
+
+// Takes 'got' bytes from s_buf and overwrites it.
+static esp_err_t write_pcm(size_t got)
+{
+    if (!s_click_run) {
+        return write_block(got);
+    }
+    uint32_t edge[CLICK_EVENTS];
+    portENTER_CRITICAL(&s_edge_mux);
+    int n = s_edge_n;
+    memcpy(edge, s_edge, sizeof(edge));
+    s_edge_n = 0;
+    portEXIT_CRITICAL(&s_edge_mux);
+    click_filter_push(&s_click, (const int16_t *)s_buf, got / sizeof(int16_t));
+    for (int i = 0; i < n; i++) {
+        click_filter_event(&s_click, edge[i]);
+    }
+    return write_finished(false);
 }
 
 esp_err_t svc_recorder_write(void)
@@ -238,6 +316,11 @@ esp_err_t svc_recorder_stop(void)
         if (write_pcm(got) != ESP_OK) {
             break;
         }
+    }
+    if (s_click_run) {
+        write_pcm(0);                   // edges reported since the last block
+        write_finished(true);           // the last 0.3 s kept back
+        ESP_LOGI(TAG, "button clicks lowered: %d", s_click.lowered);
     }
     if (s_overflow > 0) {
         ESP_LOGW(TAG, "cteni zvuku nestihalo, vypadku: %u", (unsigned)s_overflow);

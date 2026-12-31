@@ -116,6 +116,9 @@ transcription server. No firmware has been released yet, so for now
 
 To use another server with an OpenAI-compatible API, choose it on the same page.
 It has been tested with [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+For OpenAI itself enter `https://api.openai.com` and an
+[OpenAI API key](https://platform.openai.com/api-keys). OpenAI accepts files up to
+25 MB, which is about 13 minutes of audio.
 
 InkScriptio accepts uploads up to 200 MB by default, which is about 1 h 49 min
 of audio. For longer recordings raise `API_MAX_UPLOAD_MB` on the server.

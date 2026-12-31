@@ -104,15 +104,23 @@ esp_err_t svc_jobs_init(void)
     // jestli je server nakonfigurovan (nize muze funkce skoncit predcasne).
     (void)svc_jobs_install_id();
 
-    svc_inkscriptio_cfg_t cfg;
-    if (svc_inkscriptio_load_cfg(&cfg) != ESP_OK) {
+    // On the heap: the main task has a small stack.
+    svc_inkscriptio_cfg_t *cfg = calloc(1, sizeof(*cfg));
+    if (cfg == NULL) {
+        s_ready = false;
+        return ESP_ERR_NO_MEM;
+    }
+    if (svc_inkscriptio_load_cfg(cfg) != ESP_OK) {
         ESP_LOGW(TAG, "no /sdcard/server.txt - upload/prepis vypnut");
+        free(cfg);
         s_ready = false;
         return ESP_ERR_NOT_FOUND;
     }
     // No default type tag here: every recording brings its own (svc_types), and
     // the global tags= from server.txt are added to all of them.
-    if (svc_inkscriptio_init(&cfg) != ESP_OK) {
+    esp_err_t r = svc_inkscriptio_init(cfg);
+    free(cfg);
+    if (r != ESP_OK) {
         s_ready = false;
         return ESP_FAIL;
     }
@@ -891,13 +899,21 @@ static bool step_one(const char *name)
             unlink(jobp);   // id se stejnym fp u sync providera nedava smysl
             attempts = 0;
         }
-        // Sync provider nema hold -> stary .err pryc hned (jako pred API v1).
-        clear_stale_err(name, errp);
         ui_set_activity(_("TRANSCRIBING"), UI_ACT_WAIT);   // i18n: max=22
         svc_wifi_set_high_throughput(true);
         esp_err_t r = svc_inkscriptio_transcribe_sync(wav, txtp, sync_body_sent, &ec);
         int64_t done = now_us();   // odklad se pocita od konce (cekani je dlouhe)
+        // 429 (too many requests, or no credit left at OpenAI) passes with time:
+        // the queue waits, the attempt does not count and the card stays as it is.
+        if (r != ESP_OK &&
+            job_failure_action(ec, true, attempts + 1, JOB_ATTEMPT_CAP) == JOB_ACT_HOLD) {
+            net_hold_fail(&s_hold, ec, true, done);
+            hold_item(name, true);
+            return true;
+        }
+        clear_stale_err(name, errp);
         if (r == ESP_OK && svc_store_state(txtp) != STORE_ABSENT) {
+            net_hold_ok(&s_hold, true);
             note_via(name, "openai");
             unlink(jobp);
             drop_due(name);
