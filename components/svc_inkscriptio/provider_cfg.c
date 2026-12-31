@@ -2,6 +2,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 bool provider_kind_parse(const char *s, provider_kind_t *out)
 {
@@ -117,6 +118,29 @@ bool provider_url_valid(const char *url, bool allow_http)
     return true;
 }
 
+const char *provider_default_model(const char *url)
+{
+    static const char host[] = "api.openai.com";
+    const size_t hl = sizeof(host) - 1;
+    if (url != NULL) {
+        bool is_http = false;
+        const char *h = url + scheme_len(url, &is_http);
+        if (strncasecmp(h, host, hl) == 0 &&
+            (h[hl] == '\0' || h[hl] == '/' || h[hl] == ':')) {
+            return "gpt-transcribe";
+        }
+    }
+    return "whisper-1";
+}
+
+// gpt-transcribe and its dated versions take a list of languages.
+static bool model_takes_languages(const char *model)
+{
+    static const char name[] = "gpt-transcribe";
+    const size_t l = sizeof(name) - 1;
+    return strncmp(model, name, l) == 0 && (model[l] == '\0' || model[l] == '-');
+}
+
 int provider_endpoint(const char *url, char *out, size_t cap)
 {
     if (out == NULL || cap == 0 || !provider_url_valid(url, true)) {
@@ -149,8 +173,8 @@ int provider_multipart_head(const char *boundary, const char *model, const char 
         "--%s\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n%s\r\n", boundary, model);
     if (n > 0 && (size_t)n < cap && language[0] != '\0') {
         n += snprintf(out + n, cap - (size_t)n,
-            "--%s\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n%s\r\n",
-            boundary, language);
+            "--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n",
+            boundary, model_takes_languages(model) ? "languages[]" : "language", language);
     }
     if (n > 0 && (size_t)n < cap) {
         n += snprintf(out + n, cap - (size_t)n,

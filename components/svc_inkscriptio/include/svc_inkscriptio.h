@@ -35,7 +35,7 @@ typedef struct {
     bool notify_on_completion;   // server posle email po dokonceni (vychozi true)
     bool delete_after;           // server smaze audio po prepisu (vychozi false)
     // --- jen provider openai ---
-    char model[64];              // vychozi "whisper-1"
+    char model[64];              // default: provider_default_model()
     int  transcribe_timeout_s;   // cekani na odpoved po odeslani tela (30-3600, vychozi 600)
     bool allow_http;             // allow_insecure_http=yes: povoli http:// (LAN/VPN)
     int  max_upload_mb;          // 0 = bez limitu; vetsi soubor se neposle (trvala chyba)

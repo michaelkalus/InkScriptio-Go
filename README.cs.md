@@ -121,6 +121,9 @@ a server pro přepis. Hotový firmware zatím nevyšel, takže je potřeba ho
 
 Jiný server s rozhraním kompatibilním s OpenAI zvolíte na stejné stránce.
 Vyzkoušený je [whisper.cpp](https://github.com/ggml-org/whisper.cpp).
+Pro samotné OpenAI zadejte `https://api.openai.com` a
+[API klíč OpenAI](https://platform.openai.com/api-keys). OpenAI přijme soubory do
+25 MB, tedy asi 13 minut zvuku.
 
 InkScriptio ve výchozím nastavení přijme nejvýš 200 MB, tedy asi 1 h 49 min
 zvuku. Pro delší nahrávky zvyšte na serveru `API_MAX_UPLOAD_MB`.

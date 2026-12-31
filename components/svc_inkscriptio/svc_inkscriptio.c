@@ -116,7 +116,6 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
     memset(cfg, 0, sizeof(*cfg));
     cfg->notify_on_completion = true;   // vychozi ANO (server posle email)
     cfg->transcribe_timeout_s = PROVIDER_TIMEOUT_DEFAULT;
-    strlcpy(cfg->model, "whisper-1", sizeof(cfg->model));
     bool bad = false;   // neplatna hodnota noveho klice -> cely config odmitnut
     char line[256];
     char model_raw[80] = "";
@@ -218,6 +217,7 @@ esp_err_t svc_inkscriptio_load_cfg(svc_inkscriptio_cfg_t *cfg)
     if (cfg->language[0] == '\0') {
         strlcpy(cfg->language, "cs", sizeof(cfg->language));   // vychozi jazyk
     }
+    strlcpy(cfg->model, provider_default_model(cfg->base_url), sizeof(cfg->model));
     if (cfg->provider == SVC_PROVIDER_OPENAI && model_set) {
         if (provider_model_valid(model_raw)) {
             strlcpy(cfg->model, model_raw, sizeof(cfg->model));
@@ -268,7 +268,7 @@ esp_err_t svc_inkscriptio_init(const svc_inkscriptio_cfg_t *cfg)
     s_cfg_set = true;
     if (s_cfg.provider == SVC_PROVIDER_OPENAI) {
         if (!provider_model_valid(s_cfg.model)) {
-            strlcpy(s_cfg.model, "whisper-1", sizeof(s_cfg.model));
+            strlcpy(s_cfg.model, provider_default_model(s_cfg.base_url), sizeof(s_cfg.model));
         }
         if (s_cfg.transcribe_timeout_s < PROVIDER_TIMEOUT_MIN ||
             s_cfg.transcribe_timeout_s > PROVIDER_TIMEOUT_MAX) {
