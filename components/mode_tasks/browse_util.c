@@ -37,6 +37,15 @@ int browse_utf8_trim(const char *buf, int fill)
     return (cont < need) ? i : fill; // neuplna platna sekvence -> odrizni od leadu
 }
 
+int browse_utf8_skip(const char *buf, int len)
+{
+    int i = 0;
+    while (buf != NULL && i < len && i < 3 && ((unsigned char)buf[i] & 0xC0) == 0x80) {
+        i++;
+    }
+    return i;
+}
+
 void browse_fmt_date(time_t t, char *out, size_t cap)
 {
     if (out == NULL || cap == 0) {

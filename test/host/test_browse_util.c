@@ -120,8 +120,26 @@ static void test_list_first(void)
     }
 }
 
+// A page before a known offset starts at an arbitrary byte: skipping must leave
+// it at a character, and the text up to the end stays whole.
+static void test_skip(void)
+{
+    CHECK(browse_utf8_skip("abc", 3) == 0);
+    CHECK(browse_utf8_skip("", 0) == 0);
+    CHECK(browse_utf8_skip("\x99" "a", 2) == 1);
+    CHECK(browse_utf8_skip("\x82\xAC" "a", 3) == 2);
+    CHECK(browse_utf8_skip("\x80\x80\x80\x80", 4) == 3);   // invalid text: at most 3
+    CHECK(browse_utf8_skip("\x82", 1) == 1);
+    const char *t = "P\xC5\x99\xC3\xAD\xC5\xA1 \xE2\x82\xAC \xF0\x9F\x98\x80 z";
+    for (int i = 0; t[i] != '\0'; i++) {
+        int at = i + browse_utf8_skip(t + i, (int)strlen(t + i));
+        CHECK(((unsigned char)t[at] & 0xC0) != 0x80);
+    }
+}
+
 int main(void)
 {
+    test_skip();
     test_trim_basic();
     test_trim_czech_every_cut();
     test_trim_fuzz();

@@ -69,7 +69,7 @@ typedef struct {
 
 #define UI_LIST_ROWS 6   // viditelne radky seznamu (pool objektu, LVGL heap 32 KB)
 
-typedef enum { UI_SCROLL_MOVED = 0, UI_SCROLL_AT_BOTTOM, UI_SCROLL_LOCK_FAIL } ui_scroll_res_t;
+typedef enum { UI_SCROLL_MOVED = 0, UI_SCROLL_AT_EDGE, UI_SCROLL_LOCK_FAIL } ui_scroll_res_t;
 
 bool ui_home_show(void);
 bool ui_show_menu(const char *const *items, int count, int selected);
@@ -78,9 +78,10 @@ bool ui_show_menu(const char *const *items, int count, int selected);
 // count == 0 -> hlaska "No recordings". title = type of the recordings.
 bool ui_show_browse_list(const ui_row_t *rows, int count, int selected_in_window,
                          int total, int first_index, const char *title);
-// Detail: new page (NUL-terminated), always from the top; [WORKING] when worker_busy.
+// Detail: new page (NUL-terminated), from the top or (at_bottom) scrolled to its end;
+// [WORKING] when worker_busy.
 bool ui_browse_detail_show_page(const char *title, ui_item_state_t state, bool worker_busy,
-                                const char *page);
+                                const char *page, bool at_bottom);
 // Detail bez textu prepisu (PENDING/ERROR/chyba cteni/prazdny).
 bool ui_browse_detail_show_msg(const char *title, ui_item_state_t state, const char *msg);
 // "[end]" pod textem + scroll na konec.
@@ -93,8 +94,9 @@ bool ui_show_info(const char *title, const char *text);
 // v sestaveni) - displej zustal beze zmeny a volajici ma ukazat text.
 typedef enum { UI_QR_OK = 0, UI_QR_LOCK_FAIL, UI_QR_UNAVAILABLE } ui_qr_res_t;
 ui_qr_res_t ui_show_qr(const char *title, const char *data);
-// B-click v detailu: posun o obrazovku; AT_BOTTOM = konec aktualni stranky.
+// Detail: scroll by a screen; AT_EDGE = the end (start) of the current page.
 ui_scroll_res_t ui_browse_detail_scroll_down(void);
+ui_scroll_res_t ui_browse_detail_scroll_up(void);
 
 #ifdef __cplusplus
 }

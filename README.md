@@ -122,18 +122,28 @@ of audio. For longer recordings raise `API_MAX_UPLOAD_MB` on the server.
 
 ## Controls
 
+**PWR** is always in the middle. The two side buttons go up and down by their
+position: the top one up, the bottom one down. When you turn the display over
+(portal → settings → display orientation), the directions turn with it.
+
+| Buttons on the left (default) | Buttons on the right |
+|---|---|
+| <img src=".github/assets/buttons-left.webp" alt="Buttons on the left, from the top: +/KEY up, PWR, BOOT down" width="400"> | <img src=".github/assets/buttons-right.webp" alt="Buttons on the right, from the top: BOOT up, PWR, +/KEY down" width="400"> |
+
 | Action | Button |
 |---|---|
 | Start / stop recording | hold **PWR** |
 | Open the menu, select, go back from detail | press **PWR** |
 | Home | double-press **PWR** |
-| Next item or page | press **+/KEY** |
-| Switch the recording type | double-press **+/KEY** |
-| Sleep | hold **+/KEY** |
+| Previous item or page | press the **top** button |
+| Next item or page | press the **bottom** button |
+| Switch the recording type | double-press the **top** or **bottom** button |
+| Sleep | hold the **top** or **bottom** button |
 | Wake up | press **PWR** |
 
 When the display is off, the first short press only turns it on. Holding **PWR**
-starts or stops recording even in the dark.
+starts or stops recording even in the dark. Do not hold **BOOT** while plugging
+in the cable or restarting: the device would wait for firmware to be loaded.
 
 ## Privacy and data flow
 

@@ -127,18 +127,28 @@ zvuku. Pro delší nahrávky zvyšte na serveru `API_MAX_UPLOAD_MB`.
 
 ## Ovládání
 
+**PWR** je vždy uprostřed. Krajní tlačítka fungují podle polohy: horní posouvá
+nahoru, dolní dolů. Když displej otočíte (portál → nastavení → orientace
+displeje), směry se otočí s ním.
+
+| Tlačítka vlevo (výchozí) | Tlačítka vpravo |
+|---|---|
+| <img src=".github/assets/buttons-left.webp" alt="Tlačítka vlevo, shora: +/KEY nahoru, PWR, BOOT dolů" width="400"> | <img src=".github/assets/buttons-right.webp" alt="Tlačítka vpravo, shora: BOOT nahoru, PWR, +/KEY dolů" width="400"> |
+
 | Akce | Tlačítko |
 |---|---|
 | Spustit / ukončit nahrávání | podržet **PWR** |
 | Otevřít menu, vybrat, zpět z detailu | stisknout **PWR** |
 | Domů | dvakrát stisknout **PWR** |
-| Další položka nebo stránka | stisknout **+/KEY** |
-| Přepnout typ nahrávky | dvakrát stisknout **+/KEY** |
-| Uspat | podržet **+/KEY** |
+| Předchozí položka nebo stránka | stisknout **horní** tlačítko |
+| Další položka nebo stránka | stisknout **dolní** tlačítko |
+| Přepnout typ nahrávky | dvakrát stisknout **horní** nebo **dolní** tlačítko |
+| Uspat | podržet **horní** nebo **dolní** tlačítko |
 | Probudit | stisknout **PWR** |
 
 Když je displej zhasnutý, první krátký stisk ho jen rozsvítí. Podržení **PWR**
-spustí nebo ukončí nahrávání i potmě.
+spustí nebo ukončí nahrávání i potmě. **BOOT** nedržte při připojování kabelu ani
+při restartu, zařízení by čekalo na nahrání firmwaru.
 
 ## Soukromí a tok dat
 

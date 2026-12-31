@@ -293,7 +293,7 @@ static void set_detail_text(const char *text, uint32_t color)
 }
 
 bool ui_browse_detail_show_page(const char *title, ui_item_state_t state, bool worker_busy,
-                                const char *page)
+                                const char *page, bool at_bottom)
 {
     if (!lvgl_port_lock(LOCK_MS)) {
         return false;
@@ -301,6 +301,12 @@ bool ui_browse_detail_show_page(const char *title, ui_item_state_t state, bool w
     ensure_screen();
     set_detail_title(title, state, worker_busy);
     set_detail_text(page, GO_TEXT);
+    if (at_bottom) {
+        lv_coord_t bottom = lv_obj_get_scroll_bottom(s_det);
+        if (bottom > 0) {
+            lv_obj_scroll_by(s_det, 0, -bottom, LV_ANIM_OFF);
+        }
+    }
     show_screen();
     lv_mem_monitor_t mon;
     lv_mem_monitor(&mon);
@@ -403,27 +409,38 @@ bool ui_browse_detail_show_end(void)
     return true;
 }
 
-ui_scroll_res_t ui_browse_detail_scroll_down(void)
+// Moves the view by one screen less a line, so that one line stays visible.
+static ui_scroll_res_t detail_scroll(bool down)
 {
     if (!lvgl_port_lock(LOCK_MS)) {
         return UI_SCROLL_LOCK_FAIL;
     }
-    ui_scroll_res_t r = UI_SCROLL_AT_BOTTOM;
+    ui_scroll_res_t r = UI_SCROLL_AT_EDGE;
     if (s_det != NULL) {
         lv_obj_update_layout(s_det);
-        lv_coord_t bottom = lv_obj_get_scroll_bottom(s_det);
-        if (bottom > 0) {
+        lv_coord_t left = down ? lv_obj_get_scroll_bottom(s_det) : lv_obj_get_scroll_top(s_det);
+        if (left > 0) {
             lv_coord_t step = lv_obj_get_content_height(s_det) - lv_font_get_line_height(go_font_text);
             if (step < 1) {
                 step = 1;
             }
-            if (step > bottom) {
-                step = bottom;
+            if (step > left) {
+                step = left;
             }
-            lv_obj_scroll_by(s_det, 0, -step, LV_ANIM_OFF);
+            lv_obj_scroll_by(s_det, 0, down ? -step : step, LV_ANIM_OFF);
             r = UI_SCROLL_MOVED;
         }
     }
     lvgl_port_unlock();
     return r;
+}
+
+ui_scroll_res_t ui_browse_detail_scroll_down(void)
+{
+    return detail_scroll(true);
+}
+
+ui_scroll_res_t ui_browse_detail_scroll_up(void)
+{
+    return detail_scroll(false);
 }
