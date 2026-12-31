@@ -39,6 +39,10 @@ to the device. It is the companion of
 [InkScriptio](https://github.com/michaelkalus/InkScriptio), a self-hosted
 transcription server.
 
+<p align="center">
+  <img src=".github/assets/device-recording-en.webp" alt="InkScriptio Go in a white case while recording, the display shows the time and the microphone level" width="360">
+</p>
+
 ## Why InkScriptio Go?
 
 | Build it yourself | Privacy first | Provider freedom |

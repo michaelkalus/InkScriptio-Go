@@ -39,6 +39,10 @@ zařízení. Doplňuje
 [InkScriptio](https://github.com/michaelkalus/InkScriptio/blob/main/README.cs.md),
 přepisovací server, který provozujete sami.
 
+<p align="center">
+  <img src=".github/assets/device-recording-cs.webp" alt="InkScriptio Go v bílém krytu při nahrávání, na displeji běží čas a ukazatel mikrofonu" width="360">
+</p>
+
 ## Proč InkScriptio Go?
 
 | Postavíte si ho sami | Soukromí na prvním místě | Svobodná volba přepisu |
