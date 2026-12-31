@@ -9,7 +9,7 @@
 #define SERVER_TXT_MAX    2048
 #define SERVER_LINE_MAX   254   // ctecka ma radek 256 B vcetne \n a NUL
 #define SERVER_URL_MAX    127
-#define SERVER_TOKEN_MAX  95
+#define SERVER_TOKEN_MAX  PROVIDER_TOKEN_MAX
 
 typedef struct {
     provider_kind_t kind;

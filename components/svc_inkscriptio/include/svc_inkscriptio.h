@@ -13,6 +13,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "provider_cfg.h"
 #include "http_err.h"
 
 #ifdef __cplusplus
@@ -28,7 +29,7 @@ typedef enum {
 typedef struct {
     svc_provider_t provider;
     char base_url[128];   // bez koncoveho lomitka, napr. "https://ink.example.cz"
-    char token[96];       // Bearer token
+    char token[PROVIDER_TOKEN_MAX + 1];   // Bearer token
     char device_id[32];   // blank = init uses "go-" and the end of the MAC address
     char language[8];     // "cs" / "en" ... (vychozi "cs"); ISO 639-1 pro Whisper
     char tags[96];        // CSV tagy do meta (vychozi = device_id); filtrovani na serveru

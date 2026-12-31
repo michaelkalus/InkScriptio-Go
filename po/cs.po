@@ -919,8 +919,8 @@ msgid "The token contains a space or an invalid character."
 msgstr "Token obsahuje mezeru nebo nepovolený znak."
 
 #: components/svc_wifi/svc_wifi.c
-msgid "The token is too long (at most 95 characters) or contains an invalid character."
-msgstr "Token je příliš dlouhý (nejvýš 95 znaků) nebo obsahuje neplatný znak."
+msgid "The token is too long (at most 239 characters) or contains an invalid character."
+msgstr "Token je příliš dlouhý (nejvýš 239 znaků) nebo obsahuje neplatný znak."
 
 #: components/svc_wifi/svc_wifi.c
 msgid "The token stays only in the device on the SD card (server.txt) and is sent only to the server entered above. The connection to this portal is not encrypted. Instead of using the form you can edit server.txt on the SD card in a computer."

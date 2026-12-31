@@ -13,6 +13,9 @@ typedef enum {
 } provider_kind_t;
 
 #define PROVIDER_MODEL_MAX        63
+// OpenAI project keys have about 160 characters. "token=" and the value must fit
+// into one line of server.txt (SERVER_LINE_MAX).
+#define PROVIDER_TOKEN_MAX        239
 #define PROVIDER_TIMEOUT_DEFAULT  600
 #define PROVIDER_TIMEOUT_MIN      30
 #define PROVIDER_TIMEOUT_MAX      3600

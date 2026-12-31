@@ -104,15 +104,23 @@ esp_err_t svc_jobs_init(void)
     // jestli je server nakonfigurovan (nize muze funkce skoncit predcasne).
     (void)svc_jobs_install_id();
 
-    svc_inkscriptio_cfg_t cfg;
-    if (svc_inkscriptio_load_cfg(&cfg) != ESP_OK) {
+    // On the heap: the main task has a small stack.
+    svc_inkscriptio_cfg_t *cfg = calloc(1, sizeof(*cfg));
+    if (cfg == NULL) {
+        s_ready = false;
+        return ESP_ERR_NO_MEM;
+    }
+    if (svc_inkscriptio_load_cfg(cfg) != ESP_OK) {
         ESP_LOGW(TAG, "no /sdcard/server.txt - upload/prepis vypnut");
+        free(cfg);
         s_ready = false;
         return ESP_ERR_NOT_FOUND;
     }
     // No default type tag here: every recording brings its own (svc_types), and
     // the global tags= from server.txt are added to all of them.
-    if (svc_inkscriptio_init(&cfg) != ESP_OK) {
+    esp_err_t r = svc_inkscriptio_init(cfg);
+    free(cfg);
+    if (r != ESP_OK) {
         s_ready = false;
         return ESP_FAIL;
     }

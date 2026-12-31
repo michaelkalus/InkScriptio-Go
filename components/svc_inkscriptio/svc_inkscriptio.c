@@ -59,7 +59,7 @@ static void server_fp_update(const svc_inkscriptio_cfg_t *cfg)
     // mel otisk bez ni, takze po upgradu plati .job/.err za zastarale: job_id
     // z te doby API v1 nevyda a .err 4xx mohl vzniknout jen proto, ze stare
     // cesty uz vracely 404.
-    char kanon[448];
+    char kanon[sizeof(cfg->base_url) + sizeof(cfg->token) + sizeof(cfg->model) + 64];
     if (cfg->provider == SVC_PROVIDER_OPENAI) {
         // vc. limitu velikosti: jeho zmena musi znovu otevrit polozky zaparkovane
         // jako "prilis velky soubor"
@@ -312,7 +312,7 @@ bool svc_inkscriptio_keeps_audio(void)
 static void set_auth_header(esp_http_client_handle_t c)
 {
     // KONVENCE: token je tajemstvi -> NIKDY nelogovat jeho hodnotu (jen <set>/<none>).
-    char auth[128];
+    char auth[sizeof("Bearer ") + PROVIDER_TOKEN_MAX];
     snprintf(auth, sizeof(auth), "Bearer %s", s_cfg.token);
     esp_http_client_set_header(c, "Authorization", auth);
 }

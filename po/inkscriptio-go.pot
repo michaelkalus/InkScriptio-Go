@@ -898,7 +898,7 @@ msgid "The token contains a space or an invalid character."
 msgstr ""
 
 #: components/svc_wifi/svc_wifi.c
-msgid "The token is too long (at most 95 characters) or contains an invalid character."
+msgid "The token is too long (at most 239 characters) or contains an invalid character."
 msgstr ""
 
 #: components/svc_wifi/svc_wifi.c
